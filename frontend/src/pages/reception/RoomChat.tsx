@@ -1,0 +1,351 @@
+import { ArrowLeft, BedDouble, MoreVertical, Phone, Video } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { parseApiError, type Employee } from '../../lib/api'
+import { bnb, CHECKIN_METHODS, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
+import { formatMoney } from '../../lib/hr'
+import { fmtD, fmtDT } from './wa-util'
+import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, wa } from './chat-ui'
+
+const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+
+interface Msg {
+  id: number
+  side: 'in' | 'out'
+  ts: number
+  text?: ReactNode
+  booking?: Booking
+  chips?: { act: string; label: string }[]
+  /** Marker — render the room's current quick actions live instead of frozen chips. */
+  actions?: boolean
+}
+
+/** Status line under the room name — what WhatsApp shows as "online / last seen". */
+function presence(room: Room, live: Booking | undefined, next: Booking | undefined) {
+  if (room.status !== 'active') return `${room.status_label.toLowerCase()} — can't take bookings`
+  if (live?.status === 'occupied') return `occupied · out ${fmtDT(live.end)}`
+  if (live?.status === 'reserved') return `reserved · ${live.guest_name} arrives ${fmtD(live.start)}`
+  if (next) return `free now · next booking ${fmtD(next.start)}`
+  return 'free now'
+}
+
+/**
+ * One room's conversation — its bookings arrive as messages, oldest at the top.
+ * Live bookings carry quick actions (check in, check out, payment, cancel)
+ * handled through the same API the desk pages use.
+ */
+export default function RoomChat({ room, bookings, me, tills, loaded, onBack, onChanged, onBook }: {
+  room: Room
+  bookings: Booking[]
+  me: Employee
+  tills: TillSession[]
+  /** Waits on the shared fetch before seeding the thread — else it opens empty. */
+  loaded: boolean
+  onBack?: () => void
+  onChanged: () => void
+  /** "Book this room" — the host switches to the registration chat preset here. */
+  onBook: () => void
+}) {
+  const nav = useNavigate()
+  const [msgs, setMsgs] = useState<Msg[]>([])
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  /** Payment mini-flow: which booking is being paid, and which prompt we're on. */
+  const [pay, setPay] = useState<{ booking: Booking; method: PaymentMethod | ''; amount: string; ref: string; step: 'method' | 'ref' | 'amount' } | null>(null)
+  const idRef = useRef(1)
+  const seeded = useRef(false)
+
+  const history = bookings.filter((b) => b.room === room.id).sort((a, b) => a.start.localeCompare(b.start))
+  const live = history.find((b) => b.status === 'occupied') ?? history.find((b) => b.status === 'reserved')
+  const next = history.find((b) => b.status === 'reserved' && new Date(b.start).getTime() > Date.now())
+  const open = tills.find((s) => s.status === 'open')
+  const foreign = !!open && open.opened_by !== me.id
+
+  const push = useCallback((m: Omit<Msg, 'id' | 'ts'>) => {
+    setMsgs((ms) => [...ms, { ...m, id: idRef.current++, ts: Date.now() }])
+  }, [])
+
+  const bot = useCallback((items: Omit<Msg, 'id' | 'ts' | 'side'>[]) => {
+    items.forEach((m) => push({ ...m, side: 'in' }))
+  }, [push])
+
+  const consume = useCallback((id: number) => {
+    setMsgs((ms) => ms.map((m) => ((m.chips || m.actions) && m.id <= id ? { ...m, chips: undefined, actions: undefined } : m)))
+  }, [])
+
+  /** The room's opening message — its bookings replayed as the thread, once the
+   *  shared fetch has landed so the timeline isn't empty. */
+  useEffect(() => {
+    if (seeded.current || !loaded) return
+    seeded.current = true
+    const recent = history.slice(-15)
+    setMsgs(
+      recent.map((b) => ({ id: idRef.current++, side: 'in' as const, ts: new Date(b.created_at).getTime(), booking: b })),
+    )
+    bot([
+      {
+        text: live
+          ? live.status === 'occupied'
+            ? `${live.guest_name} is in house — out ${fmtDT(live.end)}. Balance ${formatMoney(live.balance)}.`
+            : `${live.guest_name} holds this room from ${fmtDT(live.start)}.`
+          : `${room.name} is free${next ? ` — next up, ${next.guest_name} on ${fmtD(next.start)}` : ''}.`,
+      },
+      { text: 'What can I do for you?', actions: true },
+    ])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded])
+
+  function actionChips(): { act: string; label: string }[] {
+    const chips: { act: string; label: string }[] = []
+    if (live?.status === 'reserved' && room.status === 'active') chips.push({ act: `checkin:${live.id}`, label: 'Check in' })
+    if (live?.status === 'reserved') chips.push({ act: `cancel:${live.id}`, label: 'Cancel booking' })
+    if (live?.status === 'occupied') {
+      chips.push({ act: `pay:${live.id}`, label: 'Record payment' })
+      chips.push({ act: `checkout:${live.id}`, label: 'Check out' })
+    }
+    if (room.status === 'active') chips.push({ act: 'book', label: `Book ${room.name}` })
+    chips.push({ act: 'nav:room-availability', label: 'Rooms board' })
+    return chips
+  }
+
+  /** After an action lands, refresh the shared data then confirm in-thread. */
+  async function act(fn: () => Promise<Booking>, done: string) {
+    setBusy(true)
+    try {
+      await fn()
+      onChanged()
+      bot([{ text: done }, { text: 'Anything else?', actions: true }])
+    } catch (err) {
+      bot([{ text: `Couldn't — ${parseApiError(err).message}` }, { text: 'Try again?', actions: true }])
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const startPay = (b: Booking) => {
+    if (foreign) return bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} holds the till — payments are view-only for now.` }])
+    if (!open) return bot([{ text: 'The counter till is closed — open it before taking money.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
+    const owing = Math.max(0, Number(b.balance))
+    setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method' })
+    bot([{
+      text: `${b.guest_name} owes ${formatMoney(owing)} on this booking. How are they paying?`,
+      chips: CHECKIN_METHODS.filter((m) => m.value !== 'later').map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+    }])
+  }
+
+  const onChip = (msg: Msg, act_: string) => {
+    consume(msg.id)
+    const [kind, val] = act_.split(/:(.*)/) as [string, string?]
+    const label = (msg.chips ?? (msg.actions ? actionChips() : [])).find((c) => c.act === act_)?.label ?? act_
+    push({ side: 'out', text: label })
+
+    switch (kind) {
+      case 'book':
+        return onBook()
+      case 'nav':
+        return nav(`/branch-receptionist/${val}`)
+      case 'checkin': {
+        const b = history.find((x) => x.id === Number(val))
+        if (b) return void act(() => bnb.checkinBooking(b.id), `${b.guest_name} checked into ${room.name}.`)
+        return
+      }
+      case 'checkout': {
+        const b = history.find((x) => x.id === Number(val))
+        if (b) return void act(() => bnb.checkoutBooking(b.id), `${b.guest_name} checked out — ${room.name} is free.`)
+        return
+      }
+      case 'cancel': {
+        const b = history.find((x) => x.id === Number(val))
+        if (!b) return
+        setPay(null)
+        bot([{
+          text: `Cancel ${b.guest_name}'s ${b.kind_label.toLowerCase()} on ${room.name}?`,
+          chips: [{ act: `cancelok:${b.id}`, label: 'Yes, cancel it' }, { act: 'menu', label: 'Keep it' }],
+        }])
+        return
+      }
+      case 'cancelok': {
+        const b = history.find((x) => x.id === Number(val))
+        if (b) return void act(() => bnb.cancelBooking(b.id), `${b.guest_name}'s booking on ${room.name} is cancelled.`)
+        return
+      }
+      case 'pay': {
+        const b = history.find((x) => x.id === Number(val))
+        if (b) return startPay(b)
+        return
+      }
+      case 'pm': {
+        if (!pay) return
+        const m = val as PaymentMethod
+        setPay({ ...pay, method: m, step: needsRef(m) ? 'ref' : 'amount' })
+        if (needsRef(m)) return bot([{ text: `Type the ${m === 'mpesa' ? 'M-Pesa' : 'transaction'} reference.` }])
+        return bot([{
+          text: 'How much are they paying?',
+          chips: [{ act: 'pa:full', label: `Full balance · ${formatMoney(pay.amount)}` }, { act: 'pa:x', label: 'Other amount…' }],
+        }])
+      }
+      case 'pa': {
+        if (!pay) return
+        if (val === 'x') {
+          setPay({ ...pay, step: 'amount' })
+          return bot([{ text: 'Type the amount received.' }])
+        }
+        return void savePay(pay.booking, pay.method, Number(pay.amount), pay.ref)
+      }
+      case 'menu':
+        setPay(null)
+        return bot([{ text: 'No problem.', actions: true }])
+    }
+  }
+
+  async function savePay(b: Booking, method: PaymentMethod | '', amount: number, ref: string) {
+    if (!method || !(amount > 0)) return bot([{ text: 'That payment is incomplete — pick a method and amount.' }])
+    setBusy(true)
+    try {
+      await bnb.payBooking(b.id, { amount, method, reference: ref.trim() })
+      setPay(null)
+      onChanged()
+      bot([{ text: `${formatMoney(amount)} recorded for ${b.guest_name} (${method}).` }, { text: 'Anything else?', actions: true }])
+    } catch (err) {
+      bot([{ text: `Couldn't save it — ${parseApiError(err).message}` }])
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onSend = () => {
+    const v = text.trim()
+    if (!v) return
+    setText('')
+    push({ side: 'out', text: v })
+
+    if (pay?.step === 'ref') {
+      setPay({ ...pay, ref: v, step: 'amount' })
+      return bot([{
+        text: 'How much are they paying?',
+        chips: [{ act: 'pa:full', label: `Full balance · ${formatMoney(pay.amount)}` }, { act: 'pa:x', label: 'Other amount…' }],
+      }])
+    }
+    if (pay?.step === 'amount') {
+      const n = Number(v.replace(/[^\d.]/g, ''))
+      if (!(n > 0)) return bot([{ text: 'Type the amount received — numbers only.' }])
+      return void savePay(pay.booking, pay.method, n, pay.ref)
+    }
+    const q = v.toLowerCase()
+    if (/check.?in/.test(q) && live?.status === 'reserved') return void act(() => bnb.checkinBooking(live.id), `${live.guest_name} checked into ${room.name}.`)
+    if (/check.?out/.test(q) && live?.status === 'occupied') return void act(() => bnb.checkoutBooking(live.id), `${live.guest_name} checked out — ${room.name} is free.`)
+    if (/book|reserv|new/.test(q)) return onBook()
+    bot([{ text: 'Use the buttons on a booking to check in, check out or take payment — or book this room.', actions: true }])
+  }
+
+  const bookingCard = (b: Booking) => {
+    const tone =
+      b.status === 'occupied' ? 'text-sky-600 bg-sky-500/10' :
+      b.status === 'reserved' ? 'text-amber-600 bg-amber-500/10' :
+      b.status === 'cancelled' ? 'text-rose-500 bg-rose-500/10' :
+      'text-[#667781] bg-black/5 dark:text-[#8696a0] dark:bg-white/10'
+    return (
+      <div className="min-w-[250px]">
+        <div className="flex items-center justify-between gap-3">
+          <span className={`truncate text-[13.5px] font-bold ${wa.text}`}>{b.guest_name}</span>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${tone}`}>{b.kind_label} · {b.status_label}</span>
+        </div>
+        <p className={`mt-0.5 text-[12px] ${wa.muted}`}>{b.guest_phone || 'No phone'} · {b.guests} guest{b.guests === 1 ? '' : 's'}</p>
+        <p className={`mt-1 text-[12.5px] ${wa.text}`}>{fmtDT(b.start)} → {fmtDT(b.end)}</p>
+        <div className={`mt-1.5 flex items-center justify-between border-t pt-1.5 text-[12px] ${wa.divider}`}>
+          <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
+          <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>
+          <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>{formatMoney(b.balance)}</span>
+        </div>
+        {(b.status === 'reserved' || b.status === 'occupied') && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {b.status === 'reserved' && room.status === 'active' && (
+              <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `checkin:${b.id}`)} className="rounded-full border border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
+                Check in
+              </button>
+            )}
+            {b.status === 'reserved' && (
+              <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `cancel:${b.id}`)} className="rounded-full border border-rose-400/50 px-3 py-1 text-[12px] font-medium text-rose-500 transition hover:bg-rose-500 hover:text-white disabled:opacity-50">
+                Cancel
+              </button>
+            )}
+            {b.status === 'occupied' && (
+              <>
+                <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `pay:${b.id}`)} className="rounded-full border border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
+                  Record payment
+                </button>
+                <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `checkout:${b.id}`)} className="rounded-full border border-sky-500/50 px-3 py-1 text-[12px] font-medium text-sky-600 transition hover:bg-sky-500 hover:text-white disabled:opacity-50 dark:text-sky-300">
+                  Check out
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className={`flex h-full min-h-0 flex-col ${wa.chatBg}`}>
+      <header className={`flex items-center gap-2 px-2 py-1.5 sm:gap-3 sm:px-4 ${wa.panelSoft}`}>
+        {onBack && (
+          <button type="button" onClick={onBack} aria-label="Back" className={`grid size-9 place-items-center rounded-full ${wa.muted}`}>
+            <ArrowLeft className="size-5" />
+          </button>
+        )}
+        {room.photo ? (
+          <img src={room.photo} alt={room.name} className="size-10 shrink-0 rounded-full object-cover" />
+        ) : (
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">
+            <BedDouble className="size-5" />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className={`truncate text-[15px] font-medium ${wa.text}`}>{room.name}</p>
+          <p className={`truncate text-[12.5px] ${wa.muted}`}>{presence(room, live, next)}</p>
+        </div>
+        <button type="button" aria-label="Video call" className={`hidden size-9 place-items-center rounded-full sm:grid ${wa.muted}`}><Video className="size-5" /></button>
+        <button type="button" aria-label="Call" className={`hidden size-9 place-items-center rounded-full sm:grid ${wa.muted}`}><Phone className="size-[18px]" /></button>
+        <div className="relative">
+          <button type="button" aria-label="Menu" onClick={() => setMenuOpen((o) => !o)} className={`grid size-9 place-items-center rounded-full ${wa.muted}`}>
+            <MoreVertical className="size-5" />
+          </button>
+          {menuOpen && (
+            <>
+              <button type="button" aria-label="Close menu" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-10 cursor-default" />
+              <div className={`absolute right-0 top-full z-20 mt-1 w-52 overflow-hidden rounded-xl py-1.5 shadow-xl ring-1 ring-black/5 ${wa.panel}`}>
+                <button type="button" onClick={() => { setMenuOpen(false); onBook() }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
+                  Book {room.name}
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); nav('/branch-receptionist/room-availability') }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
+                  Rooms board
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </header>
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <Wallpaper />
+        <ChatScroll deps={[msgs.length]}>
+          <SysChip>{room.name} · {room.type_label} · sleeps {room.capacity} · {formatMoney(room.price)}/night</SysChip>
+          <SysChip>This is the room's booking thread — actions land on the branch ledger.</SysChip>
+          {msgs.map((m) => (
+            <div key={m.id}>
+              <Bubble side={m.side} ts={m.ts} read wide={!!m.booking}>
+                {m.booking ? bookingCard(m.booking) : m.text}
+              </Bubble>
+              {(m.chips || m.actions) && (
+                <ChipBar chips={m.chips ?? actionChips()} disabled={busy} onPick={(a) => onChip(m, a)} />
+              )}
+            </div>
+          ))}
+        </ChatScroll>
+      </div>
+
+      <Composer value={text} onChange={setText} onSend={onSend} disabled={busy} />
+    </div>
+  )
+}

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, Clock, Construction, Contact, Hash, History, Hourglass, Mail, MapPin, Minus, Phone, Ticket, TrendingDown, TrendingUp, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { AlarmClock, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, Clock, Construction, Contact, Hash, History, Hourglass, Mail, MapPin, MessageCircle, Minus, Phone, Ticket, TrendingDown, TrendingUp, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo } from 'react'
-import { Link, Navigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, LinkButton, Loading, Panel, Pill } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
 import { WorkspaceLayout } from '../components/workspace/WorkspaceLayout'
@@ -36,6 +36,8 @@ const RoomAvailabilityPage = lazy(() => import('./RoomAvailabilityPage'))
 const RoomManagementPage = lazy(() => import('./RoomManagementPage'))
 const TeamShiftsPage = lazy(() => import('./TeamShiftsPage'))
 const TicketsPage = lazy(() => import('./TicketsPage'))
+const AssistantWidget = lazy(() => import('./reception/AssistantWidget'))
+const ChatApp = lazy(() => import('./reception/AssistantWidget').then((m) => ({ default: m.BotPanel })))
 const BnbPage = lazy(() => import('./bnb').then((m) => ({ default: m.BnbPage })))
 const HrPage = lazy(() => import('./hr').then((m) => ({ default: m.HrPage })))
 
@@ -49,7 +51,7 @@ const REGISTER_DONE: Record<RegisterMode, [dest: string, label: string]> = {
   dayrest: ['guests-in-house', 'Back to guests in house'],
 }
 
-/** Old report URLs under /accounts → the new Reports section. */
+/** Old report URLs under /accounts → the matching section in the new Reports module. */
 const MOVED_REPORTS: Record<string, string> = {
   report: 'cash',
   'room-report': 'rooms',
@@ -109,6 +111,8 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
         {user.role === 'branch_receptionist' && <FrontDeskRoomStats t={t} basePath={basePath} />}
       </section>
 
+      {user.role === 'branch_receptionist' && <ChatAppLink basePath={basePath} />}
+
       {isBranchRole(user.role) && !user.branch_detail && <NoBranchNotice t={t} />}
 
       {user.role === 'branch_receptionist' && <DeparturesToday t={t} me={user} basePath={basePath} />}
@@ -149,6 +153,32 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
         </div>
       </section>}
     </div>
+  )
+}
+
+/** The chat-app shortcut on the receptionist landing — redirects to the
+ *  full-page WhatsApp-style front desk where clients are registered by
+ *  texting their details step by step. */
+function ChatAppLink({ basePath }: { basePath: string }) {
+  return (
+    <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+      <Link
+        to={`${basePath}/chat`}
+        className="group relative flex items-center gap-4 overflow-hidden rounded-2xl bg-[#00a884] p-5 text-white shadow-lg shadow-[#00a884]/25 transition hover:bg-[#008069] sm:p-6"
+      >
+        <div className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full bg-white/10 blur-2xl" />
+        <span className="relative grid size-12 shrink-0 place-items-center rounded-full bg-white/15 sm:size-14">
+          <MessageCircle className="size-6 sm:size-7" />
+        </span>
+        <span className="relative min-w-0 flex-1">
+          <span className="block text-lg font-semibold sm:text-xl">Open the front-desk chat</span>
+          <span className="mt-0.5 block text-sm text-white/85">
+            Register clients by texting their details — check-ins, reservations and day rests, step by step like WhatsApp.
+          </span>
+        </span>
+        <ArrowUpRight className="relative size-5 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+      </Link>
+    </motion.section>
   )
 }
 
@@ -613,6 +643,7 @@ function Section({ workspace, item }: { workspace: Workspace; item: NavItem }) {
 export default function RolePage() {
   const { user, logout } = useAuth()
   const { '*': sectionSlug = '' } = useParams()
+  const nav = useNavigate()
   if (!user) return null
   const configured = WORKSPACES[user.role]
   /** A branch may pick a different theme per role (Branch settings → Company theme). */
@@ -644,20 +675,20 @@ export default function RolePage() {
   const mgr = user.role === 'branch_manager' ? module : undefined
   const registerMode = REGISTER_MODES[active.slug] ?? 'reserve'
 
-  /** Reservations and day rest moved under Guests in house — forward old URLs. */
-  if (user.role === 'branch_receptionist' && (section === 'reservations' || section === 'day-rest'))
-    return <Navigate to={`${basePath}/guests-in-house/${section}`} replace />
-
-  /** Reports moved out of Accounts into their own section — forward old URLs. */
-  if (user.role === 'branch_receptionist' && section === 'accounts' && subSlug in MOVED_REPORTS)
-    return <Navigate to={`${basePath}/reports${MOVED_REPORTS[subSlug] ? `/${MOVED_REPORTS[subSlug]}` : ''}`} replace />
-
   let content
   if (module?.slug === 'hr' && HR_PAGE_SLUGS.includes(active.slug))
     content = <HrPage key={active.slug} item={active} t={workspace.theme} me={user} base={`${basePath}/hr`} />
   else if (module?.slug === 'bnb' && BNB_PAGE_SLUGS.includes(active.slug))
     content = <BnbPage key={active.slug} item={active} t={workspace.theme} me={user} base={`${basePath}/bnb`} />
   else if (module?.slug === 'check-in') content = <CheckInPage item={active} t={workspace.theme} />
+  /** The chat app — the same WhatsApp-style front desk as the floating
+   *  widget, rendered full-page. The dashboard's chat link redirects here. */
+  else if (user.role === 'branch_receptionist' && active.slug === 'chat')
+    content = (
+      <div className="-mx-4 flex h-[calc(100dvh-17rem)] min-h-[24rem] flex-col overflow-hidden shadow-xl ring-black/10 dark:ring-white/10 sm:mx-0 sm:h-[calc(100dvh-16rem)] sm:rounded-2xl sm:ring-1 md:h-[calc(100dvh-11rem)] md:min-h-[28rem]">
+        <ChatApp me={user} t={workspace.theme} full onClose={() => nav(basePath)} />
+      </div>
+    )
   else if (recep?.slug === 'register-client') {
     const [dest, doneLabel] = REGISTER_DONE[registerMode]
     content = <RegisterClientPage key={active.slug} item={active} t={workspace.theme} me={user} mode={registerMode} back={`${basePath}/${dest}`} again={`${basePath}/register-client/check-in`} doneLabel={doneLabel} />
@@ -682,6 +713,8 @@ export default function RolePage() {
   else if (recep?.slug === 'room-availability') content = <RoomAvailabilityPage item={active} t={workspace.theme} me={user} />
   /** Receptionists don't clock in — the till page is their shift start/end. */
   else if (recep?.slug === 'till') content = <AccountsPage item={{ ...active, slug: 'counter' }} t={workspace.theme} me={user} />
+  else if (recep?.slug === 'accounts' && subSlug in MOVED_REPORTS)
+    content = <Navigate to={`${basePath}/reports/${MOVED_REPORTS[subSlug]}`} replace />
   else if (recep?.slug === 'accounts') content = <AccountsPage item={active} t={workspace.theme} me={user} />
   else if (recep?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
   else if (mgr?.slug === 'room-management')
@@ -740,6 +773,13 @@ export default function RolePage() {
       <Suspense fallback={<div className="grid min-h-[40vh] place-items-center"><Loading t={workspace.theme} /></div>}>
         {content}
       </Suspense>
+      {/* The WhatsApp-style front desk floats over the workspace as a chatbot —
+          the launcher sits bottom-right on every receptionist page. */}
+      {user.role === 'branch_receptionist' && (
+        <Suspense fallback={null}>
+          <AssistantWidget me={user} t={workspace.theme} />
+        </Suspense>
+      )}
     </WorkspaceLayout>
   )
 }

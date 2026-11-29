@@ -25,6 +25,7 @@ import {
   LifeBuoy,
   ListChecks,
   LogOut,
+  MessageCircle,
   MessageSquare,
   Package,
   PackageCheck,
@@ -693,6 +694,9 @@ export const WORKSPACES: Record<Role, Workspace> = {
     nav: [
       { ...overview("Today's arrivals, departures and guests in house."), label: 'Front desk', short: 'Front' },
       tillInOut,
+      {
+        slug: 'chat', label: 'Front desk chat', short: 'Chat', icon: MessageCircle, description: 'Register clients by texting — the WhatsApp-style front desk.',
+      },
       {
         slug: 'register-client', label: 'Register client', short: 'Register', icon: UserPlus, description: 'Take a reservation, check a guest in or book a day rest.',
         children: [
