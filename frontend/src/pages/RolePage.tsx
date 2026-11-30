@@ -11,7 +11,7 @@ import { clientPath, isBranchRole, rolePath } from '../lib/roles'
 import { greetingFor, useNow } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
 import { BNB_PAGE_SLUGS, bnb, clientKey, type Booking, type Room, type RoomType } from '../lib/bnb'
-import { HR_PAGE_SLUGS, useApi } from '../lib/hr'
+import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
 
 // Each workspace page is its own chunk — the first paint only downloads the
@@ -614,8 +614,23 @@ function RoomTile({ t, me, basePath, room, occ, next, state, i }: {
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
         </p>
+        {guest && <RoomBalance b={guest} />}
       </Link>
     </motion.div>
+  )
+}
+
+/** What the room's guest still owes — 'Settled' once the bill is fully paid. */
+function RoomBalance({ b }: { b: Booking }) {
+  const owing = Math.max(0, Number(b.balance))
+  return owing > 0 ? (
+    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+      <Wallet className="size-3 shrink-0" />Bal {formatMoney(owing)}
+    </span>
+  ) : (
+    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
+      <BadgeCheck className="size-3 shrink-0" />Settled
+    </span>
   )
 }
 
@@ -659,6 +674,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, i }: {
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
         </p>
+        {guest && <RoomBalance b={guest} />}
         <span className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold sm:ml-0 ${st.chip}`}>
           <span className="relative flex size-1.5">
             <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />

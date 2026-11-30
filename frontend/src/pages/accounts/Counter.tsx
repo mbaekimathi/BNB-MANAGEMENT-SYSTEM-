@@ -27,8 +27,13 @@ export default function Counter({ t, me }: AccountPageProps) {
   const [open, setOpen] = useState<Set<number>>(new Set())
 
   const sessions = data ?? []
-  const current = sessions.find((s) => s.status === 'open')
-  const history = sessions.filter((s) => s.status === 'closed')
+  /** A session belongs to the receptionist who opened it — this page only ever
+   *  shows the signed-in cashier's own sessions. An open till held by someone
+   *  else just locks the counter; its figures stay theirs alone. */
+  const mine = sessions.filter((s) => s.opened_by === me.id)
+  const current = mine.find((s) => s.status === 'open')
+  const held = sessions.find((s) => s.status === 'open' && s.opened_by !== me.id)
+  const history = mine.filter((s) => s.status === 'closed')
 
   /** Pick a dialog — always drops the ?open param so it can't retrigger. */
   const pick = (d: typeof dialog) => {
@@ -38,7 +43,7 @@ export default function Counter({ t, me }: AccountPageProps) {
 
   // ?open in the URL (e.g. the "open the till" gate link) pops the dialog once
   // sessions have loaded — but not when a till is already open.
-  const effDialog = dialog || (data && !current && params.has('open') ? 'open' as const : '' as const)
+  const effDialog = dialog || (data && !current && !held && params.has('open') ? 'open' as const : '' as const)
 
   const toggle = (id: number) =>
     setOpen((s) => {
@@ -60,7 +65,7 @@ export default function Counter({ t, me }: AccountPageProps) {
       {/* Till status + actions */}
       <Panel t={t} actions={
         <div className="flex flex-wrap gap-2">
-          {!current && (
+          {!current && !held && (
             <Button t={t} onClick={() => pick('open')} disabled={!data}>
               <DoorOpen className="size-3.5" /> Open till
             </Button>
@@ -84,9 +89,16 @@ export default function Counter({ t, me }: AccountPageProps) {
           <div className="min-w-0 flex-1">
             {current ? (
               <>
-                <p className={`text-sm font-semibold`}>Till open — since {fmtDT(current.opened_at)}</p>
+                <p className={`text-sm font-semibold`}>Your till is open — since {fmtDT(current.opened_at)}</p>
                 <p className={`text-xs ${t.muted}`}>
-                  Opened by {current.opened_by_name ?? 'staff'}{current.note ? ` · “${current.note}”` : ''}
+                  Opened by you{current.note ? ` · “${current.note}”` : ''}
+                </p>
+              </>
+            ) : held ? (
+              <>
+                <p className="text-sm font-semibold">Till held by {held.opened_by_name ?? 'another cashier'}</p>
+                <p className={`text-xs ${t.muted}`}>
+                  Open since {fmtDT(held.opened_at)} — you're in view-only mode until they close it. Only your own sessions show below.
                 </p>
               </>
             ) : (
@@ -109,22 +121,22 @@ export default function Counter({ t, me }: AccountPageProps) {
           {current && (
             <>
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Stat t={t} i={0} icon={Wallet} label="Opening cash" value={formatMoney(current.opening_float)} />
-                <Stat t={t} i={1} icon={ArrowUpFromLine} label="Cash received" value={formatMoney(current.cash_in)} hint={`${current.cash_in_count} cash ${current.cash_in_count === 1 ? 'payment' : 'payments'}`} />
+                <Stat t={t} i={0} icon={Wallet} label="Opening" value={formatMoney(Number(current.opening_float) + Number(current.opening_mpesa) + Number(current.opening_card))} hint="cash + M-Pesa + Visa" />
+                <Stat t={t} i={1} icon={ArrowUpFromLine} label="Received" value={formatMoney(Number(current.cash_in) + Number(current.mpesa_in) + Number(current.card_in))} hint={`${current.cash_in_count + current.mpesa_in_count + current.card_in_count} ${current.cash_in_count + current.mpesa_in_count + current.card_in_count === 1 ? 'payment' : 'payments'} on bookings`} />
                 <Stat t={t} i={2} icon={ArrowDownToLine} label="Drawings out" value={formatMoney(current.drawings_total)} hint={`${current.drawings.length} ${current.drawings.length === 1 ? 'drawing' : 'drawings'}`} />
-                <Stat t={t} i={3} icon={Scale} label="Expected in drawer" value={formatMoney(current.expected)} />
+                <Stat t={t} i={3} icon={Scale} label="Expected" value={formatMoney(Number(current.expected) + Number(current.expected_mpesa) + Number(current.expected_card))} hint="across all channels" />
               </div>
-              <TillReport t={t} s={current} title="Current till breakdown" />
+              <TillReport t={t} s={current} title="Your current till" />
             </>
           )}
 
-          <Panel t={t} title="Till history">
+          <Panel t={t} title="Your till history">
             {!history.length ? (
               <Empty
                 t={t}
                 icon={Calculator}
                 title="No till sessions yet"
-                text="Every open-and-close of the counter till is listed here with its full report."
+                text="Every till you've opened and closed is listed here with its full report."
               />
             ) : (
               <ul className="space-y-2">
@@ -146,134 +158,123 @@ export default function Counter({ t, me }: AccountPageProps) {
   )
 }
 
-/* ---------------- A session's full report, broken down line by line ---------------- */
+/* ---------------- A session's report — money per channel, one row per stage ---------------- */
+
+/** One row of the till matrix — a stage of the session, split per channel. */
+interface TillRow {
+  label: string
+  hint?: string
+  mpesa: number | null
+  cash: number | null
+  visa: number | null
+  /** `in` adds a green +, `out` a red −, `diff` colours over/short. */
+  sign?: 'in' | 'out' | 'diff'
+  strong?: boolean
+}
 
 function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?: string }) {
-  const overShort = s.over_short === null ? null : Number(s.over_short)
-  const overShortMpesa = s.over_short_mpesa === null ? null : Number(s.over_short_mpesa)
-  const overShortCard = s.over_short_card === null ? null : Number(s.over_short_card)
-  const row = 'flex items-center justify-between gap-3 px-3 py-2.5 text-sm'
-  const icon = `size-4 shrink-0 ${t.accentText}`
-  const osPill = (v: number | null) =>
-    v === null ? null : (
-      <Pill tone={v === 0 ? 'green' : v > 0 ? 'blue' : 'red'}>
-        {v === 0 ? 'Balanced' : v > 0 ? `${formatMoney(v)} over` : `${formatMoney(-v)} short`}
-      </Pill>
+  const num = (v: string | null) => (v === null ? null : Number(v))
+  const payCount = s.cash_in_count + s.mpesa_in_count + s.card_in_count
+  const rows: TillRow[] = [
+    {
+      label: 'Opening',
+      hint: `${s.opened_by_name ?? 'staff'} · ${fmtDT(s.opened_at)}`,
+      mpesa: Number(s.opening_mpesa), cash: Number(s.opening_float), visa: Number(s.opening_card),
+    },
+    {
+      label: 'Received',
+      hint: `${payCount} ${payCount === 1 ? 'payment' : 'payments'} on bookings`,
+      mpesa: Number(s.mpesa_in), cash: Number(s.cash_in), visa: Number(s.card_in), sign: 'in',
+    },
+    {
+      label: 'Drawings',
+      hint: `${s.drawings.length} ${s.drawings.length === 1 ? 'drawing' : 'drawings'}`,
+      mpesa: Number(s.drawings_mpesa), cash: Number(s.drawings_cash), visa: Number(s.drawings_card), sign: 'out',
+    },
+    {
+      label: 'Expected',
+      mpesa: Number(s.expected_mpesa), cash: Number(s.expected), visa: Number(s.expected_card), strong: true,
+    },
+  ]
+  if (s.closed_at) {
+    rows.push(
+      {
+        label: 'Counted',
+        hint: `${s.closed_by_name ?? 'staff'} · ${fmtDT(s.closed_at)}`,
+        mpesa: num(s.closing_mpesa), cash: num(s.closing_count), visa: num(s.closing_card), strong: true,
+      },
+      {
+        label: 'Over / short',
+        mpesa: num(s.over_short_mpesa), cash: num(s.over_short), visa: num(s.over_short_card), sign: 'diff',
+      },
     )
+  }
+  const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
+  const cell = (v: number | null, sign?: TillRow['sign']) => {
+    if (v === null) return dash
+    if (sign === 'in') return <span className="text-emerald-600 dark:text-emerald-300">+{formatMoney(v)}</span>
+    if (sign === 'out') return <span className="text-rose-600 dark:text-rose-300">−{formatMoney(v)}</span>
+    if (sign === 'diff')
+      return (
+        <span className={v === 0 ? t.muted : v > 0 ? 'text-sky-600 dark:text-sky-300' : 'text-rose-600 dark:text-rose-300'}>
+          {v === 0 ? formatMoney(0) : `${v > 0 ? '+' : '−'}${formatMoney(Math.abs(v))}`}
+        </span>
+      )
+    return <>{formatMoney(v)}</>
+  }
+  const rowTotal = (r: TillRow) => (r.mpesa ?? 0) + (r.cash ?? 0) + (r.visa ?? 0)
+  const th = 'px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wider'
+  const td = 'border-t border-slate-900/10 px-3 py-2.5 text-right text-sm dark:border-white/10'
   return (
     <Panel t={t} title={title}>
       <div className="overflow-x-auto">
-        <div className={`min-w-[24rem] divide-y divide-slate-900/5 dark:divide-white/5`}>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <Wallet className={icon} /> Opening cash
-              <span className={`text-xs ${t.muted}`}>— {s.opened_by_name ?? 'staff'}, {fmtDT(s.opened_at)}</span>
-            </span>
-            <span className="font-medium">{formatMoney(s.opening_float)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <Smartphone className={icon} /> Opening M-Pesa
-            </span>
-            <span className="font-medium">{formatMoney(s.opening_mpesa)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <CreditCard className={icon} /> Opening credit card
-            </span>
-            <span className="font-medium">{formatMoney(s.opening_card)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <ArrowUpFromLine className={icon} /> Cash received
-              <span className={`text-xs ${t.muted}`}>— {s.cash_in_count} cash {s.cash_in_count === 1 ? 'payment' : 'payments'} on bookings</span>
-            </span>
-            <span className="font-medium text-emerald-600 dark:text-emerald-300">+{formatMoney(s.cash_in)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <ArrowUpFromLine className={icon} /> M-Pesa received
-              <span className={`text-xs ${t.muted}`}>— {s.mpesa_in_count} {s.mpesa_in_count === 1 ? 'payment' : 'payments'} on bookings</span>
-            </span>
-            <span className="font-medium text-emerald-600 dark:text-emerald-300">+{formatMoney(s.mpesa_in)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <ArrowUpFromLine className={icon} /> Card received
-              <span className={`text-xs ${t.muted}`}>— {s.card_in_count} {s.card_in_count === 1 ? 'payment' : 'payments'} on bookings</span>
-            </span>
-            <span className="font-medium text-emerald-600 dark:text-emerald-300">+{formatMoney(s.card_in)}</span>
-          </div>
-          <div className={row}>
-            <span className="flex items-center gap-2">
-              <ArrowDownToLine className={icon} /> Drawings out
-              <span className={`text-xs ${t.muted}`}>
-                — {s.drawings.length} {s.drawings.length === 1 ? 'drawing' : 'drawings'}
-                {' · '}cash {formatMoney(s.drawings_cash)} · M-Pesa {formatMoney(s.drawings_mpesa)} · card {formatMoney(s.drawings_card)}
-              </span>
-            </span>
-            <span className="font-medium text-rose-600 dark:text-rose-300">−{formatMoney(s.drawings_total)}</span>
-          </div>
+        <table className="w-full min-w-[28rem] border-collapse">
+          <thead>
+            <tr className={t.muted}>
+              <th className={`${th} text-left`}> </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><Smartphone className="size-3.5" /> M-Pesa</span>
+              </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><Wallet className="size-3.5" /> Cash</span>
+              </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><CreditCard className="size-3.5" /> Visa</span>
+              </th>
+              <th className={th}>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.label} className={r.strong ? 'font-semibold' : ''}>
+                <td className={`${td} text-left`}>
+                  <span className="font-medium">{r.label}</span>
+                  {r.hint && <span className={`block text-[11px] font-normal ${t.muted}`}>{r.hint}</span>}
+                </td>
+                <td className={td}>{cell(r.mpesa, r.sign)}</td>
+                <td className={td}>{cell(r.cash, r.sign)}</td>
+                <td className={td}>{cell(r.visa, r.sign)}</td>
+                <td className={td}>{cell(rowTotal(r), r.sign)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {s.drawings.length > 0 && (
+        <ul className="mt-2 divide-y divide-slate-900/5 border-t border-slate-900/10 dark:divide-white/5 dark:border-white/10">
           {s.drawings.map((d) => (
-            <div key={d.id} className={`${row} pl-9 text-xs ${t.muted}`}>
-              <span className="min-w-0 truncate">
+            <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+              <span className={`min-w-0 truncate ${t.muted}`}>
                 {fmtT(d.created_at)} · {DRAWING_LABEL[d.method]} · {d.reason || 'Drawing'}{d.given_to ? ` — ${d.given_to}` : ''}{d.created_by_name ? ` (${d.created_by_name})` : ''}
               </span>
-              <span className="shrink-0">−{formatMoney(d.amount)}</span>
-            </div>
+              <span className="shrink-0 font-medium text-rose-600 dark:text-rose-300">−{formatMoney(d.amount)}</span>
+            </li>
           ))}
-          <div className={`${row} font-semibold`}>
-            <span className="flex items-center gap-2">
-              <Scale className={icon} /> Expected in drawer
-            </span>
-            <span>{formatMoney(s.expected)}</span>
-          </div>
-          <div className={`${row} font-semibold`}>
-            <span className="flex items-center gap-2">
-              <Smartphone className={icon} /> Expected M-Pesa
-            </span>
-            <span>{formatMoney(s.expected_mpesa)}</span>
-          </div>
-          <div className={`${row} font-semibold`}>
-            <span className="flex items-center gap-2">
-              <CreditCard className={icon} /> Expected card
-            </span>
-            <span>{formatMoney(s.expected_card)}</span>
-          </div>
-          {s.closed_at && (
-            <>
-              <div className={row}>
-                <span className="flex items-center gap-2">
-                  <Lock className={icon} /> Counted cash
-                  <span className={`text-xs ${t.muted}`}>— {s.closed_by_name ?? 'staff'}, {fmtDT(s.closed_at)}</span>
-                </span>
-                <span className="flex items-center gap-2 font-medium">
-                  {formatMoney(s.closing_count ?? 0)}{osPill(overShort)}
-                </span>
-              </div>
-              <div className={row}>
-                <span className="flex items-center gap-2">
-                  <Smartphone className={icon} /> Counted M-Pesa
-                </span>
-                <span className="flex items-center gap-2 font-medium">
-                  {s.closing_mpesa === null ? '—' : formatMoney(s.closing_mpesa)}{osPill(overShortMpesa)}
-                </span>
-              </div>
-              <div className={row}>
-                <span className="flex items-center gap-2">
-                  <CreditCard className={icon} /> Counted card
-                </span>
-                <span className="flex items-center gap-2 font-medium">
-                  {s.closing_card === null ? '—' : formatMoney(s.closing_card)}{osPill(overShortCard)}
-                </span>
-              </div>
-            </>
-          )}
-          {s.closing_note && (
-            <p className={`px-3 py-2 text-xs ${t.muted}`}>Closing note — “{s.closing_note}”</p>
-          )}
-        </div>
-      </div>
+        </ul>
+      )}
+      {s.closing_note && (
+        <p className={`px-3 py-2 text-xs ${t.muted}`}>Closing note — “{s.closing_note}”</p>
+      )}
     </Panel>
   )
 }

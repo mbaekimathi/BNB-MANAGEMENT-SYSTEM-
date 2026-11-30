@@ -76,11 +76,11 @@ export default function Expenses({ t, me }: AccountPageProps) {
     }
   }
 
-  async function togglePaid(row: Expense) {
+  async function markPaid(row: Expense) {
     setBusyId(row.id)
     setFlash({ text: '', bad: false })
     try {
-      const next = await bnb.updateExpense(row.id, { payment_status: row.payment_status === 'paid' ? 'pending' : 'paid' })
+      const next = await bnb.updateExpense(row.id, { payment_status: 'paid' })
       setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
@@ -180,9 +180,11 @@ export default function Expenses({ t, me }: AccountPageProps) {
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex items-center justify-end gap-1.5">
-                        <Button t={t} variant="ghost" className="h-7 px-2.5 text-[11px]" busy={busyId === row.id} onClick={() => togglePaid(row)}>
-                          {row.payment_status === 'paid' ? 'Mark pending' : 'Mark paid'}
-                        </Button>
+                        {row.payment_status !== 'paid' && (
+                          <Button t={t} variant="ghost" className="h-7 px-2.5 text-[11px]" busy={busyId === row.id} onClick={() => markPaid(row)}>
+                            Mark paid
+                          </Button>
+                        )}
                         <Button t={t} variant="danger" className="h-7 px-2.5 text-[11px]" busy={busyId === row.id} onClick={() => remove(row)} aria-label={`Delete ${row.name}`}>
                           <Trash2 className="size-3.5" />
                         </Button>

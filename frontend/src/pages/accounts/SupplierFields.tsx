@@ -1,11 +1,15 @@
-import { useId } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { useState, type KeyboardEvent } from 'react'
 import { Input } from '../../components/hr/ui'
 import type { Supplier } from '../../lib/bnb'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
-/** Supplier name + phone with autocomplete — picking an existing name fills
- *  the phone; a new name is registered into the system on save (the backend
- *  upserts suppliers by branch + name). */
+type Field = 'name' | 'phone'
+
+/** Supplier name + phone with live suggestions — typing in either field
+ *  filters the branch's known suppliers on both name and phone; picking a
+ *  row fills both fields. A new name is registered into the system on save
+ *  (the backend upserts suppliers by branch + name). */
 export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nameError, phoneError, autoFocus = true }: {
   t: WorkspaceTheme
   suppliers: Supplier[]
@@ -17,28 +21,86 @@ export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nam
   phoneError?: string
   autoFocus?: boolean
 }) {
-  const listId = useId()
+  const [open, setOpen] = useState<Field | null>(null)
+  const query = (open === 'phone' ? phone : name).trim().toLowerCase()
+  const filtered = query
+    ? suppliers.filter((s) => s.name.toLowerCase().includes(query) || s.phone.toLowerCase().includes(query))
+    : []
+
+  const pick = (s: Supplier) => {
+    onName(s.name)
+    onPhone(s.phone)
+    setOpen(null)
+  }
+
+  const menu = (field: Field) => (
+    <AnimatePresence>
+      {open === field && filtered.length > 0 && (
+        <motion.ul
+          role="listbox"
+          aria-label="Supplier suggestions"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.15 }}
+          className={`absolute left-0 top-full z-30 mt-1 max-h-56 w-full overflow-y-auto py-1 shadow-xl ${t.radius} ${t.card}`}
+        >
+          {filtered.map((s) => (
+            <li key={s.id}>
+              <button
+                type="button"
+                role="option"
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  pick(s)
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-sm transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+              >
+                <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                <span className={`shrink-0 text-xs ${t.muted}`}>{s.phone}</span>
+              </button>
+            </li>
+          ))}
+        </motion.ul>
+      )}
+    </AnimatePresence>
+  )
+
+  const fieldProps = (field: Field) => ({
+    autoComplete: 'off',
+    onFocus: () => setOpen(field),
+    onBlur: () => setOpen((o) => (o === field ? null : o)),
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => e.key === 'Escape' && setOpen(null),
+  })
+
   return (
     <>
-      <div>
-        <Input t={t} label="Supplier name" list={listId} required autoFocus={autoFocus}
+      <div className="relative">
+        <Input t={t} label="Supplier name" required autoFocus={autoFocus}
           placeholder="e.g. Naivas wholesalers"
           value={name}
           onChange={(e) => {
             const value = e.target.value
             onName(value)
+            setOpen('name')
             const match = suppliers.find((s) => s.name.toLowerCase() === value.trim().toLowerCase())
             if (match?.phone) onPhone(match.phone)
           }}
+          {...fieldProps('name')}
           error={nameError} />
-        <datalist id={listId}>
-          {suppliers.map((s) => (
-            <option key={s.id} value={s.name}>{s.phone || undefined}</option>
-          ))}
-        </datalist>
+        {menu('name')}
       </div>
-      <Input t={t} label="Supplier phone number" placeholder="e.g. 0712 345 678"
-        value={phone} onChange={(e) => onPhone(e.target.value)} error={phoneError} />
+      <div className="relative">
+        <Input t={t} label="Supplier phone number" placeholder="e.g. 0712 345 678"
+          value={phone}
+          onChange={(e) => {
+            onPhone(e.target.value)
+            setOpen('phone')
+          }}
+          {...fieldProps('phone')}
+          error={phoneError} />
+        {menu('phone')}
+      </div>
     </>
   )
 }

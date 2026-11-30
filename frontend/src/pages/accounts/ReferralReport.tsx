@@ -1,13 +1,16 @@
 import { Award, CheckCircle2, Gift, Hourglass, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
-import { bnb } from '../../lib/bnb'
+import { bnb, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
   downloadCsv, esc, fmtDT, initials, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
+
+/** Commission still owed to the referrer — matured minus what's been paid out. */
+const outstanding = (r: Referral) => Math.max(0, Number(r.matured) - Number(r.paid_out))
 
 export default function ReferralReport(props: AccountPageProps) {
   return (
@@ -35,6 +38,8 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       billed: sum(rows.map((r) => Number(r.billed))),
       commission: sum(rows.map((r) => Number(r.commission))),
       maturedTotal: sum(rows.map((r) => Number(r.matured))),
+      paidOut: sum(rows.map((r) => Number(r.paid_out))),
+      balance: sum(rows.map((r) => outstanding(r))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [referrals.data, fromD, toD])
@@ -45,15 +50,15 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Referral summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Voucher,Commission,Commission matured,Referrer,Referrer phone,Referred client,Client phone,Room,Booking status,Created,Client paid,Client billed,Maturity,Redeemed at,Redeemed by')
+    lines.push('No,Voucher,Commission,Commission matured,Paid to referrer,Referrer balance,Referrer,Referrer phone,Referred client,Client phone,Room,Booking status,Created,Client paid,Client billed,Client balance,Maturity,Redeemed at,Redeemed by')
     report.rows.forEach((r, i) => {
       lines.push([
-        i + 1, r.voucher_code, r.commission, r.matured, r.referrer_name, r.referrer_phone, r.guest_name, r.guest_phone,
+        i + 1, r.voucher_code, r.commission, r.matured, r.paid_out, outstanding(r).toFixed(2), r.referrer_name, r.referrer_phone, r.guest_name, r.guest_phone,
         r.room_name ?? '', r.booking_status_label, r.created_at, r.paid, r.billed,
-        r.maturity_label, r.redeemed_at ?? '', r.redeemed_by_name ?? '',
+        Math.max(0, Number(r.billed) - Number(r.paid)).toFixed(2), r.maturity_label, r.redeemed_at ?? '', r.redeemed_by_name ?? '',
       ].map(esc).join(','))
     })
-    lines.push(['Total', '', report.commission.toFixed(2), report.maturedTotal.toFixed(2), '', '', '', '', '', '', '', report.paid.toFixed(2), report.billed.toFixed(2), '', '', ''].map(esc).join(','))
+    lines.push(['Total', '', report.commission.toFixed(2), report.maturedTotal.toFixed(2), report.paidOut.toFixed(2), report.balance.toFixed(2), '', '', '', '', '', '', '', report.paid.toFixed(2), report.billed.toFixed(2), Math.max(0, report.billed - report.paid).toFixed(2), '', '', ''].map(esc).join(','))
     downloadCsv(`referral-report-${fromD}-to-${toD}.csv`, lines)
   }
 
@@ -87,7 +92,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <div className="p-5"><Empty t={t} icon={Gift} title="No referrals in this period" text="Gift vouchers created in the selected dates appear here." /></div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="rtable w-full min-w-[60rem] border-collapse text-left text-[11px]">
+                <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -100,6 +105,8 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.emerald}`}>Client paid</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Commission</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Matured</th>
+                      <th className={`${TH} text-right ${TXT.emerald}`}>Paid out</th>
+                      <th className={`${TH} text-right ${TXT.amber}`}>Balance</th>
                       <th className={`${TH} ${t.muted}`}>Maturity</th>
                       <th className={`${TH} ${t.muted}`}>Redeemed</th>
                     </tr>
@@ -127,12 +134,19 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={`${TD} font-medium`}>{r.room_name ?? '—'}</td>
                         <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.created_at)}</td>
                         <td className={`${TD} text-right font-medium ${TXT.teal}`}>{formatMoney(r.billed)}</td>
-                        <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid)}</td>
+                        <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>
+                          {formatMoney(r.paid)}
+                          {Number(r.billed) - Number(r.paid) > 0 && (
+                            <span className={`block text-[10px] font-normal ${t.muted}`}>bal {formatMoney(Number(r.billed) - Number(r.paid))}</span>
+                          )}
+                        </td>
                         <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>{formatMoney(r.commission)}</td>
                         <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>
                           {formatMoney(r.matured)}
                           <span className={`block text-[10px] font-normal ${t.muted}`}>{Number(r.days_matured)} of {r.days_total} days</span>
                         </td>
+                        <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid_out)}</td>
+                        <td className={`${TD} text-right font-semibold ${TXT.amber}`}>{formatMoney(outstanding(r))}</td>
                         <td className={TD}><Pill tone={MATURITY_TONE[r.maturity] ?? 'slate'}>{r.maturity_label}</Pill></td>
                         <td className={`${TD} whitespace-nowrap`}>
                           {r.redeemed_at ? (
@@ -152,6 +166,8 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(report.commission)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(report.maturedTotal)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paidOut)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(report.balance)}</td>
                       <td className="px-2 py-2.5" colSpan={2}></td>
                     </tr>
                   </tfoot>

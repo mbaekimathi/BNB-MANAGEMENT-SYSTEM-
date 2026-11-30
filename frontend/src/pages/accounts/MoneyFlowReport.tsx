@@ -12,8 +12,9 @@ import type { AccountPageProps } from './types'
 const PAY_TONE: Record<string, Tone> = { paid: 'green', pending: 'amber' }
 const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Stock: 'violet', Drawing: 'indigo' }
 
-/** A labelled row of the channel matrix — `null` cells draw a dash. */
-type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; credits: number | null }
+/** A labelled row of the channel matrix — `null` cells draw a dash. Advances is
+ *  a memo column: that money already sits inside the channel columns. */
+type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; credits: number | null; advances: number | null }
 
 export default function MoneyFlowReport(props: AccountPageProps) {
   return (
@@ -72,6 +73,14 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       payments,
       /** Advance money taken on reservations — the prepaid slice of `payments`. */
       prepaid: sum(payments.filter(({ p }) => p.prepayment).map(({ p }) => Number(p.amount))),
+      /** Legacy deposits recorded inside the period — the other half of advances in. */
+      depIn: sum(live.filter((b) => Number(b.deposit) > 0 && inRange(b.created_at)).map((b) => Number(b.deposit))),
+      /** Advance money still held at period end — everything collected on
+       *  reservations yet to arrive, plus overpayments owed back to guests. */
+      advHeld: sum(live.map((b) => {
+        const money = Number(b.deposit ?? 0) + sum((b.payments ?? []).map((p) => Number(p.amount)))
+        return b.status === 'reserved' ? money : Math.max(0, -Number(b.balance))
+      })),
       deposits: sum(stays.map((b) => Number(b.deposit ?? 0))),
       cashIn: by('cash'),
       mpesaIn: by('mpesa'),
@@ -127,14 +136,19 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   /** Credits column — unpaid supplier bills, and guest balances + vouchers still owed. */
   const creditOut = report.expPending + report.purPending
   const creditBal = report.owed + report.credits
+  /** Advances column — prepayments and deposits collected in the period, and
+   *  the advance money still held for guests at period end. It's a memo: the
+   *  money itself already sits inside the channel columns. */
+  const advIn = report.prepaid + report.depIn
   const matrix: MatrixRow[] = [
-    { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, credits: null },
-    { label: 'Money in', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null },
-    { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null },
-    { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther },
-    { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, credits: creditBal },
+    { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, credits: null, advances: null },
+    { label: 'Money in', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null, advances: advIn },
+    { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null, advances: null },
+    { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther, advances: null },
+    { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, credits: creditBal, advances: report.advHeld },
   ]
   const netCh = { cash: closeBal.cash - openBal.cash, mpesa: closeBal.mpesa - openBal.mpesa, visa: closeBal.visa - openBal.visa }
+  /** Row totals skip advances — that money is already counted in its channel. */
   const rowTotal = (r: MatrixRow) => sum([r.cash, r.mpesa, r.visa, r.credits].filter((c): c is number => c != null))
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
@@ -154,9 +168,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`General money flow report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
     lines.push('MONEY FLOW BY CHANNEL')
-    lines.push(',Cash,M-Pesa,Visa,Credits,Total')
+    lines.push(',Cash,M-Pesa,Visa,Credits,Advances,Total')
     const csvNum = (n: number | null) => (n == null ? '' : n.toFixed(2))
-    matrix.forEach((r) => lines.push([r.label, csvNum(r.cash), csvNum(r.mpesa), csvNum(r.visa), csvNum(r.credits), rowTotal(r).toFixed(2)].map(esc).join(',')))
+    matrix.forEach((r) => lines.push([r.label, csvNum(r.cash), csvNum(r.mpesa), csvNum(r.visa), csvNum(r.credits), csvNum(r.advances), rowTotal(r).toFixed(2)].map(esc).join(',')))
     lines.push(['Net change', netCh.cash.toFixed(2), netCh.mpesa.toFixed(2), netCh.visa.toFixed(2), '', (netCh.cash + netCh.mpesa + netCh.visa).toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push('MONEY IN')
@@ -168,11 +182,13 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('Date,Type,Detail,Paid to,Status,Amount')
     report.out.forEach((r) => lines.push([r.at, r.kind, r.detail, r.payee, r.status, r.amount.toFixed(2)].map(esc).join(',')))
     lines.push('')
-    lines.push('COMMITMENTS & CREDITS')
+    lines.push('COMMITMENTS, CREDITS & ADVANCES')
     lines.push(`Pending expenses,${report.expPending.toFixed(2)}`)
     lines.push(`Pending stock purchases,${report.purPending.toFixed(2)}`)
     lines.push(`Outstanding guest balances,${report.owed.toFixed(2)}`)
     lines.push(`Credit vouchers issued,${report.credits.toFixed(2)}`)
+    lines.push(`Advances collected this period,${advIn.toFixed(2)}`)
+    lines.push(`Advance money still held,${report.advHeld.toFixed(2)}`)
     lines.push(`Gift vouchers redeemed,${report.gifts.length},${report.giftTotal.toFixed(2)}`)
 
     downloadCsv(`money-flow-report-${fromD}-to-${toD}.csv`, lines)
@@ -220,6 +236,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
                     <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
                     <th className={`${TH} text-right ${TXT.teal}`}>Credits</th>
+                    <th className={`${TH} text-right ${TXT.violet}`}>Advances</th>
                     <th className={`${TH} text-right ${t.muted}`}>Total</th>
                   </tr>
                 </thead>
@@ -231,6 +248,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`${TD} text-right`}>{cell(r.mpesa, CH_HUE.mpesa)}</td>
                       <td className={`${TD} text-right`}>{cell(r.visa, CH_HUE.visa)}</td>
                       <td className={`${TD} text-right`}>{cell(r.credits, 'teal')}</td>
+                      <td className={`${TD} text-right`}>{cell(r.advances, 'violet')}</td>
                       <td className={`${TD} text-right font-semibold`}>{rowTotal(r) ? formatMoney(rowTotal(r)) : dash}</td>
                     </tr>
                   ))}
@@ -242,6 +260,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(netCh.mpesa)}</td>
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(netCh.visa)}</td>
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
                     <td className="px-2 py-2.5 text-right">{formatMoney(netCh.cash + netCh.mpesa + netCh.visa)}</td>
                   </tr>
                 </tfoot>
@@ -250,6 +269,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
             <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
               Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
+              Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
               {report.otherIn ? ` Bank & other collections this period: ${formatMoney(report.otherIn)}.` : ''}
             </p>
 
