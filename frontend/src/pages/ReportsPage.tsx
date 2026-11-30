@@ -1,7 +1,10 @@
 import { Building2 } from 'lucide-react'
-import type { ComponentType } from 'react'
-import { Empty, PageHeader, Panel } from '../components/hr/ui'
+import { useState, type ComponentType } from 'react'
+import { Empty, PageHeader, Panel, Select } from '../components/hr/ui'
 import type { Employee } from '../lib/api'
+import { bnb } from '../lib/bnb'
+import { useApi } from '../lib/hr'
+import { isBranchRole } from '../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import ClientReport from './accounts/ClientReport'
 import MoneyFlowReport from './accounts/MoneyFlowReport'
@@ -23,10 +26,40 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
 
 export default function ReportsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const Page = PAGES[item.slug] ?? Report
+  /** Company roles have no branch — they report across all of them and filter per branch. */
+  const companyWide = !isBranchRole(me.role)
+  const branches = useApi(() => (companyWide ? bnb.branches() : Promise.resolve(null)), [companyWide])
+  const [branch, setBranch] = useState('')
+  const scope = branch
+    ? ((branches.data ?? []).find((b) => String(b.id) === branch)?.name ?? 'Branch')
+    : 'All branches'
+
   return (
     <div className="space-y-5">
       <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
-      {!me.branch ? (
+      {companyWide ? (
+        <>
+          <Panel t={t} title="Branch">
+            <Select
+              t={t}
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              aria-label="Filter reports by branch"
+              className="sm:max-w-xs"
+            >
+              <option value="">All branches</option>
+              {(branches.data ?? []).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </Select>
+          </Panel>
+          <div data-report-root className="space-y-5">
+            <Page t={t} me={me} branch={branch ? Number(branch) : undefined} scope={scope} />
+          </div>
+        </>
+      ) : !me.branch ? (
         <Panel t={t}>
           <Empty
             t={t}

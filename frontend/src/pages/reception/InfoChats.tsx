@@ -7,7 +7,7 @@ import { formatMoney } from '../../lib/hr'
 import { fmtTime, sameDay } from '../../lib/notifications'
 import { clientPath } from '../../lib/roles'
 import { useNow } from '../../lib/time'
-import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, WaAvatar, wa } from './chat-ui'
+import { Bubble, ChipBar, ChatScroll, ChatThemeToggle, Composer, SysChip, Wallpaper, WaAvatar, wa } from './chat-ui'
 import { dueCheckOuts, fmtD, fmtDT, freeRooms, inHouse } from './wa-util'
 
 interface Msg {
@@ -62,6 +62,7 @@ function Shell({ name, sub, icon, onBack, children }: {
           <p className={`truncate text-[15px] font-medium ${wa.text}`}>{name}</p>
           <p className={`truncate text-[12.5px] ${wa.muted}`}>{sub}</p>
         </div>
+        <ChatThemeToggle />
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Wallpaper />
@@ -515,6 +516,7 @@ export function InHousePane({ bookings, me, onBack }: {
             {house.length} guest{house.length === 1 ? '' : 's'} · {formatMoney(owing)} in balances
           </p>
         </div>
+        <ChatThemeToggle />
       </header>
 
       <div className={`px-3 pb-2 pt-1 ${wa.panel}`}>

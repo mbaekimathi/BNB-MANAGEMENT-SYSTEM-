@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, Clock, Construction, Contact, Hash, History, Hourglass, Mail, MapPin, MessageCircle, Minus, Phone, Ticket, TrendingDown, TrendingUp, Users, Wallet, type LucideIcon } from 'lucide-react'
+import { AlarmClock, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, Clock, Construction, Contact, Download, Hash, History, Hourglass, Mail, MapPin, MessageCircle, Minus, Phone, Ticket, TrendingDown, TrendingUp, Users, Wallet, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, LinkButton, Loading, Panel, Pill } from '../components/hr/ui'
@@ -24,6 +24,8 @@ const CheckInPage = lazy(() => import('./CheckInPage'))
 const ClientsPage = lazy(() => import('./ClientsPage'))
 const ExtraPackagesPage = lazy(() => import('./ExtraPackagesPage'))
 const GuestsInHousePage = lazy(() => import('./GuestsInHousePage'))
+const KioskItemsPage = lazy(() => import('./KioskItemsPage'))
+const KioskReportsPage = lazy(() => import('./KioskReportsPage'))
 const AllTransactionsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.AllTransactionsPage })))
 const CheckOutsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.CheckOutsPage })))
 const NotificationsPage = lazy(() => import('./NotificationsPage'))
@@ -34,13 +36,13 @@ const RegisterClientPage = lazy(() => import('./ReservationsPage').then((m) => (
 const ReportsPage = lazy(() => import('./ReportsPage'))
 const RoomAvailabilityPage = lazy(() => import('./RoomAvailabilityPage'))
 const RoomManagementPage = lazy(() => import('./RoomManagementPage'))
+const StaffAccountsPage = lazy(() => import('./StaffAccountsPage'))
 const TeamShiftsPage = lazy(() => import('./TeamShiftsPage'))
 const TicketsPage = lazy(() => import('./TicketsPage'))
 const AssistantWidget = lazy(() => import('./reception/AssistantWidget'))
 const ChatApp = lazy(() => import('./reception/AssistantWidget').then((m) => ({ default: m.BotPanel })))
 const BnbPage = lazy(() => import('./bnb').then((m) => ({ default: m.BnbPage })))
 const HrPage = lazy(() => import('./hr').then((m) => ({ default: m.HrPage })))
-
 /** Register-client sidebar children → the form mode they open with. */
 const REGISTER_MODES: Record<string, RegisterMode> = { '': 'reserve', 'check-in': 'stay', 'day-rest': 'dayrest' }
 
@@ -49,6 +51,15 @@ const REGISTER_DONE: Record<RegisterMode, [dest: string, label: string]> = {
   reserve: ['guests-in-house', 'Back to guests in house'],
   stay: ['guests-in-house/in-house', 'Back to guests in house'],
   dayrest: ['guests-in-house', 'Back to guests in house'],
+}
+
+/** The room-management section embedded in the admin console — a synthetic
+ *  nav item gives it a heading; it manages rooms across every branch. */
+const ADMIN_ROOMS_ITEM: NavItem = {
+  slug: 'room-management',
+  label: 'Room management',
+  icon: BedDouble,
+  description: 'Every room across all branches — register, edit, suspend or remove them.',
 }
 
 /** Old report URLs under /accounts → the matching section in the new Reports module. */
@@ -178,6 +189,12 @@ function ChatAppLink({ basePath }: { basePath: string }) {
         </span>
         <ArrowUpRight className="relative size-5 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
       </Link>
+      <a
+        href="/chat.html"
+        className="mt-2 inline-flex items-center gap-1.5 px-1 text-xs font-medium text-[#00a884] transition hover:text-[#008069] dark:text-emerald-300"
+      >
+        <Download className="size-3.5" /> Haven Chat is also its own app — open it to install separately
+      </a>
     </motion.section>
   )
 }
@@ -717,10 +734,19 @@ export default function RolePage() {
     content = <Navigate to={`${basePath}/reports/${MOVED_REPORTS[subSlug]}`} replace />
   else if (recep?.slug === 'accounts') content = <AccountsPage item={active} t={workspace.theme} me={user} />
   else if (recep?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
+  /** Company roles get the same reports with a branch picker — all branches or one. */
+  else if (module?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
   else if (mgr?.slug === 'room-management')
     content = <RoomManagementPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
   else if (mgr?.slug === 'extra-packages')
     content = <ExtraPackagesPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+  else if (mgr?.slug === 'kiosk')
+    content =
+      active.slug === 'reports' ? (
+        <KioskReportsPage item={active} t={workspace.theme} me={user} />
+      ) : (
+        <KioskItemsPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+      )
   else if (mgr?.slug === 'branch-settings' || (user.role === 'branch_manager' && active.slug === 'branch-settings'))
     content = <BranchSettingsPage item={active} t={workspace.theme} />
   else if (mgr?.slug === 'team-shifts')
@@ -739,6 +765,8 @@ export default function RolePage() {
       ) : (
         <ReservationsPage item={active} t={workspace.theme} me={user} />
       )
+  else if (user.role === 'admin' && module?.slug === 'staff-accounts')
+    content = <StaffAccountsPage item={active} t={workspace.theme} me={user} />
   else if (user.role === 'admin' && module?.slug === 'branch-setup')
     content = <BranchSetupPage item={active} t={workspace.theme} me={user} />
   else if (top === NOTIFICATIONS_ITEM) content = <NotificationsPage item={active} t={workspace.theme} me={user} />
@@ -748,7 +776,16 @@ export default function RolePage() {
       : module.children && module.children.length > 1
         ? <ModuleOverview workspace={workspace} module={module} basePath={basePath} />
         : <Section workspace={workspace} item={module} />
-  else content = active.slug ? <Section workspace={workspace} item={active} /> : <Overview workspace={workspace} user={user} basePath={basePath} />
+  else content = active.slug ? (
+    <Section workspace={workspace} item={active} />
+  ) : user.role === 'admin' ? (
+    <div className="space-y-6">
+      <Overview workspace={workspace} user={user} basePath={basePath} />
+      <RoomManagementPage item={ADMIN_ROOMS_ITEM} t={workspace.theme} me={user} />
+    </div>
+  ) : (
+    <Overview workspace={workspace} user={user} basePath={basePath} />
+  )
 
   return (
     <WorkspaceLayout

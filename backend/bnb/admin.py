@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, Expense, Referral, Room, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, Expense, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 
 
 class BranchSettingsInline(admin.StackedInline):
@@ -153,3 +153,51 @@ class TillSessionAdmin(admin.ModelAdmin):
     list_filter = ["branch", "closed_at"]
     readonly_fields = ["opened_at"]
     inlines = [TillDrawingInline]
+
+
+@admin.register(KioskItem)
+class KioskItemAdmin(admin.ModelAdmin):
+    ordering = ["branch", "name"]
+    list_display = ["name", "branch", "category", "price", "quantity", "created_by", "created_at"]
+    list_filter = ["category", "branch"]
+    search_fields = ["name", "branch__name"]
+    readonly_fields = ["quantity", "created_at", "updated_at"]
+
+
+class KioskLineInline(admin.TabularInline):
+    model = KioskMovement
+    extra = 0
+    can_delete = False
+    readonly_fields = ["item", "quantity", "unit_price", "amount", "balance_after", "created_by", "created_at"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(KioskReceipt)
+class KioskReceiptAdmin(admin.ModelAdmin):
+    ordering = ["-created_at"]
+    list_display = ["number", "branch", "method", "total", "created_by", "created_at"]
+    list_filter = ["method", "branch"]
+    search_fields = ["number", "branch__name"]
+    readonly_fields = ["number", "created_at"]
+    inlines = [KioskLineInline]
+
+
+@admin.register(KioskPurchase)
+class KioskPurchaseAdmin(admin.ModelAdmin):
+    ordering = ["-created_at"]
+    list_display = ["number", "branch", "supplier_name", "payment_status", "amount_paid", "total", "created_by", "created_at"]
+    list_filter = ["payment_status", "branch"]
+    search_fields = ["number", "supplier_name", "supplier_phone", "branch__name"]
+    readonly_fields = ["number", "created_at"]
+    inlines = [KioskLineInline]
+
+
+@admin.register(KioskMovement)
+class KioskMovementAdmin(admin.ModelAdmin):
+    ordering = ["-created_at"]
+    list_display = ["item", "kind", "reason", "quantity", "balance_after", "receipt", "purchase", "created_by", "created_at"]
+    list_filter = ["kind", "reason", "item__branch"]
+    search_fields = ["item__name", "receipt__number", "purchase__number"]
+    readonly_fields = ["created_at"]

@@ -37,13 +37,13 @@ export default function Report(props: AccountPageProps) {
   )
 }
 
-function ReportBody({ t, me }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500 }))
-  const rooms = useApi(bnb.rooms)
-  const expenses = useApi(bnb.expenses)
-  const purchases = useApi(bnb.purchases)
-  const referrals = useApi(() => bnb.referrals({ limit: 500 }))
-  const tills = useApi(bnb.tills)
+function ReportBody({ t, me, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const rooms = useApi(() => bnb.rooms({ branch }), [branch])
+  const expenses = useApi(() => bnb.expenses({ branch }), [branch])
+  const purchases = useApi(() => bnb.purchases({ branch }), [branch])
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
+  const tills = useApi(() => bnb.tills({ branch }), [branch])
   const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
 
   const roomById = useMemo(() => new Map((rooms.data ?? []).map((r) => [r.id, r])), [rooms.data])
@@ -128,7 +128,9 @@ function ReportBody({ t, me }: AccountPageProps) {
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totOther = report.rows.reduce((s, r) => s + r.other, 0)
-  const branchName = report.stays[0]?.branch_name ?? report.sessions[0]?.branch_name ?? 'Branch'
+  const branchName = scope ?? report.stays[0]?.branch_name ?? report.sessions[0]?.branch_name ?? 'Branch'
+  /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
+  const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && rooms.data && expenses.data && purchases.data && referrals.data && tills.data)
   const error = bookings.error || rooms.error || expenses.error || purchases.error || referrals.error || tills.error
   const loading = (bookings.loading || rooms.loading || expenses.loading || purchases.loading || referrals.loading || tills.loading) && !ready
@@ -256,6 +258,7 @@ function ReportBody({ t, me }: AccountPageProps) {
                             <td className={`${tdCls} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                             <td className={`${tdCls} whitespace-nowrap`}>
                               <span className="block text-xs font-semibold">{r.b.room_name ?? '—'}</span>
+                              {multi && <span className={`block text-[10px] ${t.muted}`}>{r.b.branch_name}</span>}
                               <Pill tone={STAY_TONE[r.b.status] ?? 'slate'}>{r.b.status_label}</Pill>
                             </td>
                             <td className={`${tdCls} font-medium`}>{room?.type_label ?? '—'}</td>

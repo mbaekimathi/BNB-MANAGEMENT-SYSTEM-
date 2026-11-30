@@ -171,6 +171,7 @@ export const hr = {
   activate: (id: number, role?: Role, branch?: number | null) =>
     api.post<Employee>(`/hr/employees/${id}/activate/`, { role, branch }).then((r) => r.data),
   suspend: (id: number) => api.post<Employee>(`/hr/employees/${id}/suspend/`).then((r) => r.data),
+  deleteEmployee: (id: number) => api.delete(`/hr/employees/${id}/`),
 
   /** Branch manager endpoints — scoped to the staff at their own branch. */
   team: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/team/', { params }).then((r) => r.data)),

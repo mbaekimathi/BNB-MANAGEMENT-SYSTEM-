@@ -8,7 +8,7 @@ import { useApi } from '../../lib/hr'
 import { sameDay } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
 import type { WorkspaceTheme } from '../../lib/workspaces'
-import { ChatRow, WaAvatar, wa, Wallpaper } from './chat-ui'
+import { ChatRow, ChatThemeToggle, WaAvatar, wa, Wallpaper } from './chat-ui'
 import { AssistantChat, CheckOutChat, InHousePane, VacantRoomsChat } from './InfoChats'
 import { dueCheckOuts, fmtD, fmtDT, freeRooms, inHouse } from './wa-util'
 import FrontDeskChat from './FrontDeskChat'
@@ -245,6 +245,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
           >
             <MessageSquarePlus className="size-5" />
           </button>
+          <ChatThemeToggle />
           <button
             type="button"
             onClick={onClose}

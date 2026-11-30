@@ -29,6 +29,12 @@ ACCOUNT_EDIT_ROLES = BNB_ROLES | {User.Role.BRANCH_MANAGER, User.Role.BRANCH_REC
 # edits, suspends and deletes them.
 PACKAGE_VIEW_ROLES = BNB_ROLES | BRANCH_ROLES
 PACKAGE_EDIT_ROLES = BNB_ROLES | {User.Role.BRANCH_MANAGER}
+# Kiosk — branch staff can view items, the stock ledger and receipts; the
+# manager registers and edits items, while managers and receptionists move
+# stock and record sales.
+KIOSK_VIEW_ROLES = BNB_ROLES | BRANCH_ROLES
+KIOSK_EDIT_ROLES = BNB_ROLES | {User.Role.BRANCH_MANAGER}
+KIOSK_SELL_ROLES = BNB_ROLES | {User.Role.BRANCH_MANAGER, User.Role.BRANCH_RECEPTIONIST}
 
 
 class IsBnBStaff(BasePermission):
@@ -104,6 +110,34 @@ class CanManageAccounts(BasePermission):
         if not (user and user.is_authenticated and user.can_sign_in):
             return False
         allowed = ACCOUNT_VIEW_ROLES if request.method in SAFE_METHODS else ACCOUNT_EDIT_ROLES
+        return user.role in allowed
+
+
+class CanManageKioskItems(BasePermission):
+    """Branch staff can view their branch's kiosk items; only the branch manager
+    (and Admin/IT Support) can register, edit or delete them."""
+
+    message = "Only branch managers can change kiosk items."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (user and user.is_authenticated and user.can_sign_in):
+            return False
+        allowed = KIOSK_VIEW_ROLES if request.method in SAFE_METHODS else KIOSK_EDIT_ROLES
+        return user.role in allowed
+
+
+class CanSellKiosk(BasePermission):
+    """Branch staff can view the kiosk stock ledger and receipts; managers and
+    receptionists record stock moves and sales."""
+
+    message = "Only branch managers and receptionists can record kiosk stock moves and sales."
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not (user and user.is_authenticated and user.can_sign_in):
+            return False
+        allowed = KIOSK_VIEW_ROLES if request.method in SAFE_METHODS else KIOSK_SELL_ROLES
         return user.role in allowed
 
 

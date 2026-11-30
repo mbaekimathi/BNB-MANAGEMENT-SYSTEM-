@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
-import { CheckCheck, Mic, Paperclip, Send, Smile } from 'lucide-react'
+import { CheckCheck, Mic, Moon, Paperclip, Send, Smile, Sun } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useTheme } from '../../context/ThemeContext'
 
 /** WhatsApp palette — the same hues the real app uses in light and dark mode. */
 export const wa = {
@@ -77,6 +78,24 @@ export function ChatRow({ name, photo, preview, time, badge, active, muted, onCl
 
 export const fmtTime = (ts: number | string) =>
   new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** The chat app's own light/dark switch — flips the app theme, so every
+ *  `dark:` class in the `wa` palette follows. */
+export function ChatThemeToggle() {
+  const { resolved, toggle } = useTheme()
+  const dark = resolved === 'dark'
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+      className={`grid size-10 place-items-center rounded-full transition ${wa.muted} hover:bg-black/5 dark:hover:bg-white/10`}
+    >
+      {dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
+    </button>
+  )
+}
 
 /** The WhatsApp double-tick — grey when sent, blue once "read" (saved). */
 export function Ticks({ read = true }: { read?: boolean }) {

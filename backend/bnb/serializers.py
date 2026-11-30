@@ -11,7 +11,7 @@ from rest_framework import serializers
 
 from accounts.models import User, six_digit_code
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 from .permissions import TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -144,6 +144,8 @@ class BranchSerializer(serializers.ModelSerializer):
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
             raise serializers.ValidationError("This code is already taken. Please choose another one.")
+        if User.objects.filter(code=value).exists():
+            raise serializers.ValidationError("This code is already used by an employee. Please choose another one.")
         return value
 
     def validate_phone(self, value):
@@ -1774,3 +1776,303 @@ class TillCloseSerializer(serializers.Serializer):
 
     def validate_closing_note(self, value):
         return value.strip()
+
+
+class KioskItemSerializer(serializers.ModelSerializer):
+    # Branch roles never send a branch — the default fills in their own and the viewset enforces it.
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
+    )
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    category = serializers.ChoiceField(choices=KioskItem.Category.choices, required=False)
+    category_label = serializers.CharField(source="get_category_display", read_only=True)
+    image = serializers.ImageField(required=False, allow_null=True)
+    created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
+
+    class Meta:
+        model = KioskItem
+        fields = [
+            "id", "branch", "branch_name", "category", "category_label",
+            "name", "price", "image", "quantity", "created_by_name", "created_at",
+        ]
+        # `quantity` is read-only — stock only changes through KioskMovement.
+        read_only_fields = ["id", "quantity", "created_at"]
+        validators = []
+
+    def validate_name(self, value):
+        return value.strip()
+
+    def validate_price(self, value):
+        if value < 0:
+            raise serializers.ValidationError("The price can't be negative.")
+        return value
+
+    def validate_image(self, value):
+        if value and value.size > MAX_PHOTO_BYTES:
+            raise serializers.ValidationError("The picture must be smaller than 3 MB.")
+        return value
+
+    def validate(self, attrs):
+        name = (attrs.get("name") or getattr(self.instance, "name", "")).strip()
+        branch = attrs.get("branch") or self.context.get("user_branch") or getattr(self.instance, "branch", None)
+        if name and branch:
+            qs = KioskItem.objects.filter(branch=branch, name__iexact=name)
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError({"name": "An item with this name already exists at this branch."})
+        return attrs
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["image"] = instance.image.url if instance.image else None
+        return data
+
+
+class KioskMovementSerializer(serializers.ModelSerializer):
+    item_name = serializers.CharField(source="item.name", read_only=True)
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    reason_label = serializers.CharField(source="get_reason_display", read_only=True)
+    receipt_number = serializers.CharField(source="receipt.number", read_only=True, default=None)
+    purchase_number = serializers.CharField(source="purchase.number", read_only=True, default=None)
+    created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
+
+    class Meta:
+        model = KioskMovement
+        fields = [
+            "id", "item", "item_name", "kind", "kind_label", "reason", "reason_label",
+            "quantity", "unit_price", "amount", "receipt", "receipt_number",
+            "purchase", "purchase_number", "balance_after", "note", "created_by_name", "created_at",
+        ]
+        read_only_fields = fields
+
+
+class KioskMoveSerializer(serializers.Serializer):
+    """Body of a manual stock adjustment — restocks and non-sale stock outs.
+    Sales go through the receipt endpoint so every sale issues a receipt."""
+
+    item = serializers.PrimaryKeyRelatedField(queryset=KioskItem.objects.all())
+    kind = serializers.ChoiceField(choices=KioskMovement.Kind.choices)
+    reason = serializers.ChoiceField(choices=KioskMovement.Reason.choices)
+    quantity = serializers.IntegerField(min_value=1)
+    note = serializers.CharField(max_length=200, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        kind, reason = attrs["kind"], attrs["reason"]
+        ins = {
+            KioskMovement.Reason.RESTOCK, KioskMovement.Reason.RETURN,
+            KioskMovement.Reason.CORRECTION, KioskMovement.Reason.OTHER,
+        }
+        outs = {
+            KioskMovement.Reason.DAMAGE, KioskMovement.Reason.CORRECTION,
+            KioskMovement.Reason.OTHER,
+        }
+        if kind == KioskMovement.Kind.IN and reason not in ins:
+            raise serializers.ValidationError({"reason": "Stock in is a restock, return, correction or other."})
+        if kind == KioskMovement.Kind.OUT:
+            if reason == KioskMovement.Reason.SALE:
+                raise serializers.ValidationError({"reason": "Sales are recorded as a receipt — use the sale form."})
+            if reason not in outs:
+                raise serializers.ValidationError({"reason": "Stock out is a damage, correction or other."})
+        return attrs
+
+
+class KioskSaleLineSerializer(serializers.Serializer):
+    item = serializers.PrimaryKeyRelatedField(queryset=KioskItem.objects.all())
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class KioskReceiptSerializer(serializers.ModelSerializer):
+    # Branch roles never send a branch — the default fills in their own and the viewset enforces it.
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
+    )
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    method = serializers.ChoiceField(choices=KioskReceipt.Method.choices, required=False)
+    method_label = serializers.CharField(source="get_method_display", read_only=True)
+    total = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    lines = KioskMovementSerializer(many=True, read_only=True)
+    sale_lines = serializers.ListField(child=KioskSaleLineSerializer(), write_only=True)
+    created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
+
+    class Meta:
+        model = KioskReceipt
+        fields = [
+            "id", "number", "branch", "branch_name", "method", "method_label",
+            "total", "note", "lines", "sale_lines", "created_by_name", "created_at",
+        ]
+        read_only_fields = ["id", "number", "created_at"]
+
+    def validate_sale_lines(self, value):
+        if not value:
+            raise serializers.ValidationError("Add at least one item to the sale.")
+        seen = set()
+        for line in value:
+            pk = line["item"].pk
+            if pk in seen:
+                raise serializers.ValidationError(
+                    f"{line['item'].name} is listed more than once — combine the quantities."
+                )
+            seen.add(pk)
+        return value
+
+    def create(self, validated_data):
+        lines = validated_data.pop("sale_lines")
+        request = self.context["request"]
+        with transaction.atomic():
+            receipt = KioskReceipt.objects.create(
+                branch=validated_data["branch"], method=validated_data.get("method", KioskReceipt.Method.CASH),
+                note=validated_data.get("note", ""), created_by=request.user, total=0,
+            )
+            # Lock the item rows in a stable order, then check stock inside the
+            # lock so two sales can't race past each other's availability check.
+            locked = {
+                i.pk: i
+                for i in KioskItem.objects.select_for_update().filter(pk__in=[l["item"].pk for l in lines])
+            }
+            total = Decimal(0)
+            movements = []
+            for line in lines:
+                item = locked.get(line["item"].pk)
+                qty = line["quantity"]
+                if item is None or item.branch_id != receipt.branch_id:
+                    raise serializers.ValidationError({"sale_lines": "One of the items doesn't belong to this branch."})
+                if item.quantity < qty:
+                    raise serializers.ValidationError(
+                        {"sale_lines": f"Only {item.quantity} of {item.name} in stock — the sale needs {qty}."}
+                    )
+                item.quantity -= qty
+                item.save(update_fields=["quantity", "updated_at"])
+                amount = item.price * qty
+                movements.append(KioskMovement(
+                    item=item, kind=KioskMovement.Kind.OUT, reason=KioskMovement.Reason.SALE,
+                    quantity=qty, unit_price=item.price, amount=amount, receipt=receipt,
+                    balance_after=item.quantity, created_by=request.user,
+                ))
+                total += amount
+            KioskMovement.objects.bulk_create(movements)
+            receipt.total = total
+            receipt.save(update_fields=["total"])
+        return receipt
+
+
+class KioskStockLineSerializer(serializers.Serializer):
+    """One line of a stock-in delivery — the item, how many arrived and the
+    buying price each. `unit_price` is the cost paid to the supplier."""
+
+    item = serializers.PrimaryKeyRelatedField(queryset=KioskItem.objects.all())
+    quantity = serializers.IntegerField(min_value=1)
+    unit_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, label="buying price each")
+
+
+class KioskPurchaseSerializer(serializers.ModelSerializer):
+    """A kiosk stock-in delivery — supplier contact, the items stocked in with
+    their buying prices, and how the supplier was paid (in full, part or not
+    yet). Creating one writes restock lines to the stock ledger."""
+
+    # Branch roles never send a branch — the default fills in their own and the viewset enforces it.
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
+    )
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    payment_status = serializers.ChoiceField(choices=KioskPurchase.PaymentStatus.choices, required=False)
+    payment_status_label = serializers.CharField(source="get_payment_status_display", read_only=True)
+    amount_paid = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
+    total = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    balance = serializers.SerializerMethodField()
+    lines = KioskMovementSerializer(many=True, read_only=True)
+    stock_lines = serializers.ListField(child=KioskStockLineSerializer(), write_only=True)
+    created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
+
+    class Meta:
+        model = KioskPurchase
+        fields = [
+            "id", "number", "branch", "branch_name", "supplier_name", "supplier_phone",
+            "payment_status", "payment_status_label", "amount_paid", "total", "balance",
+            "note", "lines", "stock_lines", "created_by_name", "created_at",
+        ]
+        read_only_fields = ["id", "number", "created_at"]
+
+    def get_balance(self, obj):
+        return str(obj.total - obj.amount_paid)
+
+    def validate_supplier_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Give the supplier's name.")
+        return value
+
+    def validate_supplier_phone(self, value):
+        value = _normalize_phone(value)
+        if value and not _valid_phone(value):
+            raise serializers.ValidationError("Enter a valid phone number.")
+        return value
+
+    def validate_stock_lines(self, value):
+        if not value:
+            raise serializers.ValidationError("Add at least one item to the delivery.")
+        seen = set()
+        for line in value:
+            pk = line["item"].pk
+            if pk in seen:
+                raise serializers.ValidationError(
+                    f"{line['item'].name} is listed more than once — combine the quantities."
+                )
+            seen.add(pk)
+        return value
+
+    def validate(self, attrs):
+        total = sum((l["unit_price"] * l["quantity"] for l in attrs["stock_lines"]), Decimal(0))
+        pay = attrs.get("payment_status", KioskPurchase.PaymentStatus.PAID)
+        paid = attrs.get("amount_paid")
+        if pay == KioskPurchase.PaymentStatus.PAID:
+            # Fully paid — the amount is the total, whatever the client sent.
+            attrs["amount_paid"] = total
+        elif pay == KioskPurchase.PaymentStatus.UNPAID:
+            attrs["amount_paid"] = Decimal(0)
+        elif paid is None:
+            raise serializers.ValidationError({"amount_paid": "Enter how much of the total was paid."})
+        elif not Decimal(0) < paid < total:
+            raise serializers.ValidationError(
+                {"amount_paid": "A part payment must be more than zero and less than the total."}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        lines = validated_data.pop("stock_lines")
+        request = self.context["request"]
+        with transaction.atomic():
+            purchase = KioskPurchase.objects.create(
+                branch=validated_data["branch"],
+                supplier_name=validated_data["supplier_name"],
+                supplier_phone=validated_data.get("supplier_phone", ""),
+                payment_status=validated_data.get("payment_status", KioskPurchase.PaymentStatus.PAID),
+                amount_paid=validated_data.get("amount_paid", 0),
+                note=validated_data.get("note", ""),
+                created_by=request.user, total=0,
+            )
+            # Lock the item rows in a stable order so two deliveries can't race.
+            locked = {
+                i.pk: i
+                for i in KioskItem.objects.select_for_update().filter(pk__in=[l["item"].pk for l in lines])
+            }
+            total = Decimal(0)
+            movements = []
+            for line in lines:
+                item = locked.get(line["item"].pk)
+                if item is None or item.branch_id != purchase.branch_id:
+                    raise serializers.ValidationError({"stock_lines": "One of the items doesn't belong to this branch."})
+                qty = line["quantity"]
+                item.quantity += qty
+                item.save(update_fields=["quantity", "updated_at"])
+                amount = line["unit_price"] * qty
+                movements.append(KioskMovement(
+                    item=item, kind=KioskMovement.Kind.IN, reason=KioskMovement.Reason.RESTOCK,
+                    quantity=qty, unit_price=line["unit_price"], amount=amount,
+                    purchase=purchase, balance_after=item.quantity, created_by=request.user,
+                ))
+                total += amount
+            KioskMovement.objects.bulk_create(movements)
+            purchase.total = total
+            purchase.save(update_fields=["total"])
+        return purchase

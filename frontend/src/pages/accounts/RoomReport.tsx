@@ -19,9 +19,9 @@ export default function RoomReport(props: AccountPageProps) {
   )
 }
 
-function RoomReportBody({ t, me }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500 }))
-  const rooms = useApi(bnb.rooms)
+function RoomReportBody({ t, me, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const rooms = useApi(() => bnb.rooms({ branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange, overlaps } = useRange()
 
   const report = useMemo(() => {
@@ -100,7 +100,7 @@ function RoomReportBody({ t, me }: AccountPageProps) {
             <SheetHead
               icon={BedDouble}
               title="Room summary report"
-              sub={`${formatDate(fromD)} — ${formatDate(toD)}`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.rows.length ? (
@@ -129,7 +129,10 @@ function RoomReportBody({ t, me }: AccountPageProps) {
                     {report.rows.map((r, i) => (
                       <tr key={r.room.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                         <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                        <td className={`${TD} text-xs font-semibold`}>{r.room.name}</td>
+                        <td className={`${TD} text-xs font-semibold`}>
+                          {r.room.name}
+                          {scope === 'All branches' && <span className={`block text-[10px] font-normal ${t.muted}`}>{r.room.branch_name}</span>}
+                        </td>
                         <td className={`${TD} font-medium`}>{r.room.type_label}</td>
                         <td className={TD}><Pill tone={ROOM_TONE[r.room.status] ?? 'slate'}>{r.room.status_label}</Pill></td>
                         <td className={`${TD} text-right`}>{r.stays || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>

@@ -2,6 +2,7 @@ import uuid
 from pathlib import Path
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 
@@ -82,6 +83,14 @@ class User(AbstractUser):
             # Staff lists filter on status (pending/active) and role.
             models.Index(fields=["status", "role"], name="user_status_role"),
         ]
+
+    def clean(self):
+        super().clean()
+        # Sign-in codes share one pool with branch codes — an employee can never
+        # take a code a branch uses (Branch.clean enforces the reverse).
+        from bnb.models import Branch
+        if self.code and Branch.objects.filter(code=self.code).exists():
+            raise ValidationError({"code": "This code is already used by a branch. Please choose another one."})
 
     def __str__(self):
         return f"{self.get_full_name() or self.email} ({self.code})"

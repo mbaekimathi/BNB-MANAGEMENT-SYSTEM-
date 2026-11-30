@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import models
 from django.db.models.signals import post_delete
@@ -50,6 +51,14 @@ class Branch(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+    def clean(self):
+        super().clean()
+        # Sign-in codes share one pool with employee codes — a branch can never
+        # take a code an employee uses (User.clean enforces the reverse).
+        from accounts.models import User
+        if self.code and User.objects.filter(code=self.code).exists():
+            raise ValidationError({"code": "This code is already used by an employee. Please choose another one."})
 
     def __str__(self):
         return f"{self.name} ({self.code})"
@@ -854,3 +863,185 @@ class TillDrawing(models.Model):
 
     def __str__(self):
         return f"{self.amount} · {self.reason or 'drawing'} ({self.session})"
+
+
+def kiosk_item_image_path(instance, filename):
+    return f"kiosk_items/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+
+
+class KioskItem(models.Model):
+    """An item the branch sells at its kiosk — drinks, snacks, toiletries and
+    other counter goods. `quantity` is the live stock level; every change is
+    written by a KioskMovement so the level always has a ledger behind it."""
+
+    class Category(models.TextChoices):
+        DRINKS = "drinks", "Drinks"
+        SNACKS = "snacks", "Snacks"
+        FOOD = "food", "Food"
+        TOILETRIES = "toiletries", "Toiletries"
+        OTHER = "other", "Other"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="kiosk_items")
+    category = models.CharField(max_length=20, choices=Category.choices, default=Category.OTHER)
+    name = models.CharField("item name", max_length=120)
+    price = models.DecimalField("selling price", max_digits=10, decimal_places=2)
+    image = models.ImageField(upload_to=kiosk_item_image_path, blank=True)
+    quantity = models.PositiveIntegerField("stock on hand", default=0)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kiosk_items_registered",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["branch", "name"], name="kiosk_item_branch_name"),
+        ]
+        indexes = [
+            models.Index(fields=["branch", "name"], name="kioskitem_branch_name"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} · {self.branch.name}"
+
+
+@receiver(post_delete, sender=KioskItem)
+def _delete_kiosk_item_image(sender, instance, **kwargs):
+    if instance.image:
+        instance.image.delete(save=False)
+
+
+class KioskReceipt(models.Model):
+    """One kiosk sale — the receipt it issues. Its item lines are the
+    KioskMovement rows (reason=sale) pointing back here, so stock and receipts
+    can never disagree."""
+
+    class Method(models.TextChoices):
+        MPESA = "mpesa", "M-Pesa"
+        CASH = "cash", "Cash"
+        VISA = "visa", "Visa"
+        OTHER = "other", "Other"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="kiosk_receipts")
+    number = models.CharField("receipt number", max_length=12, unique=True, null=True, editable=False)
+    method = models.CharField(max_length=10, choices=Method.choices, default=Method.CASH)
+    total = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kiosk_sales_recorded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["branch", "-created_at"], name="kioskreceipt_branch_created"),
+        ]
+
+    def __str__(self):
+        return f"{self.number or 'KRC-????'} · {self.total}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.number is None:
+            # Numbers come from the row id, so they only exist after the first save.
+            self.number = f"KRC-{self.pk:04d}"
+            super().save(update_fields=["number"])
+
+
+class KioskPurchase(models.Model):
+    """Stock bought for the kiosk — one supplier delivery that can carry
+    several items. Its KioskMovement rows (kind=in, reason=restock) point
+    back here, so stock levels and the purchase record can never disagree."""
+
+    class PaymentStatus(models.TextChoices):
+        PAID = "paid", "Paid in full"
+        PARTIAL = "partial", "Part paid"
+        UNPAID = "unpaid", "Not paid"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="kiosk_purchases")
+    number = models.CharField("purchase number", max_length=12, unique=True, null=True, editable=False)
+    supplier_name = models.CharField("supplier name", max_length=120)
+    supplier_phone = models.CharField("supplier phone", max_length=30, blank=True)
+    payment_status = models.CharField(
+        "payment status", max_length=10, choices=PaymentStatus.choices, default=PaymentStatus.PAID
+    )
+    amount_paid = models.DecimalField("paid so far", max_digits=10, decimal_places=2, default=0)
+    total = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kiosk_purchases_recorded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["branch", "-created_at"], name="kioskpurchase_branch"),
+        ]
+
+    def __str__(self):
+        return f"{self.number or 'PUR-????'} · {self.supplier_name} · {self.total}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.number is None:
+            # Numbers come from the row id, so they only exist after the first save.
+            self.number = f"PUR-{self.pk:04d}"
+            super().save(update_fields=["number"])
+
+
+class KioskMovement(models.Model):
+    """One stock change on a kiosk item — restocked in, or out through a sale,
+    damage or correction. `balance_after` snapshots the item's level right after
+    the move so the movement report reads like a ledger."""
+
+    class Kind(models.TextChoices):
+        IN = "in", "Stock in"
+        OUT = "out", "Stock out"
+
+    class Reason(models.TextChoices):
+        RESTOCK = "restock", "Restock"
+        RETURN = "return", "Return"
+        SALE = "sale", "Sale"
+        DAMAGE = "damage", "Damage / loss"
+        CORRECTION = "correction", "Correction"
+        OTHER = "other", "Other"
+
+    item = models.ForeignKey(KioskItem, on_delete=models.CASCADE, related_name="movements")
+    kind = models.CharField(max_length=4, choices=Kind.choices)
+    reason = models.CharField(max_length=12, choices=Reason.choices)
+    quantity = models.PositiveIntegerField()
+    # Lines snapshot their unit price — the selling price on sales, the buying
+    # price on restock deliveries — so later price edits don't rewrite history.
+    unit_price = models.DecimalField("price each when recorded", max_digits=10, decimal_places=2, null=True, blank=True)
+    amount = models.DecimalField("line total when recorded", max_digits=10, decimal_places=2, null=True, blank=True)
+    receipt = models.ForeignKey(
+        KioskReceipt, on_delete=models.SET_NULL, null=True, blank=True, related_name="lines"
+    )
+    purchase = models.ForeignKey(
+        KioskPurchase, on_delete=models.SET_NULL, null=True, blank=True, related_name="lines"
+    )
+    balance_after = models.PositiveIntegerField("stock level after this move", default=0)
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kiosk_movements_recorded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["item", "-created_at"], name="kioskmove_item_created"),
+            models.Index(fields=["receipt"], name="kioskmove_receipt"),
+            models.Index(fields=["purchase"], name="kioskmove_purchase"),
+        ]
+
+    def __str__(self):
+        sign = "+" if self.kind == self.Kind.IN else "-"
+        return f"{self.item.name} {sign}{self.quantity} ({self.get_reason_display()})"

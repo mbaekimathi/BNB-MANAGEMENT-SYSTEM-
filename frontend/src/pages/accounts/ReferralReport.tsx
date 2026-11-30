@@ -17,8 +17,8 @@ export default function ReferralReport(props: AccountPageProps) {
   )
 }
 
-function ReferralReportBody({ t, me }: AccountPageProps) {
-  const referrals = useApi(() => bnb.referrals({ limit: 500 }))
+function ReferralReportBody({ t, me, branch, scope }: AccountPageProps) {
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange } = useRange()
 
   const report = useMemo(() => {
@@ -77,7 +77,7 @@ function ReferralReportBody({ t, me }: AccountPageProps) {
             <SheetHead
               icon={Gift}
               title="Referral summary report"
-              sub={`${formatDate(fromD)} — ${formatDate(toD)} · gift vouchers generated when a new client names a referrer`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · gift vouchers generated when a new client names a referrer`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.rows.length ? (

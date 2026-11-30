@@ -5,4 +5,8 @@ import type { WorkspaceTheme } from '../../lib/workspaces'
 export interface AccountPageProps {
   t: WorkspaceTheme
   me: Employee
+  /** Company roles only — the branch picked on the reports page; undefined = all branches. */
+  branch?: number
+  /** Scope label for the sheet header — 'All branches' or the picked branch's name. */
+  scope?: string
 }

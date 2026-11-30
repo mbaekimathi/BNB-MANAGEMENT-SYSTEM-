@@ -19,9 +19,9 @@ export default function PackageReport(props: AccountPageProps) {
   )
 }
 
-function PackageReportBody({ t, me }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500 }))
-  const catalogue = useApi(bnb.packages)
+function PackageReportBody({ t, me, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const catalogue = useApi(() => bnb.packages({ branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange } = useRange()
 
   const report = useMemo(() => {
@@ -90,7 +90,7 @@ function PackageReportBody({ t, me }: AccountPageProps) {
             <SheetHead
               icon={PackageSearch}
               title="Extra packages report"
-              sub={`${formatDate(fromD)} — ${formatDate(toD)} · spa, food, travel and other add-ons sold with stays`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · spa, food, travel and other add-ons sold with stays`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.sales.length ? (

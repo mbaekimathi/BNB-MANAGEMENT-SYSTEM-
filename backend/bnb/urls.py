@@ -15,6 +15,10 @@ router.register("expenses", views.ExpenseViewSet, basename="bnb-expense")
 router.register("suppliers", views.SupplierViewSet, basename="bnb-supplier")
 router.register("stock-purchases", views.StockPurchaseViewSet, basename="bnb-stock-purchase")
 router.register("tills", views.TillViewSet, basename="bnb-till")
+router.register("kiosk-items", views.KioskItemViewSet, basename="bnb-kiosk-item")
+router.register("kiosk-movements", views.KioskMovementViewSet, basename="bnb-kiosk-movement")
+router.register("kiosk-receipts", views.KioskReceiptViewSet, basename="bnb-kiosk-receipt")
+router.register("kiosk-purchases", views.KioskPurchaseViewSet, basename="bnb-kiosk-purchase")
 
 urlpatterns = [
     path("my-branch/", views.BranchProfileView.as_view(), name="my-branch"),

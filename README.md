@@ -13,6 +13,22 @@ New sign-ups choose their own code, upload a profile picture, join as **Branch E
 Roles: Admin, Company Manager, IT Support, Company Store Manager, Branch Store Manager, Branch Manager,
 Branch Receptionist, Branch Employee. Admins change an employee's role in Django admin.
 
+## Installable apps (PWA)
+
+Both entries are installable progressive web apps — open them in Chrome/Edge and tap
+**Install** (or use the "Get the apps" row on the sign-in screen):
+
+| App | Entry | What it is |
+| --- | --- | --- |
+| **Haven Stays** | `/` | The full employee portal. |
+| **Haven Chat** | `/chat.html` | Just the WhatsApp-style front-desk chat — install it separately (receptionist role required). |
+
+`frontend/public/manifest*.json` hold the per-app name/icon/scope, `frontend/public/sw.js` is the
+shared service worker (network-first for pages, cache-first for hashed assets, never caches
+`/api`, `/admin`, `/media` or dev modules). The apartment icons are generated — regenerate with
+`python frontend/scripts/generate_icons.py` after changing `frontend/public/favicon.svg` too.
+On iPhone/iPad install via Share → Add to Home Screen.
+
 ## Quick start (one command)
 
 Windows: double-click `start.bat` (or run `python run.py`). Mac/Linux: `./start.sh`.

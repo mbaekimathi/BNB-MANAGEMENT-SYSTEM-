@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, Calculator, ChevronDown, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, Timer, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, Timer, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
@@ -10,6 +10,7 @@ import { hr, useApi, type ClockAction } from '../../lib/hr'
 import { useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
+import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
 
 /** An in-page section the sidebar links to by anchor — the client portal's
@@ -250,6 +251,11 @@ function SidebarUser({ workspace, user, basePath, active, rail, onNavigate, onLo
             </Link>
           )
         })}
+        <InstallAppButton className={`${row} ${t.navIdle}`}>
+          <Download className="size-[18px] shrink-0" />
+          <span className={rail ? 'md:max-lg:hidden' : ''}>Install app</span>
+          {tip('Install app')}
+        </InstallAppButton>
         <button
           type="button"
           onClick={() => {

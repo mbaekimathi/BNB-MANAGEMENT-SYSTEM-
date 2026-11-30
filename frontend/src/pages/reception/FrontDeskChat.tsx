@@ -1,6 +1,7 @@
 import { ArrowLeft, BedDouble, CheckCheck, DoorOpen, MoreVertical, Pencil, Phone, Video } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
 import {
   bnb, CHECKIN_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, type Booking, type BookingRegister,
@@ -42,8 +43,8 @@ export function clientDirectory(bookings: Booking[]): GuestRef[] {
 }
 
 type Step =
-  | 'menu' | 'name' | 'phone' | 'clientok' | 'idtype' | 'idnum'
-  | 'guests' | 'guests_x' | 'comp_name' | 'comp_room'
+  | 'menu' | 'phone' | 'name' | 'clientok' | 'idtype' | 'idnum'
+  | 'guests' | 'guests_x' | 'comp_phone' | 'compok' | 'comp_name' | 'comp_room'
   | 'startdate' | 'nights' | 'nights_x' | 'hours' | 'hours_x'
   | 'roomtype' | 'room' | 'packages'
   | 'paymethod' | 'payref' | 'payamount' | 'payamount_x' | 'deposit' | 'deposit_x'
@@ -128,6 +129,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   onSaved: () => void
 }) {
   const nav = useNavigate()
+  const { resolved: theme, toggle: toggleTheme } = useTheme()
   const clients = useMemo(() => clientDirectory(bookings), [bookings])
   const liveBookings = useMemo(() => bookings.filter((b) => b.status === 'reserved' || b.status === 'occupied'), [bookings])
   const activePackages = useMemo(() => packages.filter((p) => p.status === 'active'), [packages])
@@ -203,11 +205,14 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           ],
         }])
         break
-      case 'name':
-        bot([{ text: `Great — a ${MODE_LABEL[d.mode].toLowerCase()}. What's the guest's full name?` }])
-        break
       case 'phone':
-        bot([{ text: `And ${d.guest_name.split(' ')[0]}'s phone number?` }])
+        bot([{
+          text: `Great — a ${MODE_LABEL[d.mode].toLowerCase()}. What's the guest's phone number?`,
+          chips: [{ act: 'phone:skip', label: 'Skip' }],
+        }])
+        break
+      case 'name':
+        bot([{ text: "And the guest's full name?" }])
         break
       case 'idtype':
         bot([{
@@ -231,6 +236,14 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'guests_x':
         bot([{ text: 'Type the party size (2–30).' }])
         break
+      case 'comp_phone': {
+        const n = d.compIdx + 2
+        bot([{
+          text: `Guest ${n} of ${d.party.length + 1} — their phone number?`,
+          chips: [{ act: 'phone:skip', label: 'Skip' }],
+        }])
+        break
+      }
       case 'comp_name': {
         const n = d.compIdx + 2
         bot([{ text: `Guest ${n} of ${d.party.length + 1} — their name?` }])
@@ -406,10 +419,10 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
 
   const nextAfterRoom = (d: Draft) => go('packages', d)
 
-  /** Names run first, then dates, then each companion's room — the period has
-   *  to be known before a room can be checked for clashes. */
+  /** Companions' details run first, then dates, then each companion's room —
+   *  the period has to be known before a room can be checked for clashes. */
   const afterGuests = (d: Draft) => {
-    if (d.compIdx < d.party.length) return go('comp_name', d)
+    if (d.compIdx < d.party.length) return go('comp_phone', d)
     if (d.mode === 'reserve') return go('startdate', d)
     // Check-ins and day rests move in now — the clock starts at the answer.
     const nd = { ...d, start: new Date() }
@@ -441,7 +454,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         setStep('menu')
         return
       }
-      go('name', d)
+      go('phone', d)
     } else go('menu', d)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foreign, open, presetRoom, go, bot])
@@ -479,7 +492,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'mode': {
         const mode = val as RegisterMode
         echo(chipLabel)
-        const nd = { ...blankDraft(mode, presetRoom ?? null), guest_name: d.guest_name }
+        const nd = { ...blankDraft(mode, presetRoom ?? null), guest_name: d.guest_name, guest_phone: d.guest_phone }
         setDraft(nd)
         if (foreign) {
           bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} has the counter till open — registrations are view-only until they close it.` }])
@@ -492,7 +505,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           ])
           return
         }
-        return go('name', nd)
+        return go('phone', nd)
       }
       case 'client': {
         echo(chipLabel)
@@ -503,7 +516,25 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           bot([{ text: `Done — ${g.name}'s saved details are in.` }])
           return go('guests', nd)
         }
-        return go('idtype', d)
+        return go('name', d)
+      }
+      case 'phone': {
+        // 'phone:skip' — phones are optional on both guest prompts.
+        if (step !== 'phone' && step !== 'comp_phone') return
+        echo(chipLabel)
+        return go(step === 'comp_phone' ? 'comp_name' : 'name', d)
+      }
+      case 'compclient': {
+        echo(chipLabel)
+        const g = compFound.current
+        compFound.current = null
+        if (val === 'use' && g) {
+          const nd = { ...d, party: d.party.map((p, i) => (i === d.compIdx ? { ...p, name: g.name.toUpperCase() } : p)), compIdx: d.compIdx + 1 }
+          setDraft(nd)
+          bot([{ text: `Done — ${g.name}'s saved details are in.` }])
+          return afterGuests(nd)
+        }
+        return go('comp_name', d)
       }
       case 'id': {
         echo(chipLabel)
@@ -636,6 +667,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   /* ---------- typed answers ---------- */
 
   const foundRef = useRef<GuestRef | null>(null)
+  const compFound = useRef<GuestRef | null>(null)
 
   const onSend = () => {
     const v = text.trim()
@@ -657,14 +689,9 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         if (/check.?in|stay|arriv|night/.test(q)) return onChip({ id: idRef.current, side: 'in', ts: 0, chips: [{ act: 'mode:stay', label: 'Check in now' }] } as Msg, 'mode:stay')
         return go('menu', d)
       }
-      case 'name': {
-        if (v.trim().length < 2) return bot([{ text: 'A full name helps — at least two letters.' }])
-        const nd = { ...d, guest_name: v.trim().toUpperCase() }
-        setDraft(nd)
-        return go('phone', nd)
-      }
       case 'phone': {
-        if (!phoneComplete(v)) return bot([{ text: 'That number looks short — type the full phone number.' }])
+        if (/^(skip|no phone)$/i.test(v.trim())) return go('name', d)
+        if (!phoneComplete(v)) return bot([{ text: 'That number looks short — type the full phone number, or tap Skip.' }])
         const nd = { ...d, guest_phone: v.trim() }
         setDraft(nd)
         const matches = clients.filter((c) => tail9ish(c.phone) === tail9ish(v))
@@ -677,6 +704,12 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           }])
         }
         foundRef.current = null
+        return go('name', nd)
+      }
+      case 'name': {
+        if (v.trim().length < 2) return bot([{ text: 'A full name helps — at least two letters.' }])
+        const nd = { ...d, guest_name: v.trim().toUpperCase() }
+        setDraft(nd)
         return go('idtype', nd)
       }
       case 'clientok':
@@ -697,6 +730,25 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         setDraft(nd)
         return afterGuests(nd)
       }
+      case 'comp_phone': {
+        if (/^(skip|no phone)$/i.test(v.trim())) return go('comp_name', d)
+        if (!phoneComplete(v)) return bot([{ text: 'That number looks short — type the full phone number, or tap Skip.' }])
+        const nd = { ...d, party: d.party.map((p, i) => (i === d.compIdx ? { ...p, phone: v.trim() } : p)) }
+        setDraft(nd)
+        const matches = clients.filter((c) => tail9ish(c.phone) === tail9ish(v))
+        if (matches.length === 1) {
+          compFound.current = matches[0]
+          setStep('compok')
+          return bot([{
+            text: `This number is registered to ${matches[0].name}. Fill in their saved details?`,
+            chips: [{ act: 'compclient:use', label: 'Use saved details' }, { act: 'compclient:keep', label: 'Keep what I typed' }],
+          }])
+        }
+        compFound.current = null
+        return go('comp_name', nd)
+      }
+      case 'compok':
+        return bot([{ text: 'Pick one of the buttons above.' }])
       case 'comp_name': {
         if (v.trim().length < 2) return bot([{ text: 'Their name, please — at least two letters.' }])
         const nd = { ...d, party: d.party.map((p, i) => (i === d.compIdx ? { ...p, name: v.trim().toUpperCase() } : p)), compIdx: d.compIdx + 1 }
@@ -1165,6 +1217,9 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); nav('/branch-receptionist/guests-in-house/in-house') }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
                   Guests in house
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); toggleTheme() }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
+                  {theme === 'dark' ? 'Light mode' : 'Dark mode'}
                 </button>
               </div>
             </>

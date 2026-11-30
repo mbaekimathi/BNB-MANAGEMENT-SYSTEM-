@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
-import { bnb, ROOM_TYPES, SUSPEND_REASONS, type Room, type RoomEdit, type RoomPhoto, type RoomStatus, type RoomType } from '../lib/bnb'
+import { bnb, ROOM_TYPES, SUSPEND_REASONS, type Branch, type Room, type RoomEdit, type RoomPhoto, type RoomStatus, type RoomType } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import { shrinkPhoto } from '../lib/image'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -12,11 +12,12 @@ import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 const ROOM_TONE: Record<RoomStatus, Tone> = { active: 'green', maintenance: 'amber', suspended: 'red' }
 const MAX_PHOTOS = 8
 
-const blank = { name: '', room_type: 'double' as RoomType, capacity: '2', price: '', day_rest_price: '', commission: '', description: '' }
+const blank = { name: '', room_type: 'double' as RoomType, capacity: '2', price: '', day_rest_price: '', commission: '', description: '', branch: '' }
 
 export default function RoomManagementPage({ item, t, me, view = 'list' }: { item: NavItem; t: WorkspaceTheme; me: Employee; view?: 'list' | 'register' }) {
   const { data, error, loading, reload, setData } = useApi(bnb.rooms)
   const [q, setQ] = useState('')
+  const [branchFilter, setBranchFilter] = useState('')
   const [editing, setEditing] = useState<Room | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [deleting, setDeleting] = useState<Room | null>(null)
@@ -26,14 +27,25 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
   const navigate = useNavigate()
   const { pathname } = useLocation()
 
+  /** Company roles (Admin/IT Support) manage rooms across every branch and
+   *  pick a branch per room — branch staff are locked to their own. */
+  const company = !me.branch && (me.role === 'admin' || me.role === 'it_support')
+  const branches = useApi(company ? bnb.branches : () => Promise.resolve([] as Branch[]), [company])
+
   /** Register is a dialog over this list — the /register URL opens it, closing returns here. */
   const listPath = pathname.replace(/\/register$/, '')
   const editingRoom = view === 'register' ? null : editing
 
   const rooms = useMemo(
-    () => (data ?? []).filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q.toLowerCase())),
-    [data, q],
+    () =>
+      (data ?? []).filter(
+        (r) =>
+          (!branchFilter || r.branch === Number(branchFilter)) &&
+          (!q || `${r.name} ${r.type_label}`.toLowerCase().includes(q.toLowerCase())),
+      ),
+    [data, q, branchFilter],
   )
+  const filteredBranch = branchFilter ? (branches.data ?? []).find((b) => b.id === Number(branchFilter)) : undefined
   const active = data?.filter((r) => r.status === 'active').length ?? 0
   const maintenance = data?.filter((r) => r.status === 'maintenance').length ?? 0
   const suspended = data?.filter((r) => r.status === 'suspended').length ?? 0
@@ -62,15 +74,15 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
         title={item.label}
         text={item.description}
         actions={
-          me.branch ? (
-            <Button t={t} onClick={() => { setEditing(null); navigate(`${listPath}/register`) }}>
+          me.branch || company ? (
+            <Button t={t} onClick={() => { setEditing(null); if (company) setFormOpen(true); else navigate(`${listPath}/register`) }}>
               <Plus className="size-3.5" /> Register room
             </Button>
           ) : undefined
         }
       />
 
-      {!me.branch ? (
+      {!me.branch && !company ? (
         <Panel t={t}>
           <Empty
             t={t}
@@ -88,15 +100,23 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
             <Stat t={t} i={3} icon={Ban} label="Suspended" value={data ? suspended : '—'} />
           </div>
 
-          <Panel t={t} title={`Rooms at ${me.branch_name ?? 'your branch'}`}>
-            <div className="relative mb-4 sm:max-w-xs">
-              <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search by name or type"
-                className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
-              />
+          <Panel t={t} title={company ? (filteredBranch ? `Rooms at ${filteredBranch.name}` : 'Rooms across all branches') : `Rooms at ${me.branch_name ?? 'your branch'}`}>
+            <div className={`mb-4 grid gap-3 ${company ? 'sm:grid-cols-[1fr_14rem]' : 'sm:max-w-xs'}`}>
+              <div className="relative">
+                <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search by name or type"
+                  className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+                />
+              </div>
+              {company && (
+                <Select t={t} value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} aria-label="Branch">
+                  <option value="">All branches</option>
+                  {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </Select>
+              )}
             </div>
             <div className="mb-3"><Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} /></div>
             {error ? (
@@ -116,6 +136,7 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={th}>Room</th>
+                      {company && <th className={`w-36 ${th}`}>Branch</th>}
                       <th className={`w-32 ${th}`}>Type</th>
                       <th className={`w-28 ${th}`}>Capacity</th>
                       <th className={`w-28 ${th}`}>Price / night</th>
@@ -150,6 +171,13 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
                               <p className="truncate text-sm font-semibold">{r.name}</p>
                             </div>
                           </td>
+                          {company && (
+                            <td className={`px-3 py-3 text-xs ${t.muted}`}>
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <Building2 className="size-3.5 shrink-0" /><span className="truncate">{r.branch_name ?? '—'}</span>
+                              </span>
+                            </td>
+                          )}
                           <td className="px-3 py-3 text-xs">{r.type_label}</td>
                           <td className="whitespace-nowrap px-3 py-3 text-xs">
                             <Users className="mr-1 inline size-3" />{r.capacity} {r.capacity === 1 ? 'guest' : 'guests'}
@@ -205,6 +233,8 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
 
       <RoomForm
         t={t}
+        company={company}
+        branches={branches.data ?? []}
         open={formOpen || view === 'register'}
         editing={editingRoom}
         onClose={() => {
@@ -234,16 +264,18 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
   )
 }
 
-function RoomForm({ t, open, editing, onClose, onSaved }: {
+function RoomForm({ t, open, editing, company, branches, onClose, onSaved }: {
   t: WorkspaceTheme
   open: boolean
   editing: Room | null
+  company: boolean
+  branches: Branch[]
   onClose: () => void
   onSaved: (r: Room) => void
 }) {
   return (
     <AnimatePresence>
-      {open && <RoomFormDialog key={editing?.id ?? 'new'} t={t} editing={editing} onClose={onClose} onSaved={onSaved} />}
+      {open && <RoomFormDialog key={editing?.id ?? 'new'} t={t} editing={editing} company={company} branches={branches} onClose={onClose} onSaved={onSaved} />}
     </AnimatePresence>
   )
 }
@@ -255,10 +287,10 @@ interface ImgItem {
   url: string
 }
 
-function RoomFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; editing: Room | null; onClose: () => void; onSaved: (r: Room) => void }) {
+function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t: WorkspaceTheme; editing: Room | null; company: boolean; branches: Branch[]; onClose: () => void; onSaved: (r: Room) => void }) {
   const [form, setForm] = useState(() =>
     editing
-      ? { name: editing.name, room_type: editing.room_type, capacity: String(editing.capacity), price: editing.price, day_rest_price: editing.day_rest_price ?? '', commission: editing.commission ?? '', description: editing.description, status: editing.status, status_reason: editing.status_reason }
+      ? { name: editing.name, room_type: editing.room_type, capacity: String(editing.capacity), price: editing.price, day_rest_price: editing.day_rest_price ?? '', commission: editing.commission ?? '', description: editing.description, status: editing.status, status_reason: editing.status_reason, branch: String(editing.branch) }
       : { ...blank, status: 'active' as RoomStatus, status_reason: '' },
   )
   const [images, setImages] = useState<ImgItem[]>(() =>
@@ -337,6 +369,7 @@ function RoomFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
         if (form.description !== editing.description) changes.description = form.description
         if (form.status !== editing.status) changes.status = form.status
         if (form.status_reason !== editing.status_reason) changes.status_reason = form.status_reason
+        if (company && form.branch && Number(form.branch) !== editing.branch) changes.branch = Number(form.branch)
 
         const kept = new Set(images.filter((i) => i.photo).map((i) => i.photo!.id))
         const removeIds = editing.photos.filter((p) => !kept.has(p.id)).map((p) => p.id)
@@ -350,7 +383,7 @@ function RoomFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
         onSaved(await bnb.updateRoom(editing.id, changes, { newPhotos, removeIds, mainToken }))
       } else {
         onSaved(await bnb.registerRoom(
-          { name: form.name, room_type: form.room_type, capacity: Number(form.capacity), price: form.price, day_rest_price: form.day_rest_price, commission: form.commission, description: form.description },
+          { name: form.name, room_type: form.room_type, capacity: Number(form.capacity), price: form.price, day_rest_price: form.day_rest_price, commission: form.commission, description: form.description, ...(company ? { branch: Number(form.branch) || undefined } : {}) },
           images.map((i) => i.file!).filter(Boolean),
         ))
       }
@@ -389,7 +422,7 @@ function RoomFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
             </span>
             <div className="min-w-0">
               <h3 className={`truncate text-base ${t.heading}`}>{editing ? `Edit ${editing.name}` : 'Register room'}</h3>
-              <p className={`text-xs ${t.muted}`}>{editing ? 'Update the room details, price or status.' : 'Add a new room to your branch.'}</p>
+              <p className={`text-xs ${t.muted}`}>{editing ? 'Update the room details, price or status.' : company ? 'Add a new room to a branch.' : 'Add a new room to your branch.'}</p>
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
@@ -447,6 +480,12 @@ function RoomFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
 
           <fieldset className="grid gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Room details</legend>
+            {company && (
+              <Select t={t} label="Branch" value={form.branch} onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))} error={errors.branch} required>
+                <option value="">Choose a branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            )}
             <Input t={t} label="Room name or number" placeholder="e.g. Room 101" value={form.name} onChange={set('name')} error={errors.name} required />
             <Select t={t} label="Room type" value={form.room_type} onChange={(e) => setForm((f) => ({ ...f, room_type: e.target.value as RoomType }))} error={errors.room_type}>
               {ROOM_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}

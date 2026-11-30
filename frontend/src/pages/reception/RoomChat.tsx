@@ -1,6 +1,7 @@
 import { ArrowLeft, BedDouble, MoreVertical, Phone, Video } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
 import { bnb, CHECKIN_METHODS, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
@@ -47,6 +48,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   onBook: () => void
 }) {
   const nav = useNavigate()
+  const { resolved: theme, toggle: toggleTheme } = useTheme()
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -320,6 +322,9 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
                 </button>
                 <button type="button" onClick={() => { setMenuOpen(false); nav('/branch-receptionist/room-availability') }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
                   Rooms board
+                </button>
+                <button type="button" onClick={() => { setMenuOpen(false); toggleTheme() }} className={`block w-full px-4 py-2.5 text-left text-sm ${wa.text} ${wa.hoverRow}`}>
+                  {theme === 'dark' ? 'Light mode' : 'Dark mode'}
                 </button>
               </div>
             </>

@@ -53,7 +53,7 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  // Live availability lookup against the branches table only — employee codes live in a separate table.
+  // Live availability lookup — sign-in codes are unique across branches and employees.
   useEffect(() => {
     const seq = ++codeSeq.current
     const timer = setTimeout(() => {
@@ -85,7 +85,7 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
   async function save(e: FormEvent) {
     e.preventDefault()
     if (form.password !== form.confirm_password) return setErrors({ confirm_password: 'Passwords do not match.' })
-    if (codeStatus === 'taken') return setErrors({ code: 'This code is already used by another branch. Pick a different one.' })
+    if (codeStatus === 'taken') return setErrors({ code: 'This code is already used by a branch or an employee. Pick a different one.' })
     setSaving(true)
     setErrors({})
     setMessage('')
@@ -191,7 +191,7 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
                     ? 'Checking code…'
                     : codeStatus === 'available'
                       ? 'This code is available.'
-                      : 'This code is already used by another branch.'}
+                      : 'This code is already used by a branch or an employee.'}
                 </p>
               )}
             </div>

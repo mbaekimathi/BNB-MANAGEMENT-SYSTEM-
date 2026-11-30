@@ -3,9 +3,10 @@ import { Camera, Eye, EyeOff, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button, Flash, Input, Select } from '../../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors, type Role } from '../../lib/api'
-import { hr, type EmployeeEdit } from '../../lib/hr'
+import { bnb } from '../../lib/bnb'
+import { hr, useApi, type EmployeeEdit } from '../../lib/hr'
 import { shrinkPhoto } from '../../lib/image'
-import { ROLE_LABELS } from '../../lib/roles'
+import { isBranchRole, ROLE_LABELS } from '../../lib/roles'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
 const ROLES = Object.entries(ROLE_LABELS) as [Role, string][]
@@ -34,6 +35,8 @@ export function EmployeeEditor({ employee, ...rest }: Props) {
 
 function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employee: Employee }) {
   const [form, setForm] = useState(() => Object.fromEntries(FIELDS.map((f) => [f, u[f]])) as Record<(typeof FIELDS)[number], string>)
+  const [branch, setBranch] = useState<number | null>(u.branch)
+  const branches = useApi(bnb.branches)
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [showPw, setShowPw] = useState(false)
@@ -43,6 +46,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
   const [saving, setSaving] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const self = u.id === me.id
+  const branchRole = isBranchRole(form.role as Role)
   const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : photo === null ? null : u.photo), [photo, u.photo])
   const initials = `${form.first_name[0] ?? ''}${form.last_name[0] ?? ''}`.toUpperCase()
 
@@ -74,6 +78,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
     if (password && password !== confirm) return setErrors({ confirm_password: 'Passwords do not match.' })
     const changes: EmployeeEdit = {}
     for (const f of FIELDS) if (form[f] !== u[f]) Object.assign(changes, { [f]: form[f].trim() })
+    if (branchRole && branch !== u.branch) changes.branch = branch
     if (password) changes.new_password = password
     if (!Object.keys(changes).length && photo === undefined) return onClose()
     setSaving(true)
@@ -151,6 +156,17 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
             <Select t={t} label="Status" value={form.status} onChange={set('status')} error={errors.status} disabled={self}>
               {STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </Select>
+            {branchRole ? (
+              <Select
+                t={t} label="Branch" value={branch ?? ''} error={errors.branch}
+                onChange={(e) => setBranch(e.target.value ? Number(e.target.value) : null)}
+              >
+                <option value="">No branch</option>
+                {(branches.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </Select>
+            ) : (
+              <p className={`self-end pb-2 text-[11px] ${t.muted}`}>Company roles aren't allocated to a branch.</p>
+            )}
             {self && <p className={`self-end pb-2 text-[11px] ${t.muted}`}>You can't change your own role or status.</p>}
           </fieldset>
 

@@ -27,6 +27,7 @@ import {
   LogOut,
   MessageCircle,
   MessageSquare,
+  MonitorSmartphone,
   Package,
   PackageCheck,
   PackageSearch,
@@ -37,6 +38,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Store,
   Tags,
   TrendingUp,
   Truck,
@@ -217,9 +219,14 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
-        slug: 'audit-reports', label: 'Audit reports', short: 'Audit', icon: FileBarChart, description: 'Bookings, revenue and stock across the company.',
+        slug: 'reports', label: 'Reports', short: 'Reports', icon: BarChart3, description: 'Money flow, cash, room, client, referral and package reports — all branches or one.',
         children: [
-          { slug: '', label: 'Audit reports', short: 'Audit', icon: FileBarChart, description: 'Bookings, revenue and stock across the company.' },
+          { slug: '', label: 'General money flow report', short: 'Money flow', icon: ArrowLeftRight, description: 'Money in and out across all channels — the company net position for any period.' },
+          { slug: 'cash', label: 'Cash summary report', short: 'Cash report', icon: FileBarChart, description: 'Shift cash summary — room ledger plus M-Pesa, cash and Visa summaries.' },
+          { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-room stays, nights and revenue for any period.' },
+          { slug: 'clients', label: 'Client summary report', short: 'Client report', icon: Users, description: 'Per-client stays, spend, vouchers and extra packages.' },
+          { slug: 'referrals', label: 'Referral summary report', short: 'Referral report', icon: Gift, description: 'Gift vouchers earned, matured and redeemed.' },
+          { slug: 'packages', label: 'Extra packages report', short: 'Package report', icon: PackageSearch, description: 'Extra package sales by item, guest and period.' },
         ],
       },
       {
@@ -607,6 +614,14 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
+        slug: 'kiosk', label: 'Kiosk management', short: 'Kiosk', icon: Store, description: 'Items, stock and sales for the branch kiosk.',
+        children: [
+          { slug: '', label: 'Items & stock', short: 'Items', icon: Package, description: 'Kiosk items — register them and move stock in and out.' },
+          { slug: 'register', label: 'Register item', short: 'Register', icon: Plus, description: 'Add an item the kiosk sells — category, name, price and picture.' },
+          { slug: 'reports', label: 'Kiosk reports', short: 'Reports', icon: FileBarChart, description: 'Receipts, sales, stock movements and stock levels.' },
+        ],
+      },
+      {
         slug: 'team-shifts', label: 'Team & shifts', short: 'Team', icon: Users, description: 'Staff at your branch — register them, hand out tasks and manage shifts.',
         children: [
           { slug: '', label: 'Team & shifts', short: 'Team', icon: Users, description: 'Everyone allocated to your branch, plus the tasks you assign them.' },
@@ -696,6 +711,9 @@ export const WORKSPACES: Record<Role, Workspace> = {
       tillInOut,
       {
         slug: 'chat', label: 'Front desk chat', short: 'Chat', icon: MessageCircle, description: 'Register clients by texting — the WhatsApp-style front desk.',
+      },
+      {
+        slug: 'kiosk', label: 'Kiosk', short: 'Kiosk', icon: MonitorSmartphone, description: 'The branch self-service screen — guests check in, book or take a day rest on it.',
       },
       {
         slug: 'register-client', label: 'Register client', short: 'Register', icon: UserPlus, description: 'Take a reservation, check a guest in or book a day rest.',

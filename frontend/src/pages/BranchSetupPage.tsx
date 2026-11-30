@@ -331,7 +331,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
   async function save(e: FormEvent) {
     e.preventDefault()
     if (mode === 'new' && form.password !== form.confirm_password) return setErrors({ confirm_password: 'Passwords do not match.' })
-    if (mode === 'new' && codeStatus === 'taken') return setErrors({ code: 'This code is already used by another employee. Pick a different one.' })
+    if (mode === 'new' && codeStatus === 'taken') return setErrors({ code: 'This code is already used by an employee or a branch. Pick a different one.' })
     if (mode === 'new' && emailStatus === 'taken') return setErrors({ email: 'Another employee already uses this email.' })
     if (mode === 'existing' && !pick) return setErrors({ pick: 'Choose who manages this branch.' })
     setSaving(true)
@@ -444,7 +444,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
                     t={t} label="6-digit code login" inputMode="numeric" maxLength={6} pattern="\d{6}" value={form.code}
                     onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} error={errors.code} required
                   />
-                  {!errors.code && <CheckHint t={t} status={codeStatus} free="This code is available." used="This code is already used by another employee." />}
+                  {!errors.code && <CheckHint t={t} status={codeStatus} free="This code is available." used="This code is already used by an employee or a branch." />}
                 </div>
                 <span className="hidden sm:block" />
                 <Input t={t} label="Login password" type={showPw ? 'text' : 'password'} autoComplete="new-password" value={form.password} onChange={set('password')} error={errors.password} required />

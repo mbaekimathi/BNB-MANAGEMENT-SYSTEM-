@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Alert } from '../components/Alert'
 import { AuthLayout } from '../components/AuthLayout'
+import { GetApps, type AppKey } from '../components/InstallApp'
 import { CodeInput } from '../components/CodeInput'
 import { Field } from '../components/Field'
 import { greetingFor, useNow } from '../lib/time'
@@ -17,7 +18,7 @@ const item = {
   show: (i: number) => ({ opacity: 1, y: 0, transition: { delay: 0.15 + i * 0.07, duration: 0.5, ease: [0.22, 1, 0.36, 1] as const } }),
 }
 
-export default function LoginPage() {
+export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey; onSuccess?: () => void }) {
   const { login } = useAuth()
   const now = useNow(60_000)
   const navigate = useNavigate()
@@ -43,7 +44,10 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const user = await login(code, password, remember)
-      navigate(rolePath(user.role), { replace: true })
+      // Embedded in Haven Chat the signed-in state flips the gate to the desk;
+      // the portal navigates to the role's workspace as usual.
+      if (onSuccess) onSuccess()
+      else navigate(rolePath(user.role), { replace: true })
     } catch (err) {
       const parsed = parseApiError(err)
       setError(parsed.message)
@@ -106,16 +110,25 @@ export default function LoginPage() {
           </motion.div>
         </form>
 
-        <motion.div custom={8} variants={item} className="mt-8 flex items-center gap-4 text-xs uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">
-          <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" /> New to the team? <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" />
-        </motion.div>
-        <motion.div custom={9} variants={item} className="mt-5">
-          <Link
-            to="/signup"
-            className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm font-medium text-slate-900 transition hover:border-gold-500/50 hover:bg-gold-400/10 dark:border-white/10 dark:bg-white/[0.03] dark:text-white dark:hover:border-gold-300/40 dark:hover:bg-white/[0.06]"
-          >
-            Create an employee account
-          </Link>
+        {/* Sign-ups happen in the portal — Haven Chat has no routes to the form. */}
+        {app === 'portal' && (
+          <>
+            <motion.div custom={8} variants={item} className="mt-8 flex items-center gap-4 text-xs uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">
+              <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" /> New to the team? <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" />
+            </motion.div>
+            <motion.div custom={9} variants={item} className="mt-5">
+              <Link
+                to="/signup"
+                className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm font-medium text-slate-900 transition hover:border-gold-500/50 hover:bg-gold-400/10 dark:border-white/10 dark:bg-white/[0.03] dark:text-white dark:hover:border-gold-300/40 dark:hover:bg-white/[0.06]"
+              >
+                Create an employee account
+              </Link>
+            </motion.div>
+          </>
+        )}
+
+        <motion.div custom={10} variants={item} className="mt-9">
+          <GetApps here={app} />
         </motion.div>
       </motion.div>
     </AuthLayout>

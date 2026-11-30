@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User, six_digit_code
 from accounts.serializers import UserSerializer
+from bnb.models import Branch
 
 from .models import Attendance, LeaveRequest, PayrollEntry, TaskAssignment, TaskType
 from .permissions import IsActiveStaff, IsBranchManager, IsHRStaff
@@ -82,10 +83,11 @@ class EmployeeViewSet(
     mixins.CreateModelMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
     permission_classes = [IsHRStaff]
-    http_method_names = ["get", "patch", "post"]
+    http_method_names = ["get", "patch", "post", "delete"]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def get_queryset(self):
@@ -100,7 +102,14 @@ class EmployeeViewSet(
             qs = qs.filter(status=s)
         if r := params.get("role"):
             qs = qs.filter(role=r)
+        if b := params.get("branch"):
+            qs = qs.filter(branch_id=b)
         return qs.order_by("first_name", "last_name") if params.get("sort") == "name" else qs
+
+    def perform_destroy(self, instance):
+        if instance == self.request.user:
+            raise serializers.ValidationError({"detail": "You can't delete your own account."})
+        instance.delete()
 
     def get_serializer_class(self):
         if self.action == "choices":
@@ -117,13 +126,14 @@ class EmployeeViewSet(
 
     @action(detail=False, methods=["get"], url_path="code-check")
     def code_check(self, request):
-        """Live availability check for a sign-in code while a form is being filled."""
+        """Live availability check — sign-in codes are unique across employees and branches."""
         code = request.query_params.get("code", "")
         try:
             six_digit_code(code)
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"code": code, "available": not User.objects.filter(code=code).exists()})
+        taken = User.objects.filter(code=code).exists() or Branch.objects.filter(code=code).exists()
+        return Response({"code": code, "available": not taken})
 
     @action(detail=False, methods=["get"], url_path="email-check")
     def email_check(self, request):

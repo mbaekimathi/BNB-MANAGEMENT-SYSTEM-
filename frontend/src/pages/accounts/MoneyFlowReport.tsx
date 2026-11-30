@@ -40,12 +40,12 @@ export default function MoneyFlowReport(props: AccountPageProps) {
   )
 }
 
-function MoneyFlowBody({ t, me }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500 }))
-  const expenses = useApi(bnb.expenses)
-  const purchases = useApi(bnb.purchases)
-  const tills = useApi(bnb.tills)
-  const referrals = useApi(() => bnb.referrals({ limit: 500 }))
+function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const expenses = useApi(() => bnb.expenses({ branch }), [branch])
+  const purchases = useApi(() => bnb.purchases({ branch }), [branch])
+  const tills = useApi(() => bnb.tills({ branch }), [branch])
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
 
   const report = useMemo(() => {
@@ -66,19 +66,19 @@ function MoneyFlowBody({ t, me }: AccountPageProps) {
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest first. */
     const out = [
       ...exp.map((e) => ({
-        id: `e${e.id}`, at: e.created_at, kind: 'Expense',
+        id: `e${e.id}`, at: e.created_at, kind: 'Expense', branch: e.branch_name,
         detail: `${e.category_label} — ${e.name}`, payee: e.supplier_name || '—',
         status: e.payment_status_label, tone: PAY_TONE[e.payment_status] ?? 'slate' as Tone,
         amount: Number(e.amount), counted: e.payment_status === 'paid',
       })),
       ...pur.map((p) => ({
-        id: `p${p.id}`, at: p.created_at, kind: 'Stock',
+        id: `p${p.id}`, at: p.created_at, kind: 'Stock', branch: p.branch_name,
         detail: `${p.item} ×${p.quantity}`, payee: p.supplier_name || '—',
         status: p.payment_status_label, tone: PAY_TONE[p.payment_status] ?? 'slate' as Tone,
         amount: Number(p.total), counted: p.payment_status === 'paid',
       })),
-      ...drawings.map(({ d }) => ({
-        id: `d${d.id}`, at: d.created_at, kind: 'Drawing',
+      ...drawings.map(({ s, d }) => ({
+        id: `d${d.id}`, at: d.created_at, kind: 'Drawing', branch: s.branch_name,
         detail: d.reason || 'Till drawing', payee: d.given_to || '—',
         status: DRAWING_LABEL[d.method], tone: 'blue' as Tone,
         amount: Number(d.amount), counted: true,
@@ -128,7 +128,9 @@ function MoneyFlowBody({ t, me }: AccountPageProps) {
   const totalOut = spending + report.drawCash + report.drawMpesa + report.drawCard
   const net = totalIn - totalOut
   const committed = report.expPending + report.purPending + report.owed
-  const branchName = report.stays[0]?.branch_name ?? report.sessions[0]?.branch_name ?? report.exp[0]?.branch_name ?? 'Branch'
+  const branchName = scope ?? report.stays[0]?.branch_name ?? report.sessions[0]?.branch_name ?? report.exp[0]?.branch_name ?? 'Branch'
+  /** Company-wide view — ledger rows name their branch. */
+  const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && expenses.data && purchases.data && tills.data && referrals.data)
   const error = bookings.error || expenses.error || purchases.error || tills.error || referrals.error
   const loading = (bookings.loading || expenses.loading || purchases.loading || tills.loading || referrals.loading) && !ready
@@ -294,7 +296,10 @@ function MoneyFlowBody({ t, me }: AccountPageProps) {
                         <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                         <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.at)}</td>
                         <td className={`${TD} font-semibold ${TXT[OUT_HUE[r.kind] ?? 'slate']}`}>{r.kind}</td>
-                        <td className={`${TD} font-medium`}>{r.detail}</td>
+                        <td className={`${TD} font-medium`}>
+                          {r.detail}
+                          {multi && r.branch && <span className={`block text-[10px] ${t.muted}`}>{r.branch}</span>}
+                        </td>
                         <td className={TD}>{r.payee}</td>
                         <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
                         <td className={`${TD} text-right font-semibold ${TXT.rose}`}>{formatMoney(r.amount)}</td>

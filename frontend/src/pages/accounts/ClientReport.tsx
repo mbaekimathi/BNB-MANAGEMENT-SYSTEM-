@@ -19,9 +19,9 @@ export default function ClientReport(props: AccountPageProps) {
   )
 }
 
-function ClientReportBody({ t, me }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500 }))
-  const referrals = useApi(() => bnb.referrals({ limit: 500 }))
+function ClientReportBody({ t, me, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange, overlaps } = useRange()
 
   const report = useMemo(() => {
@@ -114,7 +114,7 @@ function ClientReportBody({ t, me }: AccountPageProps) {
             <SheetHead
               icon={Users}
               title="Client summary report"
-              sub={`${formatDate(fromD)} — ${formatDate(toD)} · referral gift vouchers · credit vouchers · extra packages`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · referral gift vouchers · credit vouchers · extra packages`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.rows.length ? (

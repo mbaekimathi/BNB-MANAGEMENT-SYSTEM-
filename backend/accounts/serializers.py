@@ -6,6 +6,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from bnb.models import Branch
+
 from .models import User, six_digit_code
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -75,6 +77,8 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate_code(self, value):
         if User.objects.filter(code=value).exists():
             raise serializers.ValidationError("This code is already taken. Please choose another one.")
+        if Branch.objects.filter(code=value).exists():
+            raise serializers.ValidationError("This code is already used by a branch. Please choose another one.")
         return value
 
     def validate_phone(self, value):

@@ -18,9 +18,9 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingPackage, BookingPayment, Branch, ClientSuspension, Expense, ExtraPackage, Referral, Room, StockPurchase, Supplier, Ticket, TillSession, Voucher
-from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManagePackages, CanManageRooms, CanManageTickets, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, PayBookingSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
+from .models import Booking, BookingPackage, BookingPayment, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -99,13 +99,14 @@ class BranchViewSet(
 
     @action(detail=False, methods=["get"], url_path="code-check")
     def code_check(self, request):
-        """Live availability check — branch codes are stored on Branch only, never on employee accounts."""
+        """Live availability check — sign-in codes are unique across branches and employees."""
         code = request.query_params.get("code", "")
         try:
             six_digit_code(code)
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"code": code, "available": not Branch.objects.filter(code=code).exists()})
+        taken = Branch.objects.filter(code=code).exists() or User.objects.filter(code=code).exists()
+        return Response({"code": code, "available": not taken})
 
 
 class BranchProfileView(APIView):
@@ -1113,3 +1114,174 @@ class TillViewSet(
         with transaction.atomic():
             serializer.save(session=session, created_by=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class KioskItemViewSet(viewsets.ModelViewSet):
+    """Kiosk items are scoped to the caller's branch; Admin/IT Support see every item."""
+
+    permission_classes = [CanManageKioskItems]
+    serializer_class = KioskItemSerializer
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = KioskItem.objects.select_related("branch", "created_by")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(branch_id=branch)
+            return qs
+        return qs.filter(branch=user.branch)
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx["user_branch"] = self.request.user.branch
+        return ctx
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        branch = serializer.validated_data.get("branch") if user.role in BNB_ROLES else user.branch
+        if branch is None:
+            detail = "Pick a branch for this item." if user.role in BNB_ROLES else "Your account isn't allocated to a branch yet."
+            raise serializers.ValidationError({"branch": detail})
+        serializer.save(branch=branch, created_by=user)
+
+    def perform_update(self, serializer):
+        # Branch roles can't move an item to another branch.
+        if self.request.user.role not in BNB_ROLES:
+            serializer.validated_data.pop("branch", None)
+        serializer.save()
+
+
+class KioskMovementViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """The kiosk stock ledger — one row per stock change on an item. POST
+    records a manual adjustment (a restock or a non-sale stock out); sales
+    are made through the receipts endpoint so every sale issues a receipt."""
+
+    permission_classes = [CanSellKiosk]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = KioskMovement.objects.select_related("item", "item__branch", "receipt", "created_by")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(item__branch_id=branch)
+        else:
+            qs = qs.filter(item__branch=user.branch)
+        params = self.request.query_params
+        if item := params.get("item"):
+            qs = qs.filter(item_id=item)
+        if kind := params.get("kind"):
+            qs = qs.filter(kind=kind)
+        if reason := params.get("reason"):
+            qs = qs.filter(reason=reason)
+        return _limit(self.request, qs)
+
+    def get_serializer_class(self):
+        return KioskMoveSerializer if self.action == "create" else KioskMovementSerializer
+
+    def create(self, request, *args, **kwargs):
+        ser = KioskMoveSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        vd = ser.validated_data
+        user = request.user
+        with transaction.atomic():
+            # Branch users can only move their own branch's stock; the row lock
+            # serialises concurrent moves so the balance can never go negative.
+            item = get_object_or_404(
+                KioskItem.objects.select_for_update(), pk=vd["item"].pk,
+                **({} if user.role in BNB_ROLES else {"branch": user.branch}),
+            )
+            qty = vd["quantity"]
+            if vd["kind"] == KioskMovement.Kind.OUT and item.quantity < qty:
+                raise serializers.ValidationError({"quantity": f"Only {item.quantity} of {item.name} in stock."})
+            item.quantity += qty if vd["kind"] == KioskMovement.Kind.IN else -qty
+            item.save(update_fields=["quantity", "updated_at"])
+            move = KioskMovement.objects.create(
+                item=item, kind=vd["kind"], reason=vd["reason"], quantity=qty,
+                balance_after=item.quantity, note=vd.get("note", ""), created_by=user,
+            )
+        return Response(KioskMovementSerializer(move).data, status=status.HTTP_201_CREATED)
+
+
+class KioskReceiptViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Kiosk sale receipts — creating one writes the sale lines as stock-out
+    movements and decrements the items' levels in the same transaction."""
+
+    permission_classes = [CanSellKiosk]
+    serializer_class = KioskReceiptSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = KioskReceipt.objects.select_related("branch", "created_by").prefetch_related("lines__item")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(branch_id=branch)
+        else:
+            qs = qs.filter(branch=user.branch)
+        return _limit(self.request, qs)
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx["user_branch"] = self.request.user.branch
+        return ctx
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        branch = serializer.validated_data.get("branch") if user.role in BNB_ROLES else user.branch
+        if branch is None:
+            detail = "Pick a branch for this sale." if user.role in BNB_ROLES else "Your account isn't allocated to a branch yet."
+            raise serializers.ValidationError({"branch": detail})
+        serializer.save(branch=branch)
+
+
+class KioskPurchaseViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Kiosk stock-in deliveries — one supplier purchase carrying several item
+    lines, each with a buying price. Creating one writes restock lines to the
+    stock ledger, lifts the items' levels and remembers the supplier for
+    autocomplete — all in the same transaction."""
+
+    permission_classes = [CanSellKiosk]
+    serializer_class = KioskPurchaseSerializer
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = KioskPurchase.objects.select_related("branch", "created_by").prefetch_related("lines__item")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(branch_id=branch)
+        else:
+            qs = qs.filter(branch=user.branch)
+        return _limit(self.request, qs)
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx["user_branch"] = self.request.user.branch
+        return ctx
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        branch = serializer.validated_data.get("branch") if user.role in BNB_ROLES else user.branch
+        if branch is None:
+            detail = "Pick a branch for this purchase." if user.role in BNB_ROLES else "Your account isn't allocated to a branch yet."
+            raise serializers.ValidationError({"branch": detail})
+        record = serializer.save(branch=branch)
+        Supplier.register(branch, record.supplier_name, record.supplier_phone)

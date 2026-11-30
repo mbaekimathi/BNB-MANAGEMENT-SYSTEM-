@@ -122,6 +122,8 @@ export interface Room {
 }
 
 export interface RoomRegister {
+  /** Company roles (Admin/IT Support) pick the branch — branch staff get their own. */
+  branch?: number
   name: string
   room_type: RoomType
   capacity: number
@@ -617,6 +619,8 @@ export interface BookingQuery {
   room?: number
   /** One client's bookings — the rollup key the directory assigns, e.g. 'ph:2547…'. */
   client?: string
+  /** Company roles only — scope the list to one branch. */
+  branch?: number
   /** Newest N rows — the server caps this at 500. */
   limit?: number
 }
@@ -928,6 +932,159 @@ export const ROOM_TYPES: { value: RoomType; label: string }[] = [
   { value: 'family', label: 'Family' },
 ]
 
+export type KioskCategory = 'drinks' | 'snacks' | 'food' | 'toiletries' | 'other'
+
+export const KIOSK_CATEGORIES: { value: KioskCategory; label: string }[] = [
+  { value: 'drinks', label: 'Drinks' },
+  { value: 'snacks', label: 'Snacks' },
+  { value: 'food', label: 'Food' },
+  { value: 'toiletries', label: 'Toiletries' },
+  { value: 'other', label: 'Other' },
+]
+
+/** An item the branch kiosk sells — `quantity` is the live stock level, only
+ *  changed through stock movements (never edited directly). */
+export interface KioskItem {
+  id: number
+  branch: number
+  branch_name: string | null
+  category: KioskCategory
+  category_label: string
+  name: string
+  price: string
+  image: string | null
+  quantity: number
+  created_by_name: string | null
+  created_at: string
+}
+
+export interface KioskItemRegister {
+  category: KioskCategory
+  name: string
+  price: string
+}
+
+export type KioskItemEdit = Partial<KioskItemRegister>
+
+export type KioskMoveKind = 'in' | 'out'
+export type KioskMoveReason = 'restock' | 'return' | 'sale' | 'damage' | 'correction' | 'other'
+
+/** Manual stock-in reasons — sales stock out through the receipt flow instead. */
+export const KIOSK_IN_REASONS: { value: KioskMoveReason; label: string }[] = [
+  { value: 'restock', label: 'Restock' },
+  { value: 'return', label: 'Return' },
+  { value: 'correction', label: 'Correction' },
+  { value: 'other', label: 'Other' },
+]
+
+/** Stock-out reasons — 'sale' sells through the receipts endpoint so a receipt is issued. */
+export const KIOSK_OUT_REASONS: { value: KioskMoveReason; label: string }[] = [
+  { value: 'sale', label: 'Sale' },
+  { value: 'damage', label: 'Damage / loss' },
+  { value: 'correction', label: 'Correction' },
+  { value: 'other', label: 'Other' },
+]
+
+/** One row of the kiosk stock ledger — `receipt` links sale outs to their receipt. */
+export interface KioskMovement {
+  id: number
+  item: number
+  item_name: string
+  kind: KioskMoveKind
+  kind_label: string
+  reason: KioskMoveReason
+  reason_label: string
+  quantity: number
+  /** Unit price when recorded — the sale price on sales, the buying price on restocks. */
+  unit_price: string | null
+  /** Line total when recorded — sale and restock rows only. */
+  amount: string | null
+  receipt: number | null
+  receipt_number: string | null
+  purchase: number | null
+  purchase_number: string | null
+  balance_after: number
+  note: string
+  created_by_name: string | null
+  created_at: string
+}
+
+export interface KioskMoveRegister {
+  item: number
+  kind: KioskMoveKind
+  reason: KioskMoveReason
+  quantity: number
+  note?: string
+}
+
+export type KioskMethod = 'mpesa' | 'cash' | 'visa' | 'other'
+
+export const KIOSK_METHODS: { value: KioskMethod; label: string }[] = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'mpesa', label: 'M-Pesa' },
+  { value: 'visa', label: 'Visa' },
+  { value: 'other', label: 'Other' },
+]
+
+/** A kiosk sale — `lines` are the stock-out movements it wrote, one per item. */
+export interface KioskReceipt {
+  id: number
+  number: string
+  branch: number
+  branch_name: string | null
+  method: KioskMethod
+  method_label: string
+  total: string
+  note: string
+  lines: KioskMovement[]
+  created_by_name: string | null
+  created_at: string
+}
+
+export interface KioskSaleRegister {
+  method: KioskMethod
+  note?: string
+  sale_lines: { item: number; quantity: number }[]
+}
+
+export type KioskPayStatus = 'paid' | 'partial' | 'unpaid'
+
+export const KIOSK_PAY_STATUSES: { value: KioskPayStatus; label: string }[] = [
+  { value: 'paid', label: 'Paid in full' },
+  { value: 'partial', label: 'Part paid' },
+  { value: 'unpaid', label: 'Not paid' },
+]
+
+/** A kiosk stock-in delivery — `lines` are the restock movements it wrote, one per item. */
+export interface KioskPurchase {
+  id: number
+  number: string
+  branch: number
+  branch_name: string | null
+  supplier_name: string
+  supplier_phone: string
+  payment_status: KioskPayStatus
+  payment_status_label: string
+  amount_paid: string
+  total: string
+  /** What the branch still owes the supplier (total − paid). */
+  balance: string
+  note: string
+  lines: KioskMovement[]
+  created_by_name: string | null
+  created_at: string
+}
+
+export interface KioskPurchaseRegister {
+  supplier_name: string
+  supplier_phone?: string
+  payment_status: KioskPayStatus
+  /** Only sent for part-paid deliveries — must sit between zero and the total. */
+  amount_paid?: string
+  note?: string
+  stock_lines: { item: number; quantity: number; unit_price: string }[]
+}
+
 export const bnb = {
   branches: share(() => api.get<Branch[]>('/bnb/branches/').then((r) => r.data)),
   registerBranch: (data: BranchRegister, photo: File | null) => {
@@ -963,11 +1120,12 @@ export const bnb = {
     return api.patch<BranchProfile>('/bnb/my-branch/', photo === null ? { ...data, photo: null } : data).then((r) => r.data)
   },
 
-  rooms: share(() => api.get<Room[]>('/bnb/rooms/').then((r) => r.data)),
+  /** `branch` scopes the list — company roles only. */
+  rooms: share((params: { branch?: number } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data)),
   /** `photos` upload in order — the first file becomes the room's main image. */
   registerRoom: (data: RoomRegister, photos: File[]) => {
     const form = new FormData()
-    Object.entries(data).forEach(([k, v]) => form.append(k, String(v)))
+    Object.entries(data).forEach(([k, v]) => v !== undefined && v !== null && form.append(k, String(v)))
     photos.forEach((p) => form.append('new_photos', p))
     return api.post<Room>('/bnb/rooms/', form, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
   },
@@ -985,7 +1143,8 @@ export const bnb = {
   },
   deleteRoom: (id: number) => api.delete(`/bnb/rooms/${id}/`),
 
-  packages: share(() => api.get<ExtraPackage[]>('/bnb/packages/').then((r) => r.data)),
+  /** `branch` scopes the list — company roles only. */
+  packages: share((params: { branch?: number } = {}) => api.get<ExtraPackage[]>('/bnb/packages/', { params }).then((r) => r.data)),
   /** `image` is the package picture — optional. */
   registerPackage: (data: PackageRegister, image: File | null) => {
     const form = new FormData()
@@ -1031,7 +1190,7 @@ export const bnb = {
   addPackage: (id: number, data: AddPackageRequest) =>
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),
 
-  referrals: share((params: { limit?: number } = {}) => api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data)),
+  referrals: share((params: { limit?: number; branch?: number } = {}) => api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data)),
   /** Hand over the gift voucher — the referral must have matured (client paid). */
   redeemReferral: (id: number) => api.post<Referral>(`/bnb/referrals/${id}/redeem/`).then((r) => r.data),
 
@@ -1063,19 +1222,21 @@ export const bnb = {
   /** Suppliers/payees for autocomplete — registered by expense and stock records. */
   suppliers: share(() => api.get<Supplier[]>('/bnb/suppliers/').then((r) => r.data)),
 
-  expenses: share(() => api.get<Expense[]>('/bnb/expenses/').then((r) => r.data)),
+  /** `branch` scopes the list — company roles only. */
+  expenses: share((params: { branch?: number } = {}) => api.get<Expense[]>('/bnb/expenses/', { params }).then((r) => r.data)),
   registerExpense: (data: ExpenseRegister) => api.post<Expense>('/bnb/expenses/', data).then((r) => r.data),
   updateExpense: (id: number, data: ExpenseEdit) => api.patch<Expense>(`/bnb/expenses/${id}/`, data).then((r) => r.data),
   deleteExpense: (id: number) => api.delete(`/bnb/expenses/${id}/`),
 
-  purchases: share(() => api.get<StockPurchase[]>('/bnb/stock-purchases/').then((r) => r.data)),
+  /** `branch` scopes the list — company roles only. */
+  purchases: share((params: { branch?: number } = {}) => api.get<StockPurchase[]>('/bnb/stock-purchases/', { params }).then((r) => r.data)),
   registerPurchase: (data: StockPurchaseRegister) => api.post<StockPurchase>('/bnb/stock-purchases/', data).then((r) => r.data),
   updatePurchase: (id: number, data: StockPurchaseEdit) => api.patch<StockPurchase>(`/bnb/stock-purchases/${id}/`, data).then((r) => r.data),
   deletePurchase: (id: number) => api.delete(`/bnb/stock-purchases/${id}/`),
 
   /** `open: '1'` returns just the live session — the popups that only check
    *  the till gate skip the whole session history this way. */
-  tills: share((params: { open?: '1'; limit?: number } = {}) =>
+  tills: share((params: { open?: '1'; limit?: number; branch?: number } = {}) =>
     api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data),
   ),
   /** Open the counter till with a starting float. */
@@ -1088,6 +1249,42 @@ export const bnb = {
   /** Register a batch of drawings — one entry per channel, saved atomically. */
   registerDrawings: (id: number, data: TillDrawingRegister[]) =>
     api.post<TillDrawing[]>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),
+
+  kioskItems: share(() => api.get<KioskItem[]>('/bnb/kiosk-items/').then((r) => r.data)),
+  /** `image` is the item picture — optional. */
+  registerKioskItem: (data: KioskItemRegister, image: File | null) => {
+    const form = new FormData()
+    Object.entries(data).forEach(([k, v]) => form.append(k, String(v)))
+    if (image) form.append('image', image)
+    return api.post<KioskItem>('/bnb/kiosk-items/', form, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
+  },
+  /** `image`: a File replaces the picture, `null` removes it, `undefined` keeps it. */
+  updateKioskItem: (id: number, data: KioskItemEdit, image?: File | null) => {
+    if (image instanceof File) {
+      const form = new FormData()
+      Object.entries(data).forEach(([k, v]) => v !== undefined && form.append(k, String(v)))
+      form.append('image', image)
+      return api.patch<KioskItem>(`/bnb/kiosk-items/${id}/`, form, { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)
+    }
+    return api.patch<KioskItem>(`/bnb/kiosk-items/${id}/`, image === null ? { ...data, image: null } : data).then((r) => r.data)
+  },
+  deleteKioskItem: (id: number) => api.delete(`/bnb/kiosk-items/${id}/`),
+
+  /** The kiosk stock ledger — `item`, `kind` and `reason` filter server-side. */
+  kioskMovements: share((params: { item?: number; kind?: KioskMoveKind; reason?: string; limit?: number } = {}) =>
+    api.get<KioskMovement[]>('/bnb/kiosk-movements/', { params }).then((r) => r.data),
+  ),
+  /** A manual stock adjustment — a restock or a non-sale stock out. */
+  moveKioskStock: (data: KioskMoveRegister) => api.post<KioskMovement>('/bnb/kiosk-movements/', data).then((r) => r.data),
+
+  kioskReceipts: share(() => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/').then((r) => r.data)),
+  /** Record a kiosk sale — issues a receipt and stocks the lines out atomically. */
+  sellKiosk: (data: KioskSaleRegister) => api.post<KioskReceipt>('/bnb/kiosk-receipts/', data).then((r) => r.data),
+
+  kioskPurchases: share(() => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/').then((r) => r.data)),
+  /** Record a supplier stock-in — writes restock ledger lines, lifts stock levels
+   *  and remembers the supplier for autocomplete, all atomically. */
+  buyKioskStock: (data: KioskPurchaseRegister) => api.post<KioskPurchase>('/bnb/kiosk-purchases/', data).then((r) => r.data),
 }
 
 export const BNB_PAGE_SLUGS = ['']
