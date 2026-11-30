@@ -147,7 +147,9 @@ export const SUSPEND_REASONS = [
 ]
 
 export type BookingKind = 'reservation' | 'stay' | 'day_rest'
-export type BookingStatus = 'reserved' | 'occupied' | 'completed' | 'cancelled'
+/** `credit` is a checked-out stay whose balance is still due — the guest left
+ *  on credit; a settling payment flips it back to `completed`. */
+export type BookingStatus = 'reserved' | 'occupied' | 'completed' | 'credit' | 'cancelled'
 export type GuestIdType = 'national_id' | 'passport' | 'driving_licence' | 'other'
 
 export const GUEST_ID_TYPES: { value: GuestIdType; label: string }[] = [
@@ -209,6 +211,8 @@ export interface BookingPayment {
   reference: string
   /** When the money actually moved — null means it was paid as it was recorded. */
   paid_at: string | null
+  /** Collected while the booking was still reserved — a reservation prepayment. */
+  prepayment: boolean
   created_at: string
 }
 
@@ -244,7 +248,8 @@ export interface BookingPackageRegister {
 export type ReferralMaturity = 'partial' | 'matured' | 'void'
 
 /** A referral links a new client's booking to whoever sent them. The gift voucher
- *  can be redeemed once `maturity` is 'matured' — the client paid for the room. */
+ *  can be redeemed once `maturity` is 'matured' — the voucher's full commission
+ *  has matured, which happens when the client pays the whole bill. */
 export interface Referral {
   id: number
   booking: number
@@ -261,6 +266,20 @@ export interface Referral {
   paid: string
   /** The booking's bill — rooms plus extra packages. */
   billed: string
+  /** The voucher's full value — the agreed amount when one's set, else the
+   *  room's commission × the stay's billed days. */
+  commission: string
+  /** Commission earned so far — it matures with the client's payments, so
+   *  paying for one day of three matures a third of an auto voucher. */
+  matured: string
+  /** Commission already paid out to the referrer (commission expense payouts). */
+  paid_out: string
+  /** The stay's billed days — what `commission` prices on. */
+  days_total: number
+  /** How much of the stay's commission has matured, in days. */
+  days_matured: string
+  /** The agreed voucher amount — null prices it automatically off the room. */
+  commission_override: string | null
   redeemed_at: string | null
   redeemed_by_name: string | null
   created_at: string
@@ -270,7 +289,8 @@ export interface Booking {
   id: number
   branch: number
   branch_name: string | null
-  room: number
+  /** null on a reservation booked ahead without a room — allocated at check-in. */
+  room: number | null
   room_name: string | null
   guest_name: string
   guest_phone: string
@@ -301,7 +321,11 @@ export interface Booking {
   /** Estimated charge — every booked room × its billed nights (day rest = flat)
    *  plus any extra packages sold on the booking. */
   bill: string
-  /** Money received — deposit plus recorded payments. */
+  /** The 16% VAT share of the bill once it carries a tax reference — invoiced
+   *  tax counts as settled, so it shows inside `paid`. */
+  tax: string
+  /** Money settled — deposit, recorded payments and the VAT share of a
+   *  bill carrying a tax reference. */
   paid: string
   /** `bill` − `paid`; negative means overpaid. */
   balance: string
@@ -321,8 +345,10 @@ export interface Voucher {
   created_at: string
 }
 
-/** How a room change settles the price difference on the unused nights. */
-export type RoomChangeOption = 'switch' | 'refund' | 'extend' | 'voucher' | 'topup' | 'shorten' | 'split'
+/** How a room change settles the price difference on the unused nights.
+ *  `keep` is the no-refund path on a downgrade — the balance stays on the
+ *  booking as credit and no money moves. */
+export type RoomChangeOption = 'switch' | 'refund' | 'extend' | 'voucher' | 'keep' | 'topup' | 'shorten' | 'split'
 
 export interface RoomChangeRequest {
   room: number
@@ -393,10 +419,12 @@ export interface PayResult {
   }
 }
 
-/** Direct field edits on a booking — today that's the agreed `rate` behind the
- *  bill; null reverts the room to its listed price. */
+/** Direct field edits on a booking — the agreed `rate` behind the bill (null
+ *  reverts the room to its listed price), and `room` to allocate one to a
+ *  reservation that was booked ahead without it. */
 export interface BookingEdit {
   rate?: number | null
+  room?: number | null
 }
 
 /** Sell an extra package on a live booking — `method` collects the price in the same call. */
@@ -404,6 +432,8 @@ export interface AddPackageRequest {
   package: number
   /** Party position: 0 = main guest, n = the nth extra guest. */
   guest?: number
+  /** Units sold at once — one bill line at qty × the catalogue price. */
+  quantity?: number
   /** Collect the package price now through this channel — needs an open till. */
   method?: PaymentMethod
   reference?: string
@@ -422,7 +452,8 @@ export interface AddPackageResult {
 }
 
 export interface BookingRegister {
-  room: number
+  /** null is only valid for kind 'reservation' — allocate the room later. */
+  room: number | null
   guest_name: string
   guest_phone?: string
   guest_email?: string
@@ -437,6 +468,8 @@ export interface BookingRegister {
   /** Referral capture — the referrer's name and phone, sent as a pair for new clients. */
   referrer_name?: string
   referrer_phone?: string
+  /** The agreed gift-voucher amount — null/omitted prices it off the room's commission. */
+  referrer_commission?: number | null
   guests: number
   kind: BookingKind
   start: string
@@ -667,6 +700,8 @@ export interface ClientRow {
   suspended: boolean
   /** Why the hold was placed — empty when not suspended. */
   suspend_reason: string
+  /** Any stay checked out with a balance still due. */
+  has_credit: boolean
 }
 
 /** Editable client profile fields — updates fan out to every booking under the
@@ -740,7 +775,7 @@ export interface TicketQuery {
   limit?: number
 }
 
-export type ExpenseCategory = 'supplies' | 'utilities' | 'maintenance' | 'salaries' | 'transport' | 'marketing' | 'food_beverage' | 'other'
+export type ExpenseCategory = 'supplies' | 'utilities' | 'maintenance' | 'salaries' | 'transport' | 'marketing' | 'food_beverage' | 'commission' | 'other'
 
 export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'supplies', label: 'Supplies' },
@@ -750,6 +785,7 @@ export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'transport', label: 'Transport' },
   { value: 'marketing', label: 'Marketing' },
   { value: 'food_beverage', label: 'Food & beverage' },
+  { value: 'commission', label: 'Referral commission' },
   { value: 'other', label: 'Other' },
 ]
 
@@ -767,6 +803,9 @@ export interface Supplier {
   phone: string
 }
 
+/** The channel an expense payout left through — recorded on commission payouts. */
+export type ExpenseMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other'
+
 /** A branch expense — recorded from Accounts → Register expenses. */
 export interface Expense {
   id: number
@@ -778,6 +817,11 @@ export interface Expense {
   category_label: string
   name: string
   amount: string
+  /** The channel the payout left through — only commission payouts pick one. */
+  method: ExpenseMethod | null
+  method_label: string | null
+  /** The referral a commission payout settles — null on ordinary expenses. */
+  referral: number | null
   supplier_name: string
   supplier_phone: string
   payment_status: PayStatus
@@ -1191,8 +1235,16 @@ export const bnb = {
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),
 
   referrals: share((params: { limit?: number; branch?: number } = {}) => api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data)),
+  /** Correct the referrer's details or settle the voucher's agreed amount —
+   *  `commission_override` null returns it to automatic room pricing. */
+  updateReferral: (id: number, data: { referrer_name?: string; referrer_phone?: string; commission_override?: number | null }) =>
+    api.patch<Referral>(`/bnb/referrals/${id}/`, data).then((r) => r.data),
   /** Hand over the gift voucher — the referral must have matured (client paid). */
   redeemReferral: (id: number) => api.post<Referral>(`/bnb/referrals/${id}/redeem/`).then((r) => r.data),
+  /** Pay the referrer part of their matured commission — recorded as a
+   *  commission expense on the open till, through the chosen method. */
+  payReferral: (id: number, data: { amount: number; method: ExpenseMethod }) =>
+    api.post<Referral>(`/bnb/referrals/${id}/pay/`, data).then((r) => r.data),
 
   tickets: share((params: TicketQuery = {}) => api.get<Ticket[]>('/bnb/tickets/', { params }).then((r) => r.data)),
   ticketStaff: share(() => api.get<StaffChoice[]>('/bnb/tickets/staff/').then((r) => r.data)),

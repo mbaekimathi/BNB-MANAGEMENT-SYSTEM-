@@ -41,8 +41,8 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
   const occupiedBy = useMemo(() => new Map(live.filter((b) => b.status === 'occupied').map((b) => [b.room, b])), [live])
   const nextBy = useMemo(() => {
     const m = new Map<number, Booking>()
-    for (const b of live.filter((x) => x.status === 'reserved').sort((a, b2) => a.start.localeCompare(b2.start)))
-      if (!m.has(b.room)) m.set(b.room, b)
+    for (const b of live.filter((x) => x.status === 'reserved' && x.room != null).sort((a, b2) => a.start.localeCompare(b2.start)))
+      if (!m.has(b.room as number)) m.set(b.room as number, b)
     return m
   }, [live])
 

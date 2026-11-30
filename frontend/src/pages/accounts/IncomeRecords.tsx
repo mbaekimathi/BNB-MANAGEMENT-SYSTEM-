@@ -12,7 +12,7 @@ import type { AccountPageProps } from './types'
 
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-const STATUS_TONE: Record<BookingStatus, Tone> = { reserved: 'amber', occupied: 'blue', completed: 'slate', cancelled: 'red' }
+const STATUS_TONE: Record<BookingStatus, Tone> = { reserved: 'amber', occupied: 'blue', completed: 'slate', credit: 'amber', cancelled: 'red' }
 
 const charge = (b: Booking) => Number(b.bill)
 const paidIn = (b: Booking) => Number(b.deposit ?? 0) + b.payments.reduce((s, p) => s + Number(p.amount), 0)
@@ -329,7 +329,7 @@ function Deposits({ t, bookings }: { t: WorkspaceTheme; bookings: Booking[] }) {
                     <span className="block text-sm font-medium">{b.guest_name}</span>
                     <span className={t.muted}>{b.guest_phone || '—'}</span>
                   </td>
-                  <td className="px-3 py-2.5">{b.room_name}</td>
+                  <td className="px-3 py-2.5">{b.room_name ?? 'Not allocated'}</td>
                   <td className={`px-3 py-2.5 ${t.muted}`}>{fmtD(b.start)} → {fmtD(b.end)}</td>
                   <td className="px-3 py-2.5 text-right font-medium">{formatMoney(b.deposit ?? 0)}</td>
                   <td className="px-3 py-2.5 text-right"><Pill tone={STATUS_TONE[b.status]}>{b.status_label}</Pill></td>
@@ -373,9 +373,14 @@ function AdvancePayments({ t, bookings }: { t: WorkspaceTheme; bookings: Booking
                   <td className="px-3 py-2.5 font-medium">{p.payer}</td>
                   <td className="px-3 py-2.5">
                     <span className="block">{b.guest_name}</span>
-                    <span className={t.muted}>{b.room_name} · {fmtD(b.start)} → {fmtD(b.end)}</span>
+                    <span className={t.muted}>{b.room_name ?? 'Room not allocated'} · {fmtD(b.start)} → {fmtD(b.end)}</span>
                   </td>
-                  <td className="px-3 py-2.5">{p.method_label}</td>
+                  <td className="px-3 py-2.5">
+                    {p.method_label}
+                    {p.prepayment && (
+                      <span className="ml-1.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-300">Prepay</span>
+                    )}
+                  </td>
                   <td className={`px-3 py-2.5 ${t.muted}`}>
                     <span className="font-mono">{p.receipt_number}</span>{p.reference ? ` · ${p.reference}` : ''}
                   </td>

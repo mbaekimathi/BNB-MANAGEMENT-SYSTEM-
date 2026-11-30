@@ -97,6 +97,19 @@ class ChangeRoomTests(APITestCase):
         self.assertEqual(v.code, r.json()["applied"]["voucher_code"])
         self.assertTrue(v.code.startswith("VC-"))
 
+    def test_downgrade_keep(self):
+        # No refund — the 6000 difference stays on the booking as credit;
+        # no payment row, no voucher, same checkout.
+        b = self.book()
+        r = self.move(b, self.cheap, "keep")
+        self.assertEqual(r.status_code, 200, r.content)
+        applied = r.json()["applied"]
+        self.assertEqual((applied["option"], applied["leftover"]), ("keep", "6000.00"))
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
+        self.assertFalse(Voucher.objects.filter(booking=b).exists())
+        b.refresh_from_db()
+        self.assertEqual(b.room_id, self.cheap.id)
+
     def test_upgrade_topup(self):
         # cost 3×7000 − credit 3×5000 = 6000 collected.
         b = self.book()
@@ -135,7 +148,9 @@ class ChangeRoomTests(APITestCase):
         b = self.book()
         self.assertEqual(self.move(b, self.cheap, "topup").status_code, 400)
         self.assertEqual(self.move(b, self.dear, "refund").status_code, 400)
+        self.assertEqual(self.move(b, self.dear, "keep").status_code, 400)
         self.assertEqual(self.move(b, self.same, "refund").status_code, 400)
+        self.assertEqual(self.move(b, self.same, "keep").status_code, 400)
 
     def test_guards(self):
         b = self.book()

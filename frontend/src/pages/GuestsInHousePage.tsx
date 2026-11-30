@@ -6,6 +6,7 @@ import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel
 import { parseApiError, type Employee } from '../lib/api'
 import { bnb, clientKey, stayLength, type Booking } from '../lib/bnb'
 import { clientPath, rolePath } from '../lib/roles'
+import { AllocateRoomDialog } from './ReservationsPage'
 import { formatMoney, useApi } from '../lib/hr'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -215,8 +216,16 @@ function GuestRow({ t, b, i, now, to }: { t: WorkspaceTheme; b: Booking; i: numb
             <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
             <p className={`truncate text-xs ${t.muted}`}>
               {b.guest_phone && <><Phone className="mr-1 inline size-3" />{b.guest_phone}</>}
-              {b.guest_phone && b.deposit ? <span className="mx-1.5">·</span> : ''}
-              {b.deposit ? <><Wallet className="mr-1 inline size-3" />deposit {formatMoney(b.deposit)}</> : ''}
+              {(() => {
+                // Money held ahead — real prepayment payments plus any legacy deposit.
+                const prepaid = Number(b.deposit ?? 0) + (b.payments ?? []).filter((p) => p.prepayment).reduce((s, p) => s + Number(p.amount), 0)
+                return prepaid > 0 ? (
+                  <>
+                    {b.guest_phone ? <span className="mx-1.5">·</span> : ''}
+                    <Wallet className="mr-1 inline size-3" />prepaid {formatMoney(prepaid)}
+                  </>
+                ) : null
+              })()}
             </p>
             {(b.guest_id_number || b.guest_email || b.guest_nationality) && (
               <p className={`truncate text-xs ${t.muted}`}>
@@ -236,8 +245,8 @@ function GuestRow({ t, b, i, now, to }: { t: WorkspaceTheme; b: Booking; i: numb
         </Link>
       </td>
       <td className="px-3 py-3 align-top text-xs">
-        <p className="flex items-center gap-1.5 font-medium">
-          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name}</span>
+        <p className={`flex items-center gap-1.5 font-medium ${b.room_name ? '' : 'text-amber-600 dark:text-amber-400'}`}>
+          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name ?? 'Not allocated'}</span>
         </p>
         <p className={`mt-1 ${t.muted}`}>
           <Users className="mr-1 inline size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
@@ -346,6 +355,8 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
   const [room, setRoom] = useState('')
   const [busy, setBusy] = useState(0)
   const [flash, setFlash] = useState({ text: '', bad: false })
+  /** The roomless reservation whose allocate-a-room popup is open. */
+  const [allocating, setAllocating] = useState<Booking | null>(null)
   const now = useNow(30_000).getTime()
   const base = rolePath(me.role)
 
@@ -373,6 +384,10 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
       setBusy(0)
     }
   }
+
+  /** Check in a reservation — a roomless one goes through the allocate popup first. */
+  const checkin = (b: Booking) => () =>
+    b.room == null ? setAllocating(b) : void act(b, bnb.checkinBooking, `${b.guest_name} checked into ${b.room_name}.`)
 
   return (
     <div className="space-y-5">
@@ -450,7 +465,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                       <TxnCard
                         key={b.id} t={t} b={b} i={i} now={now} busy={busy === b.id}
                         to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
-                        onCheckin={() => void act(b, bnb.checkinBooking, `${b.guest_name} checked into ${b.room_name}.`)}
+                        onCheckin={checkin(b)}
                         onCancel={() => void act(b, bnb.cancelBooking, `${b.guest_name}'s booking was cancelled.`)}
                       />
                     ))}
@@ -475,7 +490,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                           <TxnRow
                             key={b.id} t={t} b={b} i={i} now={now} busy={busy === b.id}
                             to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
-                            onCheckin={() => void act(b, bnb.checkinBooking, `${b.guest_name} checked into ${b.room_name}.`)}
+                            onCheckin={checkin(b)}
                             onCancel={() => void act(b, bnb.cancelBooking, `${b.guest_name}'s booking was cancelled.`)}
                           />
                         ))}
@@ -489,6 +504,20 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
           )}
         </>
       )}
+
+      <AnimatePresence>
+        {allocating && (
+          <AllocateRoomDialog
+            key={allocating.id} t={t} b={allocating} bookings={data ?? []}
+            onClose={() => setAllocating(null)}
+            onAllocated={(saved) => {
+              setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
+              setAllocating(null)
+              setFlash({ text: `${saved.guest_name} allocated ${saved.room_name} — they're ready to check in.`, bad: false })
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -523,8 +552,8 @@ function TxnCard({ t, b, i, now, busy, to, onCheckin, onCancel }: { t: Workspace
         <Pill tone={TXN_TONE[type]}>{type}</Pill>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-        <span className="flex items-center gap-1.5 font-medium">
-          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name}</span>
+        <span className={`flex items-center gap-1.5 font-medium ${b.room_name ? '' : 'text-amber-600 dark:text-amber-400'}`}>
+          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name ?? 'Not allocated'}</span>
         </span>
         <span className={t.muted}>
           <Users className="mr-1 inline size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
@@ -540,7 +569,7 @@ function TxnCard({ t, b, i, now, busy, to, onCheckin, onCancel }: { t: Workspace
           {b.status === 'reserved' ? (
             <>
               <Button t={t} busy={busy} onClick={onCheckin}>
-                <LogIn className="size-3.5" /> Check in
+                {b.room == null ? <><BedDouble className="size-3.5" /> Allocate</> : <><LogIn className="size-3.5" /> Check in</>}
               </Button>
               <Button t={t} variant="danger" disabled={busy} onClick={onCancel}>
                 <Ban className="size-3.5" /> Cancel
@@ -585,8 +614,8 @@ function TxnRow({ t, b, i, now, busy, to, onCheckin, onCancel }: { t: WorkspaceT
         </Link>
       </td>
       <td className="px-3 py-3 align-top text-xs">
-        <p className="flex items-center gap-1.5 font-medium">
-          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name}</span>
+        <p className={`flex items-center gap-1.5 font-medium ${b.room_name ? '' : 'text-amber-600 dark:text-amber-400'}`}>
+          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name ?? 'Not allocated'}</span>
         </p>
         <p className={`mt-1 ${t.muted}`}>
           <Users className="mr-1 inline size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
@@ -610,7 +639,7 @@ function TxnRow({ t, b, i, now, busy, to, onCheckin, onCancel }: { t: WorkspaceT
           {b.status === 'reserved' ? (
             <>
               <Button t={t} busy={busy} onClick={onCheckin}>
-                <LogIn className="size-3.5" /> Check in
+                {b.room == null ? <><BedDouble className="size-3.5" /> Allocate</> : <><LogIn className="size-3.5" /> Check in</>}
               </Button>
               <Button t={t} variant="danger" disabled={busy} onClick={onCancel}>
                 <Ban className="size-3.5" /> Cancel
@@ -690,11 +719,13 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
       done.forEach((d) => next.delete(d.id))
       return next
     })
+    const credit = done.filter((d) => d.status === 'credit')
     setFlash({
       text: [
         done.length
           ? `${done.length} ${done.length === 1 ? 'guest' : 'guests'} checked out — ${done.map((d) => d.room_name).join(', ')} ${done.length === 1 ? 'is' : 'are'} free.`
           : '',
+        credit.length ? `${credit.map((d) => d.guest_name).join(', ')} left on credit — balance still due.` : '',
         ...failed,
       ]
         .filter(Boolean)

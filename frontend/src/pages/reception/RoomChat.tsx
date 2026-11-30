@@ -112,12 +112,12 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   }
 
   /** After an action lands, refresh the shared data then confirm in-thread. */
-  async function act(fn: () => Promise<Booking>, done: string) {
+  async function act(fn: () => Promise<Booking>, done: string | ((b: Booking) => string)) {
     setBusy(true)
     try {
-      await fn()
+      const r = await fn()
       onChanged()
-      bot([{ text: done }, { text: 'Anything else?', actions: true }])
+      bot([{ text: typeof done === 'function' ? done(r) : done }, { text: 'Anything else?', actions: true }])
     } catch (err) {
       bot([{ text: `Couldn't — ${parseApiError(err).message}` }, { text: 'Try again?', actions: true }])
     } finally {
@@ -154,7 +154,12 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       }
       case 'checkout': {
         const b = history.find((x) => x.id === Number(val))
-        if (b) return void act(() => bnb.checkoutBooking(b.id), `${b.guest_name} checked out — ${room.name} is free.`)
+        if (b) return void act(
+          () => bnb.checkoutBooking(b.id),
+          (next) => next.status === 'credit'
+            ? `${b.guest_name} checked out on credit — ${room.name} is free, balance still due.`
+            : `${b.guest_name} checked out — ${room.name} is free.`,
+        )
         return
       }
       case 'cancel': {
@@ -236,7 +241,12 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     }
     const q = v.toLowerCase()
     if (/check.?in/.test(q) && live?.status === 'reserved') return void act(() => bnb.checkinBooking(live.id), `${live.guest_name} checked into ${room.name}.`)
-    if (/check.?out/.test(q) && live?.status === 'occupied') return void act(() => bnb.checkoutBooking(live.id), `${live.guest_name} checked out — ${room.name} is free.`)
+    if (/check.?out/.test(q) && live?.status === 'occupied') return void act(
+      () => bnb.checkoutBooking(live.id),
+      (next) => next.status === 'credit'
+        ? `${live.guest_name} checked out on credit — ${room.name} is free, balance still due.`
+        : `${live.guest_name} checked out — ${room.name} is free.`,
+    )
     if (/book|reserv|new/.test(q)) return onBook()
     bot([{ text: 'Use the buttons on a booking to check in, check out or take payment — or book this room.', actions: true }])
   }
@@ -244,7 +254,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   const bookingCard = (b: Booking) => {
     const tone =
       b.status === 'occupied' ? 'text-sky-600 bg-sky-500/10' :
-      b.status === 'reserved' ? 'text-amber-600 bg-amber-500/10' :
+      b.status === 'reserved' || b.status === 'credit' ? 'text-amber-600 bg-amber-500/10' :
       b.status === 'cancelled' ? 'text-rose-500 bg-rose-500/10' :
       'text-[#667781] bg-black/5 dark:text-[#8696a0] dark:bg-white/10'
     return (

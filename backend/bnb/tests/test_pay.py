@@ -92,3 +92,52 @@ class PayTests(APITestCase):
         b.status = Booking.Status.COMPLETED
         b.save(update_fields=["status"])
         self.assertEqual(self.pay(b, amount="1000", method="cash").status_code, 400)
+
+    def checkout(self, booking):
+        return self.client.post(f"/api/bnb/bookings/{booking.pk}/checkout/", {}, format="json")
+
+    def test_checkout_with_balance_goes_on_credit(self):
+        """A guest can leave without settling — the stay marks `credit`
+        instead of completed so the debt stays visible."""
+        b = self.book()
+        r = self.checkout(b)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["status"], "credit")
+        self.assertEqual(r.json()["status_label"], "Out on credit")
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.CREDIT)
+
+    def test_settled_stay_checks_out_completed(self):
+        b = self.book()
+        bill = self.client.get(f"/api/bnb/bookings/{b.pk}/").json()["bill"]
+        r = self.pay(b, amount=bill, method="cash")
+        self.assertEqual(r.status_code, 200, r.content)
+        out = self.checkout(b)
+        self.assertEqual(out.json()["status"], "completed")
+
+    def test_credit_stay_settles_back_to_completed(self):
+        """A guest who left on credit pays the balance later — clearing it
+        flips the stay back to completed."""
+        b = self.book()
+        out = self.checkout(b)
+        self.assertEqual(out.json()["status"], "credit")
+        r = self.pay(b, amount=out.json()["balance"], method="cash")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["booking"]["status"], "completed")
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.reference, "Balance settlement")
+
+    def test_credit_stay_part_payment_stays_on_credit(self):
+        b = self.book()
+        out = self.checkout(b)
+        self.assertEqual(out.json()["status"], "credit")
+        r = self.pay(b, amount="1000", method="cash")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["booking"]["status"], "credit")
+
+    def test_credit_stay_cannot_extend(self):
+        b = self.book()
+        self.assertEqual(self.checkout(b).json()["status"], "credit")
+        r = self.pay(b, amount="10000", method="cash", extend_nights=1)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("extend_nights", r.json())

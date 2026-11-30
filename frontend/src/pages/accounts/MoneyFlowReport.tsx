@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowLeftRight, Banknote, Scale, TrendingUp, Wallet } from 'lucide-react'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../components/hr/ui'
-import { bnb, DRAWING_LABEL, type PaymentMethod } from '../../lib/bnb'
+import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, GRID, RangePanel, SheetBoundary, TD, TH, TXT,
@@ -12,25 +12,8 @@ import type { AccountPageProps } from './types'
 const PAY_TONE: Record<string, Tone> = { paid: 'green', pending: 'amber' }
 const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Stock: 'violet', Drawing: 'indigo' }
 
-/** One labelled box in the summary grid below the channel table. */
-function Box({ hue, label, children }: { hue: Hue; label: ReactNode; children: ReactNode }) {
-  return (
-    <div>
-      <p className={`px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${BAND[hue]} ${TXT[hue]}`}>{label}</p>
-      <div className="divide-y divide-slate-900/5 dark:divide-white/5">{children}</div>
-    </div>
-  )
-}
-
-/** A label ↔ value row inside a Box. */
-function Field({ label, value, strong, hint }: { label: ReactNode; value: ReactNode; strong?: boolean; hint?: string }) {
-  return (
-    <div className="flex items-stretch justify-between gap-2 pl-4 text-xs">
-      <span className={`py-1.5 ${strong ? 'font-semibold' : ''}`}>{label}</span>
-      <span className={`grid min-w-[5.5rem] place-items-center border-l px-2 py-1.5 text-right font-mono font-semibold ${GRID} ${hint ?? ''}`}>{value}</span>
-    </div>
-  )
-}
+/** A labelled row of the channel matrix — `null` cells draw a dash. */
+type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; credits: number | null }
 
 export default function MoneyFlowReport(props: AccountPageProps) {
   return (
@@ -40,7 +23,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
   )
 }
 
-function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
+function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const expenses = useApi(() => bnb.expenses({ branch }), [branch])
   const purchases = useApi(() => bnb.purchases({ branch }), [branch])
@@ -87,6 +70,8 @@ function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
     return {
       stays,
       payments,
+      /** Advance money taken on reservations — the prepaid slice of `payments`. */
+      prepaid: sum(payments.filter(({ p }) => p.prepayment).map(({ p }) => Number(p.amount))),
       deposits: sum(stays.map((b) => Number(b.deposit ?? 0))),
       cashIn: by('cash'),
       mpesaIn: by('mpesa'),
@@ -112,18 +97,47 @@ function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
       credits: sum(live.flatMap((b) => (b.vouchers ?? []).filter((v) => inRange(v.created_at))).map((v) => Number(v.amount))),
       /** Referral gift vouchers redeemed inside the period. */
       gifts: (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at)),
+      giftTotal: sum((referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at)).map((r) => Number(r.commission))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings.data, expenses.data, purchases.data, tills.data, referrals.data, fromD, toD])
 
-  /** Spending has no recorded channel — like the shift report, it's paid out of the cash drawer. */
+  /** Spending has no recorded channel — like the shift report, it's paid out of the
+   *  cash drawer — unless the expense names the channel it left through (e.g. a
+   *  commission payout); bank/other payouts fall into the credits column. */
+  const expBy = (ms: (Expense['method'] | null)[]) =>
+    sum(report.exp.filter((e) => e.payment_status === 'paid' && ms.includes(e.method)).map((e) => Number(e.amount)))
+  const expCash = expBy(['cash', null])
+  const expMpesa = expBy(['mpesa'])
+  const expVisa = expBy(['visa'])
+  const expOther = report.expPaid - expCash - expMpesa - expVisa
   const spending = report.expPaid + report.purPaid
-  const channels = [
-    { label: 'Cash', hue: CH_HUE.cash, in: report.cashIn, out: report.drawCash + spending },
-    { label: 'M-Pesa', hue: CH_HUE.mpesa, in: report.mpesaIn, out: report.drawMpesa },
-    { label: 'Visa card', hue: CH_HUE.visa, in: report.visaIn, out: report.drawCard },
-    { label: 'Bank & other', hue: CH_HUE.other, in: report.otherIn, out: 0 },
+  /** Till floats of the sessions overlapping the period — the opening row. */
+  const openBal = {
+    cash: sum(report.sessions.map((s) => Number(s.opening_float))),
+    mpesa: sum(report.sessions.map((s) => Number(s.opening_mpesa))),
+    visa: sum(report.sessions.map((s) => Number(s.opening_card))),
+  }
+  /** Counted close when a session is closed, its expected balance while still open. */
+  const closeBal = {
+    cash: sum(report.sessions.map((s) => Number(s.closing_count ?? s.expected))),
+    mpesa: sum(report.sessions.map((s) => Number(s.closing_mpesa ?? s.expected_mpesa))),
+    visa: sum(report.sessions.map((s) => Number(s.closing_card ?? s.expected_card))),
+  }
+  /** Credits column — unpaid supplier bills, and guest balances + vouchers still owed. */
+  const creditOut = report.expPending + report.purPending
+  const creditBal = report.owed + report.credits
+  const matrix: MatrixRow[] = [
+    { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, credits: null },
+    { label: 'Money in', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null },
+    { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null },
+    { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther },
+    { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, credits: creditBal },
   ]
+  const netCh = { cash: closeBal.cash - openBal.cash, mpesa: closeBal.mpesa - openBal.mpesa, visa: closeBal.visa - openBal.visa }
+  const rowTotal = (r: MatrixRow) => sum([r.cash, r.mpesa, r.visa, r.credits].filter((c): c is number => c != null))
+  const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
+  const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
   const totalIn = report.payments.reduce((s, { p }) => s + Number(p.amount), 0) + report.deposits
   const totalOut = spending + report.drawCash + report.drawMpesa + report.drawCard
   const net = totalIn - totalOut
@@ -139,14 +153,15 @@ function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
     const lines: string[] = []
     lines.push(`General money flow report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
-    lines.push('MONEY MOVEMENT BY CHANNEL')
-    lines.push('Channel,Money in,Money out,Net flow')
-    channels.forEach((c) => lines.push([c.label, c.in.toFixed(2), c.out.toFixed(2), (c.in - c.out).toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', totalIn.toFixed(2), totalOut.toFixed(2), net.toFixed(2)].map(esc).join(','))
+    lines.push('MONEY FLOW BY CHANNEL')
+    lines.push(',Cash,M-Pesa,Visa,Credits,Total')
+    const csvNum = (n: number | null) => (n == null ? '' : n.toFixed(2))
+    matrix.forEach((r) => lines.push([r.label, csvNum(r.cash), csvNum(r.mpesa), csvNum(r.visa), csvNum(r.credits), rowTotal(r).toFixed(2)].map(esc).join(',')))
+    lines.push(['Net change', netCh.cash.toFixed(2), netCh.mpesa.toFixed(2), netCh.visa.toFixed(2), '', (netCh.cash + netCh.mpesa + netCh.visa).toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push('MONEY IN')
-    lines.push('Date,Guest,Room,Receipt#,Method,Amount')
-    report.payments.forEach(({ b, p }) => lines.push([p.created_at, b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.amount].map(esc).join(',')))
+    lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
+    report.payments.forEach(({ b, p }) => lines.push([p.created_at, b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
     lines.push(`Booking deposits (unallocated),${report.deposits.toFixed(2)}`)
     lines.push('')
     lines.push('MONEY OUT')
@@ -158,14 +173,14 @@ function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
     lines.push(`Pending stock purchases,${report.purPending.toFixed(2)}`)
     lines.push(`Outstanding guest balances,${report.owed.toFixed(2)}`)
     lines.push(`Credit vouchers issued,${report.credits.toFixed(2)}`)
-    lines.push(`Gift vouchers redeemed,${report.gifts.length}`)
+    lines.push(`Gift vouchers redeemed,${report.gifts.length},${report.giftTotal.toFixed(2)}`)
 
     downloadCsv(`money-flow-report-${fromD}-to-${toD}.csv`, lines)
   }
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload() }} /></Panel>
@@ -194,81 +209,49 @@ function MoneyFlowBody({ t, me, branch, scope }: AccountPageProps) {
               <span className="text-[11px] text-white/80">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>
             </div>
 
-            {/* ---- Money movement by channel ---- */}
-            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.sky} ${TXT.sky}`}>Money movement by channel</p>
+            {/* ---- Money flow by channel — column view ---- */}
+            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.sky} ${TXT.sky}`}>Money flow by channel</p>
             <div className="overflow-x-auto">
-              <table className="rtable w-full min-w-[36rem] border-collapse text-left text-[11px]">
+              <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
-                    <th className={`${TH} ${t.muted}`}>Channel</th>
-                    <th className={`${TH} text-right ${TXT.emerald}`}>Money in</th>
-                    <th className={`${TH} text-right ${TXT.rose}`}>Money out</th>
-                    <th className={`${TH} text-right ${t.muted}`}>Net flow</th>
+                    <th className={`${TH} ${t.muted}`}> </th>
+                    <th className={`${TH} text-right ${TXT[CH_HUE.cash]}`}>Cash</th>
+                    <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
+                    <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
+                    <th className={`${TH} text-right ${TXT.teal}`}>Credits</th>
+                    <th className={`${TH} text-right ${t.muted}`}>Total</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {channels.map((c) => (
-                    <tr key={c.label} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
-                      <td className={`${TD} text-xs font-semibold ${TXT[c.hue]}`}>{c.label}</td>
-                      <td className={`${TD} text-right`}>{money(c.in, 'emerald')}</td>
-                      <td className={`${TD} text-right`}>{money(c.out, 'rose')}</td>
-                      <td className={`${TD} text-right font-semibold`}>{c.in - c.out ? formatMoney(c.in - c.out) : <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
+                  {matrix.map((r) => (
+                    <tr key={r.label} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
+                      <td className={`${TD} text-xs font-semibold`}>{r.label}</td>
+                      <td className={`${TD} text-right`}>{cell(r.cash, CH_HUE.cash)}</td>
+                      <td className={`${TD} text-right`}>{cell(r.mpesa, CH_HUE.mpesa)}</td>
+                      <td className={`${TD} text-right`}>{cell(r.visa, CH_HUE.visa)}</td>
+                      <td className={`${TD} text-right`}>{cell(r.credits, 'teal')}</td>
+                      <td className={`${TD} text-right font-semibold`}>{rowTotal(r) ? formatMoney(rowTotal(r)) : dash}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                    <td className={`border-r ${GRID} px-2 py-2.5`}>Total</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totalIn)}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut)}</td>
-                    <td className="px-2 py-2.5 text-right">{formatMoney(net)}</td>
+                    <td className={`border-r ${GRID} px-2 py-2.5`}>Net change</td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(netCh.cash)}</td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(netCh.mpesa)}</td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(netCh.visa)}</td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
+                    <td className="px-2 py-2.5 text-right">{formatMoney(netCh.cash + netCh.mpesa + netCh.visa)}</td>
                   </tr>
                 </tfoot>
               </table>
             </div>
-
-            {/* ---- Summary boxes — two columns on wider screens ---- */}
-            <div className="grid sm:grid-cols-2">
-              <div className={`border-b ${GRID} sm:border-r`}>
-                <Box hue="emerald" label="Money in">
-                  <Field label={`Guest payments (${report.payments.length})`} value={formatMoney(totalIn - report.deposits)} strong hint={TXT.emerald} />
-                  <Field label="Cash" value={formatMoney(report.cashIn)} hint={TXT[CH_HUE.cash]} />
-                  <Field label="M-Pesa" value={formatMoney(report.mpesaIn)} hint={TXT[CH_HUE.mpesa]} />
-                  <Field label="Visa card" value={formatMoney(report.visaIn)} hint={TXT[CH_HUE.visa]} />
-                  <Field label="Bank & other" value={formatMoney(report.otherIn)} hint={TXT[CH_HUE.other]} />
-                  <Field label="Booking deposits" value={formatMoney(report.deposits)} />
-                  <Field label={`Extra packages billed (${report.shop.length})`} value={formatMoney(sum(report.shop.map((pk) => Number(pk.amount))))} hint={TXT.teal} />
-                </Box>
-              </div>
-              <div className={`border-b ${GRID}`}>
-                <Box hue="rose" label="Money out">
-                  <Field label={`Expenses paid (${report.exp.filter((e) => e.payment_status === 'paid').length})`} value={formatMoney(report.expPaid)} hint={TXT.rose} />
-                  <Field label={`Stock purchases paid (${report.pur.filter((p) => p.payment_status === 'paid').length})`} value={formatMoney(report.purPaid)} hint={TXT.rose} />
-                  <Field label={`Till drawings (${report.drawings.length})`} value={formatMoney(report.drawCash + report.drawMpesa + report.drawCard)} hint={TXT.rose} />
-                  <Field label="— cash drawings" value={formatMoney(report.drawCash)} hint={TXT[CH_HUE.cash]} />
-                  <Field label="— M-Pesa drawings" value={formatMoney(report.drawMpesa)} hint={TXT[CH_HUE.mpesa]} />
-                  <Field label="— card drawings" value={formatMoney(report.drawCard)} hint={TXT[CH_HUE.visa]} />
-                  <Field label="Total out" value={formatMoney(totalOut)} strong />
-                </Box>
-              </div>
-              <div className={`border-b ${GRID} sm:border-r`}>
-                <Box hue="amber" label="Commitments &amp; credits">
-                  <Field label="Pending expenses" value={formatMoney(report.expPending)} hint={TXT.amber} />
-                  <Field label="Pending stock purchases" value={formatMoney(report.purPending)} hint={TXT.amber} />
-                  <Field label="Outstanding guest balances" value={formatMoney(report.owed)} hint={TXT.rose} />
-                  <Field label="Credit vouchers issued" value={formatMoney(report.credits)} hint={TXT.teal} />
-                  <Field label="Gift vouchers redeemed" value={`${report.gifts.length} ${report.gifts.length === 1 ? 'voucher' : 'vouchers'}`} hint={TXT.fuchsia} />
-                </Box>
-              </div>
-              <div className={`border-b ${GRID}`}>
-                <Box hue="indigo" label="Net position for the period">
-                  <Field label="Money in" value={formatMoney(totalIn)} hint={TXT.emerald} />
-                  <Field label="Money out" value={formatMoney(totalOut)} hint={TXT.rose} />
-                  <Field label="Net flow" value={formatMoney(net)} strong hint={net < 0 ? TXT.rose : TXT.emerald} />
-                  <Field label="Stays in period" value={report.stays.length} />
-                </Box>
-              </div>
-            </div>
+            <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
+              Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
+              Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
+              {report.otherIn ? ` Bank & other collections this period: ${formatMoney(report.otherIn)}.` : ''}
+            </p>
 
             {/* ---- Money out ledger ---- */}
             <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — expenses, stock &amp; drawings</p>

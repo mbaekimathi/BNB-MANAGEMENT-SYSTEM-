@@ -114,20 +114,22 @@ export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: Wo
 
   return (
     <div className="space-y-5">
-      <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
       {!me.branch ? (
-        <Panel t={t}>
-          <Empty
-            t={t}
-            icon={Building2}
-            title="No branch allocated yet"
-            text="Your account isn't assigned to a BnB branch, so there are no kiosk reports to show. Ask your manager or IT support to allocate you."
-          />
-        </Panel>
+        <>
+          <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
+          <Panel t={t}>
+            <Empty
+              t={t}
+              icon={Building2}
+              title="No branch allocated yet"
+              text="Your account isn't assigned to a BnB branch, so there are no kiosk reports to show. Ask your manager or IT support to allocate you."
+            />
+          </Panel>
+        </>
       ) : (
         <SheetBoundary t={t}>
           <div data-report-root className="space-y-5">
-            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title={active.title} me={me} />
+            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title={active.title} me={me} item={item} />
 
             <div data-report-toolbar className="flex flex-wrap gap-1.5">
               {TABS.map((x) => (

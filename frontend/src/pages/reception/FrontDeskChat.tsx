@@ -47,8 +47,8 @@ type Step =
   | 'guests' | 'guests_x' | 'comp_phone' | 'compok' | 'comp_name' | 'comp_room'
   | 'startdate' | 'nights' | 'nights_x' | 'hours' | 'hours_x'
   | 'roomtype' | 'room' | 'packages'
-  | 'paymethod' | 'payref' | 'payamount' | 'payamount_x' | 'deposit' | 'deposit_x'
-  | 'refopt' | 'refname' | 'refphone' | 'review' | 'done'
+  | 'paymethod' | 'payref' | 'payamount' | 'payamount_x' | 'deposit' | 'deposit_x' | 'premethod' | 'preref'
+  | 'refopt' | 'refname' | 'refphone' | 'refcomm' | 'refcomm_x' | 'review' | 'done'
 
 interface PartyGuest { name: string; phone: string; room: Room | null; rate: number | null }
 
@@ -74,6 +74,8 @@ interface Draft {
   payRef: string
   deposit: string
   ref_name: string; ref_phone: string
+  /** Agreed voucher amount — '' prices it off the room's commission. */
+  ref_commission: string
 }
 
 const blankDraft = (mode: RegisterMode = 'stay', presetRoom: Room | null = null): Draft => ({
@@ -83,7 +85,7 @@ const blankDraft = (mode: RegisterMode = 'stay', presetRoom: Room | null = null)
   party: [], compIdx: 0, roomIdx: 0, start: null, units: 1, roomType: '',
   room: presetRoom, rate: null, packages: [],
   payMethod: '', payAmount: '', payRef: '', deposit: '',
-  ref_name: '', ref_phone: '',
+  ref_name: '', ref_phone: '', ref_commission: '',
 })
 
 type Widget =
@@ -176,7 +178,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
     const e = endFor(d)
     if (!s || !e) return taken
     for (const b of liveBookings) {
-      if (new Date(b.start) < e && new Date(b.end) > s)
+      if (b.room != null && new Date(b.start) < e && new Date(b.end) > s)
         taken.set(b.room, `${b.status === 'occupied' ? 'Occupied' : 'Reserved'} · ${b.guest_name}`)
     }
     return taken
@@ -303,7 +305,11 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
       }
       case 'room':
-        bot([{ text: 'Pick the room to allocate.', widget: { type: 'rooms', rooms: pickableRooms(d, -1), busy: busyFor(d), gi: -1 } }])
+        bot([{
+          text: d.mode === 'reserve' ? 'Pick the room to allocate — or leave it for arrival.' : 'Pick the room to allocate.',
+          widget: { type: 'rooms', rooms: pickableRooms(d, -1), busy: busyFor(d), gi: -1 },
+          chips: d.mode === 'reserve' ? [{ act: 'roomskip', label: 'No room yet — allocate on arrival' }] : undefined,
+        }])
         break
       case 'packages': {
         if (!activePackages.length) return go('paymethod', d)
@@ -337,13 +343,14 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
       case 'deposit': {
         const total = billFor(d)
+        const lines = billLinesFor(d)
         bot([
-          billMsg(d),
+          ...(lines.length ? [billMsg(d)] : []),
           {
-            text: 'Are they leaving a deposit to hold the room?',
+            text: 'Are they paying anything ahead — a prepayment to hold the booking?',
             chips: [
-              { act: 'deposit:0', label: 'No deposit' },
-              { act: `deposit:${Math.round(total / 2)}`, label: `${formatMoney(Math.round(total / 2))} (half)` },
+              { act: 'deposit:0', label: 'No prepayment' },
+              ...(total > 0 ? [{ act: `deposit:${Math.round(total / 2)}`, label: `${formatMoney(Math.round(total / 2))} (half)` }] : []),
               { act: 'deposit:x', label: 'Custom amount…' },
             ],
           },
@@ -351,7 +358,16 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
       }
       case 'deposit_x':
-        bot([{ text: 'Type the deposit amount.' }])
+        bot([{ text: 'Type the prepayment amount.' }])
+        break
+      case 'premethod':
+        bot([{
+          text: `How did they pay the ${formatMoney(Number(d.deposit) || 0)}?`,
+          chips: PAYMENT_METHODS.map((m) => ({ act: `prepay:${m.value}`, label: m.label })),
+        }])
+        break
+      case 'preref':
+        bot([{ text: `Type the ${d.payMethod === 'mpesa' ? 'M-Pesa' : 'transaction'} reference.` }])
         break
       case 'refopt':
         bot([{
@@ -364,6 +380,22 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
       case 'refphone':
         bot([{ text: "And their phone number?" }])
+        break
+      case 'refcomm': {
+        const auto = refAutoFor(d)
+        bot([{
+          text: auto > 0
+            ? `The gift voucher pays ${formatMoney(auto)} automatically — ${d.room!.name}'s ${formatMoney(d.room!.commission!)} commission${d.mode === 'dayrest' ? '' : ` × ${d.units} night${d.units === 1 ? '' : 's'}`}. Settle a different amount?`
+            : 'What should the gift voucher pay? Nothing is priced automatically — the room has no commission set.',
+          chips: [
+            { act: 'refcomm:auto', label: `Auto · ${formatMoney(auto)}` },
+            { act: 'refcomm:x', label: 'Set an amount…' },
+          ],
+        }])
+        break
+      }
+      case 'refcomm_x':
+        bot([{ text: 'Type the voucher amount.' }])
         break
       case 'review':
         bot([
@@ -399,6 +431,10 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       r ? (d.mode === 'dayrest' ? (rate ?? Number(r.day_rest_price ?? r.price)) : (rate ?? Number(r.price)) * d.units) : 0
     return charge(d.room, d.rate) + d.party.reduce((n, p) => n + charge(p.room, p.rate), 0) + pkTot
   }
+  /** The voucher's automatic price — the picked room's commission for every
+   *  billed day (a day rest counts as one). A typed amount overrides it. */
+  const refAutoFor = (d: Draft) =>
+    d.room?.commission ? Number(d.room.commission) * (d.mode === 'dayrest' ? 1 : d.units) : 0
   const billLinesFor = (d: Draft): ReceiptLine[] => {
     const unit = d.mode === 'dayrest' ? `${d.units}h day rest` : `${d.units} night${d.units === 1 ? '' : 's'} @`
     const lines: ReceiptLine[] = []
@@ -613,6 +649,13 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         setDraft(nd)
         return afterDates(nd)
       }
+      case 'roomskip': {
+        // Reservations may be taken without a room — allocation happens on arrival.
+        echo('Allocate on arrival')
+        const nd = { ...d, room: null }
+        setDraft(nd)
+        return nextAfterRoom(nd)
+      }
       case 'pkgtoggle': {
         const id = Number(val)
         const nd = { ...d, packages: d.packages.includes(id) ? d.packages.filter((x) => x !== id) : [...d.packages, id] }
@@ -644,16 +687,32 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         if (val === 'x') return go('deposit_x', d)
         const nd = { ...d, deposit: val === '0' ? '' : String(val) }
         setDraft(nd)
+        // A prepayment needs its channel — a method is picked before moving on.
+        return go(Number(val) > 0 ? 'premethod' : 'refopt', nd)
+      }
+      case 'prepay': {
+        const m = val as PaymentMethod
+        echo(chipLabel)
+        const nd = { ...d, payMethod: m }
+        setDraft(nd)
+        if (needsRef(m)) return go('preref', nd)
         return go('refopt', nd)
       }
       case 'ref': {
         echo(chipLabel)
         if (val === 'no') {
-          const nd = { ...d, ref_name: '', ref_phone: '' }
+          const nd = { ...d, ref_name: '', ref_phone: '', ref_commission: '' }
           setDraft(nd)
           return go('review', nd)
         }
         return go('refname', d)
+      }
+      case 'refcomm': {
+        echo(chipLabel)
+        if (val === 'x') return go('refcomm_x', d)
+        const nd = { ...d, ref_commission: '' }
+        setDraft(nd)
+        return go('review', nd)
       }
       case 'confirm':
         echo('Confirm booking')
@@ -787,9 +846,14 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'roomtype':
       case 'room': {
         const q = v.toLowerCase()
+        if (d.mode === 'reserve' && /^(skip|later|none|no room)/.test(q)) {
+          const nd = { ...d, room: null }
+          setDraft(nd)
+          return nextAfterRoom(nd)
+        }
         const r = rooms.find((x) => x.name.toLowerCase() === q || x.name.toLowerCase().includes(q))
         if (r && usableFor(d, r, -1, busyFor(d))) return onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `room:${r.id}`)
-        return bot([{ text: `I couldn't find a free room called "${v}" for that period — tap a card above.` }])
+        return bot([{ text: `I couldn't find a free room called "${v}" for that period — tap a card above${d.mode === 'reserve' ? ', or "No room yet"' : ''}.` }])
       }
       case 'packages':
         return bot([{ text: 'Tap packages above to add them, then Done — or Skip.' }])
@@ -809,8 +873,15 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       }
       case 'deposit':
       case 'deposit_x': {
-        if (!(num >= 0) || v.trim() === '') return bot([{ text: 'Type the deposit amount — or tap "No deposit".' }])
+        if (!(num >= 0) || v.trim() === '') return bot([{ text: 'Type the prepayment amount — or tap "No prepayment".' }])
         const nd = { ...d, deposit: String(num) }
+        setDraft(nd)
+        return go(num > 0 ? 'premethod' : 'refopt', nd)
+      }
+      case 'premethod':
+        return bot([{ text: 'Pick how they paid — one of the methods above.' }])
+      case 'preref': {
+        const nd = { ...d, payRef: v.trim() }
         setDraft(nd)
         return go('refopt', nd)
       }
@@ -824,6 +895,18 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'refphone': {
         if (!phoneComplete(v)) return bot([{ text: 'Type the referrer’s full phone number.' }])
         const nd = { ...d, ref_phone: v.trim() }
+        setDraft(nd)
+        return go('refcomm', nd)
+      }
+      case 'refcomm':
+      case 'refcomm_x': {
+        if (/^(auto|skip)$/i.test(v.trim())) {
+          const nd = { ...d, ref_commission: '' }
+          setDraft(nd)
+          return go('review', nd)
+        }
+        if (!/\d/.test(v) || !(num >= 0)) return bot([{ text: 'Type the voucher amount — or "auto" for the room’s standard commission.' }])
+        const nd = { ...d, ref_commission: String(num) }
         setDraft(nd)
         return go('review', nd)
       }
@@ -844,16 +927,19 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
 
   async function save(d: Draft) {
     const e = endFor(d)
-    if (!d.room || !d.start || !e) return bot([{ text: 'Something is missing — let’s start over.' }])
-    const clash = liveBookings.find((b) => b.room === d.room!.id && new Date(b.start) < e && new Date(b.end) > d.start!)
+    // Reservations may be taken without a room — everything else needs one.
+    if (!d.start || !e || (d.mode !== 'reserve' && !d.room)) return bot([{ text: 'Something is missing — let’s start over.' }])
+    const clash = d.room
+      ? liveBookings.find((b) => b.room === d.room!.id && new Date(b.start) < e && new Date(b.end) > d.start!)
+      : undefined
     if (clash) {
-      bot([{ text: `${d.room.name} just got ${clash.status} by ${clash.guest_name} — pick another room.`, widget: { type: 'rooms', rooms: pickableRooms(d, -1), busy: busyFor(d), gi: -1 } }])
+      bot([{ text: `${d.room!.name} just got ${clash.status} by ${clash.guest_name} — pick another room.`, widget: { type: 'rooms', rooms: pickableRooms(d, -1), busy: busyFor(d), gi: -1 } }])
       onSaved()
       return setStep('room')
     }
     setSaving(true)
     const payload: BookingRegister = {
-      room: d.room.id,
+      room: d.room ? d.room.id : null,
       guest_name: d.guest_name,
       guest_phone: d.guest_phone.trim(),
       guest_email: d.guest_email.trim(),
@@ -869,19 +955,23 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       rate: d.rate ?? null,
       referrer_name: d.ref_name.trim(),
       referrer_phone: d.ref_phone.trim(),
+      // Blank keeps the voucher on the room's automatic commission pricing.
+      referrer_commission: d.ref_commission === '' ? null : Number(d.ref_commission),
       packages: d.packages.map((id) => ({ guest: 0, package: id })),
       guests: 1 + d.party.length,
       kind: d.mode === 'reserve' ? 'reservation' : d.mode === 'dayrest' ? 'day_rest' : 'stay',
       start: d.start.toISOString(),
       end: e.toISOString(),
-      ...(d.mode === 'reserve'
-        ? { deposit: open && d.deposit.trim() ? Number(d.deposit) : null }
-        : {
-            payments:
-              d.payMethod === 'later'
-                ? [{ guest: 0, amount: 0, method: 'later' as PaymentMethod, reference: '', paid_at: null }]
-                : [{ guest: 0, amount: Number(d.payAmount || billFor(d)), method: d.payMethod as PaymentMethod, reference: d.payRef.trim(), paid_at: null }],
-          }),
+      payments:
+        d.mode === 'reserve'
+          ? Number(d.deposit) > 0 && d.payMethod
+            // A prepayment is a real payment on the reservation — the till must
+            // be open, so send it and let the server say otherwise.
+            ? [{ guest: 0, amount: Number(d.deposit), method: d.payMethod as PaymentMethod, reference: d.payRef.trim() || 'Reservation prepayment', paid_at: null }]
+            : []
+          : d.payMethod === 'later'
+            ? [{ guest: 0, amount: 0, method: 'later' as PaymentMethod, reference: '', paid_at: null }]
+            : [{ guest: 0, amount: Number(d.payAmount || billFor(d)), method: d.payMethod as PaymentMethod, reference: d.payRef.trim(), paid_at: null }],
     }
     try {
       const saved = await bnb.registerBooking(payload)
@@ -890,7 +980,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       lastSaved.current = { booking: saved, lines }
       const total = lines.reduce((n, l) => n + l.amount, 0)
       bot([
-        { text: `Done — ${saved.guest_name} is booked into ${saved.room_name}.`, widget: { type: 'receipt', booking: saved, lines, total } },
+        { text: `Done — ${saved.guest_name} is ${saved.room_name ? `booked into ${saved.room_name}` : 'reserved — a room gets allocated when they arrive'}.`, widget: { type: 'receipt', booking: saved, lines, total } },
         {
           text: 'Anything else?',
           chips: [{ act: 'new', label: 'New registration' }, { act: 'print', label: 'Print receipt' }, { act: 'nav:guests-in-house/in-house', label: 'Guests in house' }],
@@ -1072,15 +1162,16 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       ['Phone', d.guest_phone || '—'],
       d.guest_id_number ? ['ID', `${GUEST_ID_TYPES.find((g) => g.value === d.guest_id_type)?.label ?? d.guest_id_type} ${d.guest_id_number}`] : null,
       ['Party', `${1 + d.party.length} guest${d.party.length ? 's' : ''}`],
-      ['Rooms', [d.room?.name, ...d.party.map((p) => `${p.name.split(' ')[0]}: ${p.room?.name ?? 'shares'}`)].filter(Boolean).join(', ')],
+      ['Rooms', [d.room?.name ?? (d.mode === 'reserve' ? 'Allocated on arrival' : null), ...d.party.map((p) => `${p.name.split(' ')[0]}: ${p.room?.name ?? 'shares'}`)].filter(Boolean).join(', ')],
       ['In', d.start ? fmtDT(d.start) : '—'],
       ['Out', end ? fmtDT(end) : '—'],
       ['Bill', formatMoney(bill)],
       d.packages.length ? ['Packages', d.packages.map((id) => pkgById.get(id)?.name).filter(Boolean).join(', ')] : null,
       d.mode === 'reserve'
-        ? ['Deposit', d.deposit ? formatMoney(Number(d.deposit)) : 'None']
+        ? ['Prepayment', Number(d.deposit) > 0 ? `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.deposit))}${d.payRef ? ` · ${d.payRef}` : ''}` : 'None']
         : ['Payment', d.payMethod === 'later' ? 'Pay later' : `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.payAmount || bill))}${d.payRef ? ` · ${d.payRef}` : ''}`],
       d.ref_name ? ['Referred by', `${d.ref_name} ${d.ref_phone}`] : null,
+      d.ref_name ? ['Gift voucher', `${formatMoney(d.ref_commission === '' ? refAutoFor(d) : Number(d.ref_commission))}${d.ref_commission === '' ? ' · auto' : ''}`] : null,
     ].filter(Boolean) as [string, ReactNode][]
     return (
       <div className={`mt-1 min-w-[250px] rounded-lg border px-3 py-2 ${wa.divider}`}>
@@ -1156,7 +1247,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           <span className="rounded-full bg-[#00a884]/15 px-2 py-0.5 text-[11px] font-semibold text-[#00a884]">{b.status_label}</span>
         </div>
         <p className={`mt-1 text-[13px] ${wa.text}`}>{b.guest_name} · {b.guest_phone || 'no phone'}</p>
-        <p className={`text-[12px] ${wa.muted}`}>{b.room_name} · {fmtDT(new Date(b.start))} → {fmtDT(new Date(b.end))}</p>
+        <p className={`text-[12px] ${wa.muted}`}>{b.room_name ?? 'Room pending allocation'} · {fmtDT(new Date(b.start))} → {fmtDT(new Date(b.end))}</p>
         <div className={`mt-1.5 flex justify-between border-t pt-1.5 text-[13px] ${wa.divider}`}>
           <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
           <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>

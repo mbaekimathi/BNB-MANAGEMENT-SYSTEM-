@@ -166,7 +166,9 @@ export default function Expenses({ t, me }: AccountPageProps) {
                     <td className="px-3 py-2.5">{row.category_label}</td>
                     <td className="px-3 py-2.5">
                       <span className="block text-sm font-medium">{row.name}</span>
-                      <span className={t.muted}>{row.created_by_name ? `by ${row.created_by_name}` : ''}</span>
+                      <span className={t.muted}>
+                        {row.method_label ? `${row.method_label} · ` : ''}{row.created_by_name ? `by ${row.created_by_name}` : ''}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
                       <span className="block">{row.supplier_name}</span>

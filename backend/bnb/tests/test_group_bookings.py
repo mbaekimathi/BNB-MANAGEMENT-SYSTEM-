@@ -141,6 +141,15 @@ class GroupBookingTests(APITestCase):
         out = self.client.post(f"/api/bnb/bookings/{member.id}/checkout/", {}, format="json")
         self.assertEqual(out.status_code, 200, out.content)
         member.refresh_from_db()
-        self.assertEqual(member.status, "completed")
+        # Nothing was collected on this member — they leave on credit.
+        self.assertEqual(member.status, "credit")
         # Only that client's room frees — the main booking stays live.
         self.assertEqual(Booking.objects.get(pk=r.json()["id"]).status, "occupied")
+        # Settling the balance afterwards flips the stay to completed.
+        bill = out.json()["bill"]
+        settle = self.client.post(
+            f"/api/bnb/bookings/{member.id}/pay/", {"amount": bill, "method": "cash"}, format="json"
+        )
+        self.assertEqual(settle.status_code, 200, settle.content)
+        member.refresh_from_db()
+        self.assertEqual(member.status, "completed")

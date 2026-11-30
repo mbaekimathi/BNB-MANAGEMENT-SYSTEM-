@@ -319,14 +319,13 @@ class MyAttendanceView(APIView):
                     employee=request.user, date=timezone.localdate(), clock_in=now,
                     status=Attendance.Status.PRESENT, recorded_by=request.user,
                 )
-        elif action in ("check-out", "system-check-out"):
+        elif action == "check-out":
             if not record or not record.clock_in or record.clock_out:
                 raise serializers.ValidationError({"detail": "You need to check in before you can check out."})
             record.clock_out = now
-            record.system_clock_out = action == "system-check-out"
             self._save(record)
         else:
-            raise serializers.ValidationError({"action": "Use 'check-in', 'check-out' or 'system-check-out'."})
+            raise serializers.ValidationError({"action": "Use 'check-in' or 'check-out'."})
 
         return Response(self._data(request, record))
 

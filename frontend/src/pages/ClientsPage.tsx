@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
-  CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Globe, History, IdCard,
-  LogOut, Mail, MessageSquare, Minus, Moon, Package, PackagePlus, Pencil, Phone, Plus, Printer, Receipt,
+  CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Globe, IdCard,
+  LogOut, Mail, MessageSquare, Minus, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea, type Tone } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
@@ -25,7 +25,7 @@ import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPaymen
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
-const STATUS_TONE: Record<BookingStatus, Tone> = { reserved: 'amber', occupied: 'blue', completed: 'slate', cancelled: 'red' }
+const STATUS_TONE: Record<BookingStatus, Tone> = { reserved: 'amber', occupied: 'blue', completed: 'slate', credit: 'amber', cancelled: 'red' }
 
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
 const fmtDT = (iso: string) =>
@@ -308,9 +308,10 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
                             >
                               {c.name}
                             </Link>
-                            {(c.in_house || c.stays > 1 || c.suspended) && (
-                              <p className="mt-1 flex gap-1">
+                            {(c.in_house || c.stays > 1 || c.suspended || c.has_credit) && (
+                              <p className="mt-1 flex flex-wrap gap-1">
                                 {c.in_house && <Pill tone="blue">In house</Pill>}
+                                {c.has_credit && <Pill tone="amber">Credit</Pill>}
                                 {c.suspended && <Pill tone="red">Suspended</Pill>}
                                 {!c.in_house && c.stays > 1 && <Pill tone="green">Repeat</Pill>}
                               </p>
@@ -349,28 +350,24 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
   const { data: bookings, loading, setData } = useApi(() => bnb.bookings({ client: c.key, limit: 500 }), [c.key])
   const [busy, setBusy] = useState(0)
   const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' } | null>(null)
-  const [paying, setPaying] = useState<Booking | null>(null)
+  const [paying, setPaying] = useState<{ b: Booking; extend?: boolean } | null>(null)
   const [billing, setBilling] = useState<Booking | null>(null)
   const [adding, setAdding] = useState<Booking | null>(null)
   const [cancelling, setCancelling] = useState<Booking | null>(null)
-  const [pkgMenu, setPkgMenu] = useState(false)
+  const [checkingOut, setCheckingOut] = useState<Booking | null>(null)
   const [editing, setEditing] = useState(false)
   const [suspending, setSuspending] = useState(false)
   const [acting, setActing] = useState(false)
+  /** The contact/account block folds away behind a dropdown — the card's
+   *  default view is just the identity head and the current stay. */
+  const [profileOpen, setProfileOpen] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
   const nav = useNavigate()
   const location = useLocation()
-  /** The sidebar's #cp-* links open each section as a sheet — the hash is the
-   *  state, so those URLs stay deep-linkable. Transactions and stay history
-   *  open page-wide; current package, profile and vouchers open as popups. */
-  const sheet =
-    location.hash === '#cp-current' ? 'current'
-    : location.hash === '#cp-profile' ? 'profile'
-    : location.hash === '#cp-vouchers' ? 'vouchers'
-    : location.hash === '#cp-transactions' ? 'transactions'
-    : location.hash === '#cp-history' ? 'history'
-    : null
-  const closeSheet = () => nav(location.pathname, { replace: true })
+  /** The sidebar's #cp-* links scroll to the matching section on the page. */
+  useEffect(() => {
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [location.hash])
   const now = useNow(30_000).getTime()
   const txns = useMemo(() => {
     const out: Txn[] = []
@@ -416,13 +413,18 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       .sort((a, b) => b.created_at.localeCompare(a.created_at)),
     [bookings])
 
-  async function checkout(b: Booking) {
+  async function doCheckout(b: Booking) {
     setBusy(b.id)
     setFlash({ text: '', bad: false })
     try {
       const next = await bnb.checkoutBooking(b.id)
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
-      setFlash({ text: `${b.guest_name} checked out of ${b.room_name}.`, bad: false })
+      setFlash({
+        text: next.status === 'credit'
+          ? `${b.guest_name} checked out of ${b.room_name} on credit — ${formatMoney(next.balance)} still due.`
+          : `${b.guest_name} checked out of ${b.room_name}.`,
+        bad: false,
+      })
       onChanged?.()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
@@ -430,6 +432,19 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       setBusy(0)
     }
   }
+
+  /** A balance still due asks first — checking out on credit is a choice. */
+  function checkout(b: Booking) {
+    if (Number(b.balance) > 0) setCheckingOut(b)
+    else void doCheckout(b)
+  }
+
+  // A stay the client checked out of while still owing — live from the ledger
+  // so the pill shows before the directory reloads.
+  const hasCredit = c.has_credit || (bookings ?? []).some((b) => b.status === 'credit')
+
+  /** The room record behind the live stay — gives the type label and capacity. */
+  const roomInfo = current?.room != null ? rooms.find((r) => r.id === current.room) : undefined
 
   /** Lift a suspension — the client can book again straight away. */
   async function reinstate() {
@@ -446,8 +461,6 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
     }
   }
 
-  const navLink = `flex items-center gap-2 whitespace-nowrap px-3 py-2 text-xs font-semibold transition ${t.radius} ${t.navIdle}`
-
   return (
     <>
       <div>
@@ -458,154 +471,186 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
 
-      <div>
-        {/* Portal sections — the workspace sidebar carries them on wide
-            screens; this is the scrollable strip for mobile. */}
-        <aside className="mb-4 lg:hidden">
-          <nav aria-label="Client sections" className={`flex gap-1 overflow-x-auto p-1.5 ${t.radius} ${t.card}`}>
-            {current && <Link to="#cp-current" className={navLink}><BedDouble className="size-4 shrink-0" /> Current package</Link>}
-            <Link to="#cp-profile" className={navLink}><Contact className="size-4 shrink-0" /> Profile</Link>
-            <Link to="#cp-vouchers" className={navLink}><Ticket className="size-4 shrink-0" /> Vouchers{vouchers.length ? ` (${vouchers.length})` : ''}</Link>
-            <Link to="#cp-transactions" className={navLink}><Wallet className="size-4 shrink-0" /> Transactions</Link>
-            <Link to="#cp-history" className={navLink}><History className="size-4 shrink-0" /> Stay history</Link>
-          </nav>
-        </aside>
-
-        <div className="min-w-0 space-y-5">
-      {/* One card for the client: identity and contacts, then the stay
-          they're on as a clickable strip (opens the package options). The
-          strip's Balance column says "Settled", so no settled pill — and
-          "Current package" already says they're in house. Account actions
-          (edit, suspend) live in the profile sheet. */}
+      {/* One card, three columns — the room the stay holds on the left, the
+          stay's dates and money in the centre, the client's profile dropdown
+          on the right. The Balance figure says "Settled", so no settled pill. */}
       <section id="cp-profile" className={`relative scroll-mt-24 overflow-hidden p-5 sm:p-6 ${t.radius} ${t.card}`}>
         <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
-        <ProfileHead t={t} c={c} live={live} current={current} />
+        <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]">
 
-        {current && (
-          <CurrentStrip
-            t={t} b={current} nightsLeft={nightsLeft} busy={busy === current.id} id="cp-current"
-            onPackage={() => setPkgMenu(true)}
-            onEditBill={() => setBilling(current)}
-            onMove={() => setMoving({ b: current })}
-            onAdd={() => setAdding(current)}
-            onPay={() => setPaying(current)}
-            onCheckout={() => void checkout(current)}
-            onCancel={() => setCancelling(current)}
-          />
-        )}
-        <ProfileMeta t={t} c={c} />
+          {/* LEFT — the room the live stay holds. */}
+          <div id="cp-current" className="scroll-mt-24">
+            <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>Room</p>
+            {current ? (
+              <div className="mt-2.5 flex items-start gap-3">
+                <span className={`grid size-11 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+                  <BedDouble className="size-5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className={`truncate text-lg ${t.heading}`}>{current.room_name ?? 'Not allocated'}</h3>
+                  <p className={`mt-0.5 text-xs ${t.muted}`}>
+                    {current.kind_label}{roomInfo ? ` · ${roomInfo.type_label}` : ''}{roomInfo ? ` · sleeps ${roomInfo.capacity}` : ''}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <Pill tone={STATUS_TONE[current.status]}>{current.status_label}</Pill>
+                    {(current.packages ?? []).map((x) => (
+                      <Pill key={x.id} tone="slate"><Package className="mr-1 inline size-3" />{x.name}</Pill>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className={`mt-2.5 text-sm ${t.muted}`}>No active stay.</p>
+            )}
+          </div>
+
+          {/* CENTRE — occupation dates and the stay's money. */}
+          <div className={`lg:border-l lg:pl-6 ${t.sidebarDivider}`}>
+            <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>
+              {current ? 'Occupation & payment' : 'All stays'}
+            </p>
+            {current ? (
+              <>
+                <p className="mt-2.5 text-sm">
+                  <CalendarClock className="mr-1.5 inline size-3.5" />
+                  {fmtD(current.start)} → {fmtD(current.end)} · {stayLength(current)}
+                  {current.status === 'occupied' && current.kind !== 'day_rest' && ` · ${nightsLeft} ${nightsLeft === 1 ? 'night' : 'nights'} left`}
+                </p>
+                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-3">
+                  <div className="text-xs">
+                    <p className={t.muted}>Billed</p>
+                    <p className="mt-0.5 flex items-center gap-1 text-base font-semibold tabular-nums">
+                      {formatMoney(current.bill)}
+                      <button
+                        type="button" onClick={() => setBilling(current)}
+                        title="Edit the billing price" aria-label="Edit the billing price"
+                        className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                      >
+                        <Pencil className="size-3" />
+                      </button>
+                    </p>
+                  </div>
+                  <div className="text-xs">
+                    <p className={t.muted}>Paid</p>
+                    <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(current.paid)}</p>
+                  </div>
+                  <div className="text-xs">
+                    <p className={t.muted}>Balance</p>
+                    <p className={`mt-0.5 text-base font-bold tabular-nums ${Number(current.balance) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                      {Number(current.balance) > 0 ? formatMoney(current.balance) : 'Settled'}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button t={t} variant="ghost" onClick={() => setAdding(current)}>
+                    <PackagePlus className="size-3.5" /> Pay for package
+                  </Button>
+                  <StayActions
+                    t={t} b={current} busy={busy === current.id}
+                    onMove={() => setMoving({ b: current })}
+                    onAdd={() => setAdding(current)}
+                    onPay={() => setPaying({ b: current })}
+                    onExtend={() => setPaying({ b: current, extend: true })}
+                    onCheckout={() => void checkout(current)}
+                    onCancel={() => setCancelling(current)}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-3">
+                <div className="text-xs">
+                  <p className={t.muted}>Billed</p>
+                  <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(live.billed)}</p>
+                </div>
+                <div className="text-xs">
+                  <p className={t.muted}>Paid</p>
+                  <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(live.paid)}</p>
+                </div>
+                <div className="text-xs">
+                  <p className={t.muted}>Balance</p>
+                  <p className={`mt-0.5 text-base font-bold tabular-nums ${live.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {live.balance > 0 ? formatMoney(live.balance) : 'Settled'}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT — the client, with contacts and account actions folded
+              into a dropdown. */}
+          <div className={`lg:border-l lg:pl-6 ${t.sidebarDivider}`}>
+            <ProfileHead t={t} c={c} live={live} current={current} hasCredit={hasCredit} bookingCount={bookings?.length ?? c.bookings} />
+            <button
+              type="button"
+              onClick={() => setProfileOpen((o) => !o)}
+              aria-expanded={profileOpen}
+              className={`relative mt-3 flex w-full items-center gap-2 border-t pt-3 text-xs font-semibold transition hover:opacity-70 ${t.sidebarDivider} ${t.muted}`}
+            >
+              <Contact className="size-3.5" /> Profile details
+              <ChevronDown className={`ml-auto size-4 transition-transform ${profileOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <AnimatePresence initial={false}>
+              {profileOpen && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="relative overflow-hidden"
+                >
+                  <ProfileMeta t={t} c={c} />
+                  <div className="relative mt-4 flex flex-wrap gap-2">
+                    <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
+                      <Pencil className="size-3.5" /> Edit details
+                    </Button>
+                    {c.suspended ? (
+                      <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
+                        <Check className="size-3.5" /> Reinstate account
+                      </Button>
+                    ) : (
+                      <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
+                        <Ban className="size-3.5" /> Suspend account
+                      </Button>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
       </section>
 
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat t={t} i={0} icon={BedDouble} label="Stays" value={c.stays} hint={`${c.nights} ${c.nights === 1 ? 'night' : 'nights'} total`} />
-        <Stat t={t} i={1} icon={Moon} label="Last visit" value={fmtD(c.last_visit)} />
-        <Stat t={t} i={2} icon={Wallet} label="Total paid" value={formatMoney(live.paid)} hint={`billed ${formatMoney(live.billed)}`} />
-        <Stat t={t} i={3} icon={Receipt} label="Balance" value={formatMoney(Math.max(0, live.balance))} hint={live.balance > 0 ? 'still due' : 'fully settled'} />
-      </div>
-
-      <div id="cp-vouchers" className="scroll-mt-24">
-      <Panel t={t} title="Vouchers" actions={<Pill tone="amber">{vouchers.length}</Pill>}>
-        <VouchersBody t={t} vouchers={vouchers} loading={loading && !bookings} th={th} />
-      </Panel>
+      <div id="cp-history" className="scroll-mt-24">
+        <Panel t={t} title="Stay history" actions={<Pill tone="blue">{bookings?.length ?? c.bookings}</Pill>}>
+          <HistoryBody
+            t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy}
+            onEditBill={setBilling}
+            onMove={(b) => setMoving({ b })}
+            onAdd={setAdding}
+            onPay={(b) => setPaying({ b })}
+            onExtend={(b) => setPaying({ b, extend: true })}
+            onCheckout={checkout}
+            onCancel={setCancelling}
+          />
+        </Panel>
       </div>
 
       <div id="cp-transactions" className="scroll-mt-24">
-      <Panel t={t} title="Transactions" actions={<Pill tone="blue">{txns.length}</Pill>}>
-        <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} />
-      </Panel>
+        <Panel t={t} title="Transactions" actions={<Pill tone="blue">{txns.length}</Pill>}>
+          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} />
+        </Panel>
       </div>
 
-      <div id="cp-history" className="scroll-mt-24">
-      <Panel t={t} title="Stay history" actions={<Pill tone="blue">{bookings?.length ?? c.bookings}</Pill>}>
-        <HistoryBody
-          t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy}
-          onEditBill={setBilling}
-          onMove={(b) => setMoving({ b })}
-          onAdd={setAdding}
-          onPay={setPaying}
-          onCheckout={checkout}
-          onCancel={setCancelling}
-        />
-      </Panel>
-      </div>
+      {/* Vouchers only exist when a room change issued them — hide the panel otherwise. */}
+      {vouchers.length > 0 && (
+        <div id="cp-vouchers" className="scroll-mt-24">
+          <Panel t={t} title="Vouchers" actions={<Pill tone="amber">{vouchers.length}</Pill>}>
+            <VouchersBody t={t} vouchers={vouchers} loading={loading && !bookings} th={th} />
+          </Panel>
         </div>
-      </div>
+      )}
 
       <AnimatePresence>
-        {sheet === 'current' && (
-          <PortalSheet
-            t={t} icon={BedDouble} onClose={closeSheet}
-            title={current ? `${current.status === 'occupied' ? 'Current package' : 'Next stay'} · ${current.room_name}` : 'Current package'}
-            sub={c.name}
-          >
-            {current ? (
-              <CurrentStrip
-                t={t} b={current} nightsLeft={nightsLeft} busy={busy === current.id}
-                onPackage={() => { closeSheet(); setPkgMenu(true) }}
-                onEditBill={() => setBilling(current)}
-                onMove={() => setMoving({ b: current })}
-                onAdd={() => setAdding(current)}
-                onPay={() => setPaying(current)}
-                onCheckout={() => void checkout(current)}
-                onCancel={() => setCancelling(current)}
-              />
-            ) : (
-              <Empty t={t} icon={BedDouble} title="No stay on the books" text="This client has no occupied or upcoming booking at the branch." />
-            )}
-          </PortalSheet>
-        )}
-        {sheet === 'profile' && (
-          <PortalSheet t={t} icon={Contact} title={c.name} sub={`Client since ${formatDate(c.since)}`} onClose={closeSheet}>
-            <ProfileHead t={t} c={c} live={live} current={current} />
-            <ProfileMeta t={t} c={c} />
-            <div className="relative mt-5 flex flex-wrap gap-2">
-              <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
-                <Pencil className="size-3.5" /> Edit details
-              </Button>
-              {c.suspended ? (
-                <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
-                  <Check className="size-3.5" /> Reinstate account
-                </Button>
-              ) : (
-                <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
-                  <Ban className="size-3.5" /> Suspend account
-                </Button>
-              )}
-            </div>
-          </PortalSheet>
-        )}
-        {sheet === 'vouchers' && (
-          <PortalSheet t={t} icon={Ticket} title="Vouchers" sub={`${c.name} · ${vouchers.length} issued`} onClose={closeSheet}>
-            <VouchersBody t={t} vouchers={vouchers} loading={loading && !bookings} th={th} />
-          </PortalSheet>
-        )}
-        {sheet === 'transactions' && (
-          <PortalSheet t={t} icon={Wallet} title="Transactions" sub={`${c.name} · ${txns.length} records`} wide onClose={closeSheet}>
-            <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} />
-          </PortalSheet>
-        )}
-        {sheet === 'history' && (
-          <PortalSheet t={t} icon={History} title="Stay history" sub={`${c.name} · ${bookings?.length ?? c.bookings} bookings`} wide onClose={closeSheet}>
-            <HistoryBody
-              t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy}
-              onEditBill={setBilling}
-              onMove={(b) => setMoving({ b })}
-              onAdd={setAdding}
-              onPay={setPaying}
-              onCheckout={checkout}
-              onCancel={setCancelling}
-            />
-          </PortalSheet>
-        )}
-        {pkgMenu && current && (
-          <PackageMenu
-            t={t} b={current}
-            onClose={() => setPkgMenu(false)}
-            onUpgrade={() => { setPkgMenu(false); setMoving({ b: current, dir: 'up' }) }}
-            onDowngrade={() => { setPkgMenu(false); setMoving({ b: current, dir: 'down' }) }}
-            onCancel={() => { setPkgMenu(false); setCancelling(current) }}
-          />
-        )}
         {moving && (
           <ChangeRoom
             t={t} b={moving.b} dir={moving.dir} rooms={rooms}
@@ -615,6 +660,17 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
               setMoving(null)
               setFlash({ text: moveText(next, applied), bad: false })
               onChanged?.()
+            }}
+          />
+        )}
+        {checkingOut && (
+          <CreditCheckout
+            t={t} b={checkingOut} busy={busy === checkingOut.id}
+            onClose={() => setCheckingOut(null)}
+            onConfirm={() => {
+              const b = checkingOut
+              setCheckingOut(null)
+              void doCheckout(b)
             }}
           />
         )}
@@ -632,12 +688,12 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
         )}
         {paying && (
           <PayStay
-            t={t} b={paying} rooms={rooms} me={me}
+            t={t} b={paying.b} extend={paying.extend} rooms={rooms} me={me}
             onClose={() => setPaying(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setPaying(null)
-              setFlash({ text: payText(paying, applied, next), bad: false })
+              setFlash({ text: payText(paying.b, applied, next), bad: false })
               onChanged?.()
             }}
           />
@@ -695,77 +751,42 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
   )
 }
 
-/** A portal section opened as a sheet — the sidebar's #cp-* links land here.
- *  `wide` gives the long tables (transactions, stay history) page room. */
-function PortalSheet({ t, icon: Icon, title, sub, wide, onClose, children }: {
-  t: WorkspaceTheme
-  icon: LucideIcon
-  title: string
-  sub?: string
-  wide?: boolean
-  onClose: () => void
-  children: ReactNode
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-  return (
-    <motion.div
-      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    >
-      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-      <motion.div
-        role="dialog" aria-modal="true" aria-label={title}
-        initial={{ scale: 0.96, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.97, y: 8 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full flex-col overflow-hidden shadow-2xl ${wide ? 'max-w-6xl' : 'max-w-2xl'} ${t.radius} ${t.root}`}
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              <Icon className="size-5" />
-            </span>
-            <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>{title}</h3>
-              {sub && <p className={`truncate text-xs ${t.muted}`}>{sub}</p>}
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
-            <X className="size-4" />
-          </button>
-        </header>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
-      </motion.div>
-    </motion.div>
-  )
-}
-
-/** The client's identity block — name, account pills, since. Shows on the
- *  portal card and inside the profile sheet. */
-function ProfileHead({ t, c, live, current }: {
+/** The client's identity block in the card's right column — avatar and name,
+ *  since and stay count, status pills. Money figures appear once: the centre
+ *  column's strip when it covers the balance, a muted line for lifetime
+ *  totals on multi-stay clients. */
+function ProfileHead({ t, c, live, current, hasCredit, bookingCount }: {
   t: WorkspaceTheme
   c: ClientRow
   live: { billed: number; paid: number; balance: number }
   current: Booking | null
+  hasCredit: boolean
+  bookingCount: number
 }) {
   return (
-    <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center">
-      <span className={`grid size-16 shrink-0 place-items-center text-lg font-bold sm:size-20 ${t.radius} ${t.iconBox}`}>
-        {initials(c.name)}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>Client portal</p>
-        <h2 className={`mt-0.5 text-xl sm:text-2xl ${t.heading}`}>{c.name}</h2>
-        <p className={`mt-1 text-sm ${t.muted}`}>Client since {formatDate(c.since)}</p>
+    <div className="relative">
+      <div className="flex items-center gap-3">
+        <span className={`grid size-12 shrink-0 place-items-center text-base font-bold ${t.radius} ${t.iconBox}`}>
+          {initials(c.name)}
+        </span>
+        <div className="min-w-0">
+          <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>Client</p>
+          <h2 className={`mt-0.5 truncate text-xl ${t.heading}`}>{c.name}</h2>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2 sm:justify-end">
+      <p className={`mt-2.5 text-xs ${t.muted}`}>
+        Client since {formatDate(c.since)} · {c.stays} {c.stays === 1 ? 'stay' : 'stays'} · {c.nights} {c.nights === 1 ? 'night' : 'nights'}
+      </p>
+      {bookingCount > 1 && (
+        <p className={`mt-0.5 text-xs ${t.muted}`}>All stays billed {formatMoney(live.billed)} · paid {formatMoney(live.paid)}</p>
+      )}
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
         {c.suspended && <Pill tone="red">Suspended</Pill>}
-        {live.balance > 0 && <Pill tone="amber">Live balance {formatMoney(live.balance)}</Pill>}
+        {hasCredit && <Pill tone="amber">Out on credit</Pill>}
+        {live.balance > 0 && Number(current?.balance ?? 0) !== live.balance && (
+          <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
+        )}
         {c.in_house && current?.status !== 'occupied' && <Pill tone="blue">In house now</Pill>}
-        {c.stays > 1 && <Pill tone="green">Repeat client · {c.stays} stays</Pill>}
       </div>
     </div>
   )
@@ -807,89 +828,6 @@ function ProfileMeta({ t, c }: { t: WorkspaceTheme; c: ClientRow }) {
         </p>
       )}
     </>
-  )
-}
-
-/** The current/next stay as a clickable money strip — its click opens the
- *  package options popup. Lives on the profile card and in its own sheet. */
-function CurrentStrip({ t, b, nightsLeft, busy, id, onPackage, onEditBill, onMove, onAdd, onPay, onCheckout, onCancel }: {
-  t: WorkspaceTheme
-  b: Booking
-  nightsLeft: number
-  busy: boolean
-  id?: string
-  onPackage: () => void
-  onEditBill: () => void
-  onMove: () => void
-  onAdd: () => void
-  onPay: () => void
-  onCheckout: () => void
-  onCancel: () => void
-}) {
-  return (
-    <div
-      id={id}
-      onClick={onPackage}
-      title="Select for package options — upgrade, downgrade or cancel"
-      className={`relative mt-5 flex scroll-mt-24 cursor-pointer flex-col gap-4 border p-4 transition hover:bg-black/[0.02] dark:hover:bg-white/[0.03] lg:flex-row lg:items-center ${t.radius} ${t.sidebarDivider}`}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span className={`grid size-11 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-          <BedDouble className="size-5" />
-        </span>
-        <div className="min-w-0">
-          <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>
-            {b.status === 'occupied' ? 'Current package' : 'Next stay'} · {b.kind_label}
-          </p>
-          <h3 className={`truncate text-lg ${t.heading}`}>{b.room_name}</h3>
-          <p className={`mt-0.5 text-xs ${t.muted}`}>
-            <CalendarClock className="mr-1 inline size-3" />
-            {fmtD(b.start)} → {fmtD(b.end)} · {stayLength(b)}
-            {b.status === 'occupied' && b.kind !== 'day_rest' && ` · ${nightsLeft} ${nightsLeft === 1 ? 'night' : 'nights'} left`}
-          </p>
-          {(b.packages ?? []).length > 0 && (
-            <p className="mt-1.5 flex flex-wrap gap-1">
-              {b.packages.map((x) => (
-                <Pill key={x.id} tone="slate"><Package className="mr-1 inline size-3" />{x.name}</Pill>
-              ))}
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <div className="text-xs">
-          <p className={t.muted}>Billed</p>
-          <p className="mt-0.5 flex items-center gap-1 text-base font-semibold tabular-nums">
-            {formatMoney(b.bill)}
-            <button
-              type="button" onClick={(e) => { e.stopPropagation(); onEditBill() }}
-              title="Edit the billing price" aria-label="Edit the billing price"
-              className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
-            >
-              <Pencil className="size-3" />
-            </button>
-          </p>
-        </div>
-        <div className="text-xs">
-          <p className={t.muted}>Paid</p>
-          <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(b.paid)}</p>
-        </div>
-        <div className="text-xs">
-          <p className={t.muted}>Balance</p>
-          <p className={`mt-0.5 text-base font-bold tabular-nums ${Number(b.balance) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-            {Number(b.balance) > 0 ? formatMoney(b.balance) : 'Settled'}
-          </p>
-        </div>
-        {/* The strip's click opens the package popup — the actions menu
-            mustn't trigger it. */}
-        <div onClick={(e) => e.stopPropagation()}>
-          <StayActions
-            t={t} b={b} busy={busy}
-            onMove={onMove} onAdd={onAdd} onPay={onPay} onCheckout={onCheckout} onCancel={onCancel}
-          />
-        </div>
-      </div>
-    </div>
   )
 }
 
@@ -992,7 +930,7 @@ function TxnsBody({ t, txns, loading, th }: {
 
 /** Every booking the client has made at the branch, with per-stay actions.
  *  The same table fills the panel and the stay-history sheet. */
-function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMove, onAdd, onPay, onCheckout, onCancel }: {
+function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMove, onAdd, onPay, onExtend, onCheckout, onCancel }: {
   t: WorkspaceTheme
   bookings: Booking[] | null
   loading: boolean
@@ -1003,6 +941,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMov
   onMove: (b: Booking) => void
   onAdd: (b: Booking) => void
   onPay: (b: Booking) => void
+  onExtend: (b: Booking) => void
   onCheckout: (b: Booking) => void
   onCancel: (b: Booking) => void
 }) {
@@ -1074,6 +1013,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMov
                     onMove={() => onMove(b)}
                     onAdd={() => onAdd(b)}
                     onPay={() => onPay(b)}
+                    onExtend={() => onExtend(b)}
                     onCheckout={() => void onCheckout(b)}
                     onCancel={() => onCancel(b)}
                   />
@@ -1273,6 +1213,68 @@ function SuspendClient({ t, c, onClose, onDone }: {
   )
 }
 
+/** Confirms checking a guest out while a balance is still due — the room frees
+ *  and the stay is marked "Out on credit" so the debt stays visible and can be
+ *  settled later from the same Actions menu. */
+function CreditCheckout({ t, b, busy, onClose, onConfirm }: {
+  t: WorkspaceTheme
+  b: Booking
+  busy: boolean
+  onClose: () => void
+  onConfirm: () => void
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Check ${b.guest_name} out on credit`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <LogOut className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Check out on credit</h3>
+              <p className={`text-xs ${t.muted}`}>{b.guest_name} · {b.room_name}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="space-y-4 px-5 py-5">
+          <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            {b.guest_name} still owes <b className="text-amber-600 dark:text-amber-400">{formatMoney(b.balance)}</b> on this stay.
+            Checking out frees {b.room_name} and marks the stay <b>Out on credit</b> — the balance stays
+            on their account and can be settled later, which flips the stay back to completed.
+          </p>
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Keep them in</Button>
+          <Button t={t} busy={busy} onClick={onConfirm}>
+            <LogOut className="size-4" /> Check out on credit
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
 /** Success flash for an added package — notes whether the money was collected. */
 const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
   a.paid
@@ -1282,13 +1284,14 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
 /** A stay's action links collapsed into one dropdown — room change, extra
  *  packages, payment and checkout. `position: fixed` so the menu isn't clipped
  *  by the table's horizontal scroll container. */
-function StayActions({ t, b, busy, onMove, onAdd, onPay, onCheckout, onCancel }: {
+function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, onCancel }: {
   t: WorkspaceTheme
   b: Booking
   busy: boolean
   onMove: () => void
   onAdd: () => void
   onPay: () => void
+  onExtend: () => void
   onCheckout: () => void
   onCancel: () => void
 }) {
@@ -1324,6 +1327,8 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onCheckout, onCancel }:
 
   // Day rests bill by the hour — the nightly-rate change math doesn't apply.
   const active = b.status === 'occupied' || b.status === 'reserved'
+  // Checked out with a balance — the only thing left is collecting it.
+  const credit = b.status === 'credit'
   const item = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs font-semibold transition ${t.radius} ${t.navIdle}`
   const go = (fn: () => void) => () => { setOpen(false); fn() }
   return (
@@ -1350,6 +1355,11 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onCheckout, onCancel }:
                 <ArrowLeftRight className="size-3.5" /> Change room
               </button>
             )}
+            {active && b.kind !== 'day_rest' && b.room != null && (
+              <button type="button" role="menuitem" onClick={go(onExtend)} className={item}>
+                <CalendarPlus className="size-3.5" /> Extend stay
+              </button>
+            )}
             {active && (
               <button type="button" role="menuitem" onClick={go(onAdd)} className={item}>
                 <PackagePlus className="size-3.5" /> Add package
@@ -1358,6 +1368,11 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onCheckout, onCancel }:
             {active && (
               <button type="button" role="menuitem" onClick={go(onPay)} className={item}>
                 <Banknote className="size-3.5" /> Pay
+              </button>
+            )}
+            {credit && (
+              <button type="button" role="menuitem" onClick={go(onPay)} className={item}>
+                <Banknote className="size-3.5" /> Settle balance
               </button>
             )}
             {b.status === 'occupied' && (
@@ -1370,7 +1385,7 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onCheckout, onCancel }:
                 <Ban className="size-3.5" /> Cancel booking
               </button>
             )}
-            {!active && (
+            {!active && !credit && (
               <p className={`px-3 py-2.5 text-xs ${t.muted}`}>Stay {b.status_label.toLowerCase()} — nothing to do.</p>
             )}
           </motion.div>
@@ -1385,6 +1400,7 @@ const moveText = (b: Booking, a: RoomChangeResult['applied']) => {
   const head = `${b.guest_name} moved to ${b.room_name}`
   if (a.refund) return `${head} — refunded ${formatMoney(a.refund)}.`
   if (a.voucher_code) return `${head} — voucher ${a.voucher_code} (${formatMoney(a.voucher_amount ?? 0)}) issued.`
+  if (a.option === 'keep') return `${head} — ${formatMoney(a.difference)} stays on the booking as credit — nothing refunded.`
   if (a.extra_nights) return `${head} — ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(b.end)}.`
   if (a.topup) return `${head} — collected ${formatMoney(a.topup)}.`
   if (a.kept_nights) return `${head} — now checks out ${fmtDT(b.end)}.`
@@ -1402,80 +1418,6 @@ const cancelText = (b: Booking, settle: CancelSettle, amount: number, next: Book
     return `${head} — voucher ${code ?? ''} (${formatMoney(amount)}) issued for a future stay.`
   }
   return amount > 0 ? `${head} — ${formatMoney(amount)} paid stays on record as a refund due.` : `${head}.`
-}
-
-/** The popup that opens when the receptionist selects the current package —
- *  upgrade, downgrade or cancel; each route then settles the price difference
- *  a different way (money in or out, nights added or given back, or a
- *  redeemable voucher). */
-function PackageMenu({ t, b, onClose, onUpgrade, onDowngrade, onCancel }: {
-  t: WorkspaceTheme
-  b: Booking
-  onClose: () => void
-  onUpgrade: () => void
-  onDowngrade: () => void
-  onCancel: () => void
-}) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  // Day rests bill by the hour — the nightly-rate change math doesn't apply.
-  const off = b.kind === 'day_rest' ? 'Day rests bill by the hour — the room can\'t be swapped.' : undefined
-  const opts: { icon: LucideIcon; title: string; detail: string; fn: () => void; off?: string; danger?: boolean }[] = [
-    { icon: TrendingUp, title: 'Upgrade', detail: 'Move to a pricier room — collect the difference (top up), or give back nights to cover it.', fn: onUpgrade, off },
-    { icon: TrendingDown, title: 'Downgrade', detail: 'Move to a cheaper room — refund the difference, add free nights, or issue a voucher the guest redeems later.', fn: onDowngrade, off },
-    { icon: Ban, title: 'Cancel package', detail: 'End this booking — withdraw the paid balance, turn it into a redeemable voucher, or keep it on record.', fn: onCancel, danger: true },
-  ]
-
-  return (
-    <motion.div
-      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    >
-      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-      <motion.div
-        role="dialog" aria-modal="true" aria-label={`Package options for ${b.guest_name}`}
-        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto w-full max-w-md overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              <Package className="size-5" />
-            </span>
-            <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>Package options</h3>
-              <p className={`text-xs ${t.muted}`}>{b.guest_name} · {b.room_name} · {b.kind_label}</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
-            <X className="size-4" />
-          </button>
-        </header>
-
-        <div className="space-y-2 px-5 py-5">
-          {opts.map((o) => (
-            <button
-              key={o.title} type="button" disabled={!!o.off} title={o.off} onClick={o.fn}
-              className={`flex w-full items-start gap-3 p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${t.radius} ${t.chip} ${t.cardHover}`}
-            >
-              <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${o.danger ? 'bg-rose-500/12 text-rose-600 dark:text-rose-300' : t.iconBox}`}>
-                <o.icon className="size-4.5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className={`block text-sm font-semibold ${o.danger ? 'text-rose-600 dark:text-rose-300' : ''}`}>{o.title}</span>
-                <span className={`mt-0.5 block text-xs ${t.muted}`}>{o.off || o.detail}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      </motion.div>
-    </motion.div>
-  )
 }
 
 /** Cancelling a live stay — the receptionist picks what happens to money the
@@ -1656,7 +1598,9 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const endMs = new Date(b.end).getTime()
   const nightsLeft = now <= startMs ? b.nights : Math.max(0, Math.ceil((endMs - now) / DAY))
   const changeFrom = Math.max(now, startMs)
-  const oldRate = Number(rooms.find((r) => r.id === b.room)?.price ?? 0)
+  // The credit's basis — the agreed rate when the desk settled one, else the
+  // room's listed price. The server credits the same, so direction and quote match.
+  const oldRate = Number(b.rate ?? rooms.find((r) => r.id === b.room)?.price ?? 0)
 
   /** Rooms another live booking holds over a window starting at the change. */
   const busyRooms = (end: number) =>
@@ -1699,7 +1643,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
             off: extra < 1
               ? `The balance can't buy one night in ${room.name} — refund it or take a voucher.`
               : busyRooms(extendedEnd).has(room.id) ? `${room.name} is booked during the extra nights.` : undefined },
-          { id: 'voucher', icon: Ticket, title: 'Take a voucher', detail: `Issue a ${formatMoney(diff)} voucher — the guest spends it on a future stay. It never expires.` },
+          { id: 'voucher', icon: Ticket, title: 'Take a voucher', detail: `Issue a ${formatMoney(diff)} voucher — the guest redeems it on a future stay. It never expires.` },
+          { id: 'keep', icon: PiggyBank, title: 'Keep it — no refund', detail: `No money back — the ${formatMoney(diff)} difference stays on the booking as credit.` },
         ]
       })()
     : [
@@ -1779,7 +1724,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
             <span className="font-semibold">{b.room_name}</span>
             <span className={t.muted}>{fmtD(b.start)} → {fmtD(b.end)}</span>
             <span className={t.muted}>{nightsLeft} of {b.nights} {b.nights === 1 ? 'night' : 'nights'} left</span>
-            <span className={t.muted}>{formatMoney(oldRate)}/night</span>
+            <span className={t.muted}>{formatMoney(oldRate)}/night{b.rate ? ' · agreed rate' : ''}</span>
           </div>
 
           {nightsLeft < 1 ? (
@@ -1880,7 +1825,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                     <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
                       {diff === 0 ? 'Confirm the move' : 'Settle the difference'}
                     </legend>
-                    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Settle the difference">
+                    <div className={`grid gap-2 ${options.length > 3 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'}`} role="radiogroup" aria-label="Settle the difference">
                       {options.map((o) => {
                         const sel = option === o.id
                         return (
@@ -1947,14 +1892,18 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 const payText = (b: Booking, a: PayResult['applied'], next: Booking) =>
   a.extra_nights
     ? `Collected ${formatMoney(a.amount)} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
-    : `Collected ${formatMoney(a.amount)} on ${b.guest_name}'s booking.`
+    : b.status === 'credit' && next.status === 'completed'
+      ? `Collected ${formatMoney(a.amount)} — ${b.guest_name}'s balance is settled and the stay shows completed.`
+      : `Collected ${formatMoney(a.amount)} on ${b.guest_name}'s booking.`
 
 /** A top-up on a live stay — record a payment, and optionally buy extra nights
  *  on the same room at its nightly rate. Money needs the counter till open and,
- *  for a receptionist, it must be their own session. */
-function PayStay({ t, b, rooms, me, onClose, onDone }: {
+ *  for a receptionist, it must be their own session. `extend` opens the same
+ *  sheet pre-set on one extra night — the "Extend stay" menu action. */
+function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
+  extend?: boolean
   rooms: Room[]
   me: Employee
   onClose: () => void
@@ -1962,7 +1911,7 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
 }) {
   const tills = useApi(() => bnb.tills({ open: '1' }))
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
-  const [extra, setExtra] = useState(0)
+  const [extra, setExtra] = useState(extend ? 1 : 0)
   const [amount, setAmount] = useState('')
   const [dirty, setDirty] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
@@ -1992,7 +1941,7 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
   const extCost = extra * rate
   const newEndMs = endMs + extra * DAY
   // Another live booking on the same room blocks the extension window.
-  const extClash = extra > 0 && (live.data ?? []).some(
+  const extClash = extra > 0 && b.room != null && (live.data ?? []).some(
     (x) => x.id !== b.id && x.room === b.room && new Date(x.start).getTime() < newEndMs && new Date(x.end).getTime() > endMs,
   )
   const extShort = extra > 0 && newEndMs <= now
@@ -2000,7 +1949,7 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
   // Prefills — the extension cost when extending, else the balance still due — until typed over.
   const shown = dirty ? amount : (extra ? String(extCost) : due > 0 ? String(due) : '')
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
-  const ok = Number(shown) > 0 && !!method && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && !tillBlock
+  const ok = Number(shown) > 0 && !!method && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && !tillBlock && (!extend || extra > 0)
 
   async function confirm() {
     if (!ok || !method) return
@@ -2034,7 +1983,7 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
     >
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
-        role="dialog" aria-modal="true" aria-label={`Pay for ${b.guest_name}`}
+        role="dialog" aria-modal="true" aria-label={`${extend ? 'Extend' : 'Pay for'} ${b.guest_name}`}
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -2042,10 +1991,10 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
         <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
           <div className="flex min-w-0 items-center gap-3">
             <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              <Banknote className="size-5" />
+              {extend ? <CalendarPlus className="size-5" /> : <Banknote className="size-5" />}
             </span>
             <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>Pay / top up</h3>
+              <h3 className={`truncate text-base ${t.heading}`}>{extend ? 'Extend the stay' : 'Pay / top up'}</h3>
               <p className={`text-xs ${t.muted}`}>{b.guest_name} · booking #{b.id}</p>
             </div>
           </div>
@@ -2067,12 +2016,12 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
             </p>
           </div>
 
-          {b.kind !== 'day_rest' && (
+          {b.kind !== 'day_rest' && b.status !== 'credit' && (
             <section>
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Extend the stay</legend>
               <div className={`flex flex-wrap items-center gap-3 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                 <div className="flex items-center gap-1">
-                  <button type="button" aria-label="Fewer nights" disabled={extra <= 0} onClick={() => setExtra((n) => Math.max(0, n - 1))}
+                  <button type="button" aria-label="Fewer nights" disabled={extra <= (extend ? 1 : 0)} onClick={() => setExtra((n) => Math.max(extend ? 1 : 0, n - 1))}
                     className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Minus className="size-3.5" /></button>
                   <span className="min-w-20 text-center text-sm font-semibold tabular-nums">
                     {extra ? `${extra} extra ${extra === 1 ? 'night' : 'nights'}` : 'No extension'}
@@ -2127,7 +2076,7 @@ function PayStay({ t, b, rooms, me, onClose, onDone }: {
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <Banknote className="size-4" /> Record payment
+            {extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : 'Record payment'}
           </Button>
         </footer>
       </motion.div>
@@ -2149,6 +2098,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
   const tills = useApi(() => bnb.tills({ open: '1' }))
   const catalogue = useApi(bnb.packages)
   const [pkg, setPkg] = useState<ExtraPackage | null>(null)
+  const [qty, setQty] = useState(1)
   const [guest, setGuest] = useState(0)
   const [payNow, setPayNow] = useState(true)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
@@ -2170,6 +2120,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
 
   const sellable = (catalogue.data ?? []).filter((p) => p.status === 'active')
   const party = [b.guest_name, ...(b.companions ?? []).map((c) => c.name)]
+  const lineTotal = pkg ? Number(pkg.amount) * qty : 0
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
   const ok = !!pkg && (!payNow || (!!method && (!needsRef(method) || !!ref.trim()) && !tillBlock))
 
@@ -2181,6 +2132,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
       const r = await bnb.addPackage(b.id, {
         package: pkg.id,
         guest,
+        quantity: qty,
         method: payNow ? (method as PaymentMethod) : undefined,
         reference: payNow && method !== 'cash' ? ref.trim() || undefined : undefined,
       })
@@ -2266,6 +2218,22 @@ function AddPackage({ t, b, me, onClose, onDone }: {
             )}
           </section>
 
+          {pkg && (
+            <section>
+              <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Quantity</legend>
+              <div className={`flex flex-wrap items-center gap-3 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                <div className="flex items-center gap-1">
+                  <button type="button" aria-label="Fewer" disabled={qty <= 1} onClick={() => setQty((n) => Math.max(1, n - 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Minus className="size-3.5" /></button>
+                  <span className="min-w-16 text-center text-sm font-semibold tabular-nums">×{qty}</span>
+                  <button type="button" aria-label="More" disabled={qty >= 50} onClick={() => setQty((n) => Math.min(50, n + 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Plus className="size-3.5" /></button>
+                </div>
+                <span className={t.muted}>{formatMoney(pkg.amount)} each — total {formatMoney(lineTotal)}</span>
+              </div>
+            </section>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             {party.length > 1 && (
               <Select t={t} label="For" value={guest} onChange={(e) => setGuest(Number(e.target.value))}>
@@ -2274,7 +2242,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
             )}
             <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold ${t.radius} ${t.chip} ${party.length > 1 ? '' : 'sm:col-span-2'}`}>
               <input type="checkbox" checked={payNow} onChange={(e) => setPayNow(e.target.checked)} className="size-4 shrink-0 accent-sky-600" />
-              Collect {pkg ? formatMoney(pkg.amount) : 'payment'} now
+              Collect {pkg ? formatMoney(lineTotal) : 'payment'} now
               {!payNow && <span className={`font-normal ${t.muted}`}>— stays on the bill</span>}
             </label>
           </div>
@@ -2309,7 +2277,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <PackagePlus className="size-4" /> {payNow && pkg ? `Add & collect ${formatMoney(pkg.amount)}` : 'Add to bill'}
+            <PackagePlus className="size-4" /> {payNow && pkg ? `Add & collect ${formatMoney(lineTotal)}` : 'Add to bill'}
           </Button>
         </footer>
       </motion.div>

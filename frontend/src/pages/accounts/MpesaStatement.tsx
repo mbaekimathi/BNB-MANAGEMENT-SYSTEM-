@@ -1,0 +1,226 @@
+import { Banknote, HandCoins, ReceiptText, Users } from 'lucide-react'
+import { useMemo } from 'react'
+import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { bnb, clientKey, type Booking } from '../../lib/bnb'
+import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import {
+  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  downloadCsv, esc, fmtDT, initials, sum, useRange,
+} from './reportTools'
+import type { AccountPageProps } from './types'
+
+/** One M-Pesa collection — a payment recorded on the M-Pesa channel, with the
+ *  transaction code the guest's phone sent as its reference. */
+interface Row {
+  key: number
+  booking: number
+  when: string
+  guest: string
+  payer: string
+  room: string
+  receipt: string
+  reference: string
+  statusLabel: string
+  amount: number
+}
+
+/** One client's M-Pesa rollup — every payment and the references they paid
+ *  with, merged into a single line. */
+interface ClientRow {
+  key: string
+  name: string
+  phone: string
+  payments: number
+  refs: string
+  total: number
+}
+
+export default function MpesaStatement(props: AccountPageProps) {
+  return (
+    <SheetBoundary t={props.t}>
+      <MpesaStatementBody {...props} />
+    </SheetBoundary>
+  )
+}
+
+function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
+  const rows: Row[] = []
+  for (const b of bookings)
+    for (const p of b.payments ?? []) {
+      if (p.method !== 'mpesa' || !inRange(p.created_at)) continue
+      rows.push({
+        key: p.id, booking: b.id, when: p.paid_at ?? p.created_at, guest: b.guest_name, payer: p.payer,
+        room: b.room_name ?? 'Not allocated', receipt: p.receipt_number || '—', reference: p.reference || '—',
+        statusLabel: b.status_label, amount: Number(p.amount),
+      })
+    }
+  return rows.sort((a, z) => z.when.localeCompare(a.when))
+}
+
+function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+
+  const report = useMemo(() => {
+    const all = bookings.data ?? []
+    const rows = rowsOf(all, inRange)
+    /** Rollup per client — several M-Pesa payments roll into one line holding
+     *  every transaction reference they used. */
+    const byId = new Map(all.map((b) => [b.id, b]))
+    const byClient = new Map<string, { name: string; phone: string; payments: number; refs: Set<string>; total: number }>()
+    for (const r of rows) {
+      const b = byId.get(r.booking)
+      if (!b) continue
+      const key = clientKey(b)
+      const c = byClient.get(key) ?? { name: b.guest_name, phone: b.guest_phone, payments: 0, refs: new Set(), total: 0 }
+      c.payments += 1
+      if (r.reference !== '—') c.refs.add(r.reference)
+      c.total += r.amount
+      byClient.set(key, c)
+    }
+    const clients: ClientRow[] = [...byClient.entries()]
+      .map(([key, c]) => ({ key, ...c, refs: [...c.refs].join(', ') }))
+      .sort((a, z) => z.total - a.total)
+    return {
+      rows,
+      clients,
+      collected: sum(rows.filter((r) => r.amount > 0).map((r) => r.amount)),
+      refunded: sum(rows.filter((r) => r.amount < 0).map((r) => -r.amount)),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookings.data, fromD, toD])
+
+  const ready = Boolean(bookings.data)
+  const error = bookings.error
+  const loading = bookings.loading && !ready
+
+  function buildCsv() {
+    const lines: string[] = []
+    lines.push(`M-Pesa statement,${esc(fromD)} to ${esc(toD)}`)
+    lines.push('MPESA PER CLIENT')
+    lines.push('No,Client,Phone,Payments,References,Total')
+    report.clients.forEach((c, i) =>
+      lines.push([i + 1, c.name, c.phone, c.payments, c.refs, c.total.toFixed(2)].map(esc).join(',')))
+    lines.push(['Total', '', '', report.rows.length, '', (report.collected - report.refunded).toFixed(2)].map(esc).join(','))
+    lines.push('')
+    lines.push('MPESA PAYMENTS LOG')
+    lines.push('No,Date,Client,Paid by,Room,Receipt,Reference,Booking status,Amount')
+    report.rows.forEach((r, i) =>
+      lines.push([i + 1, r.when, r.guest, r.payer, r.room, r.receipt, r.reference, r.statusLabel, r.amount.toFixed(2)].map(esc).join(',')))
+    downloadCsv(`mpesa-statement-${fromD}-to-${toD}.csv`, lines)
+  }
+
+  return (
+    <>
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} />
+
+      {error ? (
+        <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
+      ) : loading ? (
+        <Panel t={t}><Loading t={t} /></Panel>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <Stat t={t} i={0} icon={Banknote} label="M-Pesa payments" value={report.rows.length} />
+            <Stat t={t} i={1} icon={HandCoins} label="Collected" value={formatMoney(report.collected)} />
+            <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="reversed collections" />
+            <Stat t={t} i={3} icon={Users} label="Clients" value={report.clients.length} hint="paid via M-Pesa" />
+          </div>
+
+          <SheetFrame t={t}>
+            <SheetHead
+              icon={Banknote}
+              title="M-Pesa statement"
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · every M-Pesa collection and its reference, by client`}
+              right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
+            />
+            {!report.rows.length ? (
+              <div className="p-5"><Empty t={t} icon={Banknote} title="No M-Pesa collections in this period" text="Payments recorded on the M-Pesa channel appear here — each with the transaction reference the guest paid with." /></div>
+            ) : (
+              <>
+                {/* M-Pesa per client — every reference they paid with, rolled up */}
+                <div className="overflow-x-auto">
+                  <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                        <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+                        <th className={`${TH} ${t.muted}`}>Client</th>
+                        <th className={`${TH} text-right ${t.muted}`}>Payments</th>
+                        <th className={`${TH} ${t.muted}`}>References</th>
+                        <th className={`${TH} text-right ${TXT.green}`}>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.clients.map((c, i) => (
+                        <tr key={c.key} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
+                          <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                          <td className={TD}>
+                            <span className="flex items-center gap-2">
+                              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
+                                {initials(c.name)}
+                              </span>
+                              <span>
+                                <span className="block text-xs font-medium">{c.name}</span>
+                                <span className={t.muted}>{c.phone || '—'}</span>
+                              </span>
+                            </span>
+                          </td>
+                          <td className={`${TD} text-right`}>{c.payments}</td>
+                          <td className={`${TD} font-mono ${t.muted}`}>{c.refs || '—'}</td>
+                          <td className={`${TD} text-right font-semibold ${TXT.green}`}>{formatMoney(c.total)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                        <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {report.clients.length} {report.clients.length === 1 ? 'client' : 'clients'}</td>
+                        <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
+                        <td className={`border-r ${GRID} px-2 py-2.5`} />
+                        <td className={`px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(report.collected - report.refunded)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+
+                {/* M-Pesa payments log — each collection with its reference */}
+                <p className={`border-t ${GRID} ${TXT.green} bg-green-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>M-Pesa payments log</p>
+                <div className="overflow-x-auto">
+                  <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+                    <thead>
+                      <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                        <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+                        <th className={`${TH} ${t.muted}`}>Date</th>
+                        <th className={`${TH} ${t.muted}`}>Client</th>
+                        <th className={`${TH} ${t.muted}`}>Paid by</th>
+                        <th className={`${TH} ${t.muted}`}>Room</th>
+                        <th className={`${TH} ${t.muted}`}>Receipt</th>
+                        <th className={`${TH} ${t.muted}`}>Reference</th>
+                        <th className={`${TH} ${t.muted}`}>Status</th>
+                        <th className={`${TH} text-right ${TXT.green}`}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.rows.map((r, i) => (
+                        <tr key={r.key} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
+                          <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                          <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.when)}</td>
+                          <td className={`${TD} text-xs font-semibold`}>{r.guest}</td>
+                          <td className={TD}>{r.payer}</td>
+                          <td className={`${TD} font-medium`}>{r.room}</td>
+                          <td className={`${TD} font-mono ${t.muted}`}>{r.receipt}</td>
+                          <td className={`${TD} font-mono`}>{r.reference}</td>
+                          <td className={`${TD} ${t.muted}`}>{r.statusLabel}</td>
+                          <td className={`${TD} text-right font-semibold ${r.amount < 0 ? 'text-rose-600 dark:text-rose-400' : TXT.green}`}>{formatMoney(r.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </SheetFrame>
+        </>
+      )}
+    </>
+  )
+}

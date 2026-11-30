@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Phone, RefreshCw, Search, UserPlus } from 'lucide-react'
-import { useState } from 'react'
-import { Button, Empty, ErrorNote, Flash, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
+import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, UserPlus } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
+import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import { bnb, type Referral, type ReferralMaturity } from '../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
+import { Dialog, DialogFooter } from './accounts/Dialog'
 
 const MATURITY_TONE: Record<ReferralMaturity, Tone> = { partial: 'amber', matured: 'green', void: 'red' }
 
@@ -20,6 +22,13 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(0)
   const [flash, setFlash] = useState({ text: '', bad: false })
+  // The edit dialog — corrects the referrer and settles the voucher's agreed amount.
+  const [edit, setEdit] = useState<Referral | null>(null)
+  const [eName, setEName] = useState('')
+  const [ePhone, setEPhone] = useState('')
+  const [eComm, setEComm] = useState('')
+  const [eErr, setEErr] = useState('')
+  const [eBusy, setEBusy] = useState(false)
 
   const match = (r: Referral) =>
     !q || `${r.referrer_name} ${r.referrer_phone} ${r.guest_name} ${r.guest_phone} ${r.voucher_code}`.toLowerCase().includes(q.toLowerCase())
@@ -36,11 +45,41 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
     try {
       const next = await bnb.redeemReferral(r.id)
       setData((l) => l?.map((x) => (x.id === r.id ? next : x)) ?? null)
-      setFlash({ text: `${next.voucher_code} redeemed — hand ${next.referrer_name} their gift voucher.`, bad: false })
+      setFlash({ text: `${next.voucher_code} redeemed — hand ${next.referrer_name} their ${formatMoney(next.commission)} gift voucher.`, bad: false })
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
       setBusy(0)
+    }
+  }
+
+  const openEdit = (r: Referral) => {
+    setEdit(r)
+    setEName(r.referrer_name)
+    setEPhone(r.referrer_phone)
+    setEComm(r.commission_override ?? '')
+    setEErr('')
+  }
+
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault()
+    if (!edit) return
+    if (eComm.trim() && !(Number(eComm) >= 0)) return setEErr('Enter a valid commission amount.')
+    setEBusy(true)
+    setEErr('')
+    try {
+      const next = await bnb.updateReferral(edit.id, {
+        referrer_name: eName.trim(),
+        referrer_phone: ePhone.trim(),
+        commission_override: eComm.trim() === '' ? null : Number(eComm),
+      })
+      setData((l) => l?.map((x) => (x.id === edit.id ? next : x)) ?? null)
+      setEdit(null)
+      setFlash({ text: `${next.voucher_code} updated — it pays ${formatMoney(next.commission)}.`, bad: false })
+    } catch (err) {
+      setEErr(parseApiError(err).message)
+    } finally {
+      setEBusy(false)
     }
   }
 
@@ -71,8 +110,8 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
         <>
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={UserPlus} label="Referrals" value={data ? data.length : '—'} />
-            <Stat t={t} i={1} icon={BadgeCheck} label="Matured" value={data ? matured : '—'} hint="client paid — voucher ready" />
-            <Stat t={t} i={2} icon={Hourglass} label="Part matured" value={data ? partial : '—'} hint="reserved, awaiting payment" />
+            <Stat t={t} i={1} icon={BadgeCheck} label="Matured" value={data ? matured : '—'} hint="paid in full — voucher ready" />
+            <Stat t={t} i={2} icon={Hourglass} label="Part matured" value={data ? partial : '—'} hint="awaiting full payment" />
             <Stat t={t} i={3} icon={Gift} label="Vouchers redeemed" value={data ? redeemed : '—'} />
           </div>
 
@@ -117,7 +156,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
                     <tbody>
                       <AnimatePresence initial={false}>
                         {list.map((r, i) => (
-                          <ReferralRow key={r.id} t={t} r={r} i={i} busy={busy === r.id} onRedeem={() => void redeem(r)} />
+                          <ReferralRow key={r.id} t={t} r={r} i={i} busy={busy === r.id} onRedeem={() => void redeem(r)} onEdit={() => openEdit(r)} />
                         ))}
                       </AnimatePresence>
                     </tbody>
@@ -128,12 +167,37 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
           )}
         </>
       )}
+
+      <AnimatePresence>
+        {edit && (
+          <Dialog
+            t={t} icon={Gift} title={`Edit referral · ${edit.voucher_code}`}
+            text={`${edit.referrer_name || 'The referrer'} sent ${edit.guest_name}`}
+            onClose={() => setEdit(null)} onSubmit={(e) => void saveEdit(e)}
+            footer={<DialogFooter t={t} message={eErr} onClose={() => setEdit(null)} busy={eBusy} submitLabel="Save changes" />}
+          >
+            <div className="space-y-4 px-5 py-5">
+              <Input t={t} label="Referrer's name" value={eName} onChange={(e) => setEName(e.target.value.toUpperCase())} placeholder="e.g. JANE MWANGI" autoComplete="off" />
+              <PhoneInput t={t} label="Referrer's phone" value={ePhone} onChange={setEPhone} />
+              <Input
+                t={t} label="Voucher commission" type="number" min={0} step="0.01"
+                value={eComm} onChange={(e) => setEComm(e.target.value)}
+                placeholder={edit.commission}
+              />
+              <p className={`text-[11px] leading-snug ${t.muted}`}>
+                Blank prices the voucher automatically — the room's commission × billed days.
+                {edit.commission_override == null && <> It currently pays <b>{formatMoney(edit.commission)}</b> that way.</>}
+              </p>
+            </div>
+          </Dialog>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
 
 /** One referral row — referrer, the client they sent, maturity and voucher redemption. */
-function ReferralRow({ t, r, i, busy, onRedeem }: { t: WorkspaceTheme; r: Referral; i: number; busy: boolean; onRedeem: () => void }) {
+function ReferralRow({ t, r, i, busy, onRedeem, onEdit }: { t: WorkspaceTheme; r: Referral; i: number; busy: boolean; onRedeem: () => void; onEdit: () => void }) {
   const canRedeem = r.maturity === 'matured' && !r.redeemed_at
   return (
     <motion.tr
@@ -165,6 +229,15 @@ function ReferralRow({ t, r, i, busy, onRedeem }: { t: WorkspaceTheme; r: Referr
       </td>
       <td className="px-3 py-3 align-top text-xs">
         <p className="font-semibold tabular-nums">{r.voucher_code}</p>
+        <p className="font-medium">
+          {formatMoney(r.commission)}
+          <span className={`ml-1 text-[10px] font-normal uppercase tracking-wide ${t.muted}`}>
+            {r.commission_override != null ? 'agreed' : 'auto'}
+          </span>
+        </p>
+        <p className={`mt-0.5 ${t.muted}`}>
+          {formatMoney(r.matured)} matured · {Number(r.days_matured)} of {r.days_total} days
+        </p>
         {r.redeemed_at ? (
           <p className={`mt-0.5 ${t.muted}`}>
             <Check className="mr-1 inline size-3" />Redeemed {formatDate(r.redeemed_at)}
@@ -184,14 +257,19 @@ function ReferralRow({ t, r, i, busy, onRedeem }: { t: WorkspaceTheme; r: Referr
           {r.redeemed_at ? (
             <Pill tone="blue"><Award className="mr-1 inline size-3" />Redeemed</Pill>
           ) : (
-            <Button t={t} busy={busy} disabled={!canRedeem} onClick={onRedeem}>
-              <Gift className="size-3.5" /> Redeem voucher
-            </Button>
+            <>
+              <Button t={t} variant="ghost" onClick={onEdit}>
+                <Pencil className="size-3.5" /> Edit
+              </Button>
+              <Button t={t} busy={busy} disabled={!canRedeem} onClick={onRedeem}>
+                <Gift className="size-3.5" /> Redeem voucher
+              </Button>
+            </>
           )}
         </div>
         {r.maturity !== 'matured' && !r.redeemed_at && (
           <p className={`mt-1.5 text-right text-[10px] ${t.muted}`}>
-            {r.maturity === 'void' ? 'Booking cancelled — no voucher' : 'Redeems once the client pays'}
+            {r.maturity === 'void' ? 'Booking cancelled — no voucher' : 'Redeems once the client pays in full'}
           </p>
         )}
       </td>

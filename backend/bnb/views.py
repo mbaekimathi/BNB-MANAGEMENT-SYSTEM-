@@ -20,7 +20,7 @@ from hr.models import Attendance
 
 from .models import Booking, BookingPackage, BookingPayment, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -63,6 +63,26 @@ def _booking_nights():
         output_field=IntegerField(),
     )
     return Greatest(Value(1), Ceil(seconds / 86400), output_field=IntegerField())
+
+
+def _booking_late_nights():
+    """Nights an occupied stay has run past checkout — the serializer's late
+    accrual as a SQL expression, billed at the room's listed price."""
+    now = timezone.now()
+    seconds = Func(
+        F("end"), Value(now),
+        function="TIMESTAMPDIFF",
+        template="%(function)s(SECOND, %(expressions)s)",
+        output_field=IntegerField(),
+    )
+    return Case(
+        When(
+            Q(status=Booking.Status.OCCUPIED, end__lt=now) & ~Q(kind=Booking.Kind.DAY_REST),
+            then=Ceil(seconds / 86400),
+        ),
+        default=Value(0),
+        output_field=IntegerField(),
+    )
 
 
 def _phone_digits():
@@ -315,12 +335,29 @@ class BookingViewSet(
     @action(detail=True, methods=["post"])
     def checkin(self, request, pk=None):
         """A reservation's guest arrived — the room is now occupied."""
+        booking = self.get_object()
+        if booking.room_id is None:
+            raise serializers.ValidationError(
+                {"detail": "This reservation has no room yet — allocate one before checking in."}
+            )
         return self._transition(request, [Booking.Status.RESERVED], Booking.Status.OCCUPIED)
 
     @action(detail=True, methods=["post"])
     def checkout(self, request, pk=None):
-        """The guest left — the stay is completed and the room frees up."""
-        return self._transition(request, [Booking.Status.RESERVED, Booking.Status.OCCUPIED], Booking.Status.COMPLETED)
+        """The guest left — the stay ends and the room frees up. A guest who
+        still owes checks out `credit` instead of `completed`, so clients who
+        left with a balance are easy to tell apart; a later payment against
+        the booking settles it back to completed."""
+        with transaction.atomic():
+            booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
+            self.check_object_permissions(request, booking)
+            if booking.status not in Booking.ACTIVE_STATUSES:
+                raise serializers.ValidationError({"detail": f"This booking is {booking.get_status_display().lower()}."})
+            ser = self.get_serializer(booking)
+            owing = Decimal(ser.get_bill(booking)) - Decimal(ser.get_paid(booking))
+            booking.status = Booking.Status.CREDIT if owing > 0 else Booking.Status.COMPLETED
+            booking.save(update_fields=["status", "updated_at"])
+        return Response(self.get_serializer(booking).data)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):
@@ -356,6 +393,7 @@ class BookingViewSet(
                 BookingPayment.objects.create(
                     booking=booking, amount=-paid, method=method,
                     reference=ref or "Cancellation refund",
+                    prepayment=booking.status == Booking.Status.RESERVED,
                 )
             elif settle == "voucher":
                 Voucher.objects.create(
@@ -372,8 +410,9 @@ class BookingViewSet(
         """Move a live booking to another room. Only the unused nights reprice:
         credit = nights left × the current rate, cost = nights left × the new
         rate; `option` settles the difference — a straight swap, refund /
-        extend / voucher on a downgrade, top-up / shorten / split on an
-        upgrade."""
+        extend / voucher / keep on a downgrade (keep leaves the balance as
+        credit on the booking — nothing is refunded), top-up / shorten /
+        split on an upgrade."""
         ser = RoomChangeSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
@@ -384,6 +423,10 @@ class BookingViewSet(
             if booking.status not in Booking.ACTIVE_STATUSES:
                 raise serializers.ValidationError(
                     {"detail": f"This booking is {booking.get_status_display().lower()} — only live stays can change rooms."}
+                )
+            if booking.room_id is None:
+                raise serializers.ValidationError(
+                    {"detail": "This reservation has no room yet — allocate one from the booking's edit instead."}
                 )
 
             room = vd["room"]
@@ -418,9 +461,9 @@ class BookingViewSet(
             option = vd["option"]
             if diff == 0 and option != "switch":
                 raise serializers.ValidationError({"option": "The rooms cost the same — just switch."})
-            if diff > 0 and option not in ("refund", "extend", "voucher"):
+            if diff > 0 and option not in ("refund", "extend", "voucher", "keep"):
                 raise serializers.ValidationError(
-                    {"option": "The new room is cheaper — refund the balance, extend the stay, or take a voucher."}
+                    {"option": "The new room is cheaper — refund the balance, extend the stay, take a voucher, or keep it as credit."}
                 )
             if diff < 0 and option not in ("topup", "shorten", "split"):
                 raise serializers.ValidationError(
@@ -436,6 +479,10 @@ class BookingViewSet(
                 pay_amt = -diff
             elif option == "voucher":
                 voucher_amt = diff
+            elif option == "keep":
+                # No refund — the whole difference stays on the booking as
+                # credit (a negative balance). No money moves, so no till needed.
+                leftover = diff
             elif option == "extend":
                 extra = int(diff // room.price)
                 if extra < 1:
@@ -490,6 +537,7 @@ class BookingViewSet(
                 payment = BookingPayment.objects.create(
                     booking=booking, amount=pay_amt, method=method,
                     reference=ref or ("Room change refund" if pay_amt < 0 else "Room change top-up"),
+                    prepayment=booking.status == Booking.Status.RESERVED,
                 )
             voucher = None
             if voucher_amt:
@@ -538,7 +586,9 @@ class BookingViewSet(
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
-            if booking.status not in Booking.ACTIVE_STATUSES:
+            # `credit` stays take payments too — that's how a checked-out
+            # balance gets settled back to completed.
+            if booking.status not in Booking.ACTIVE_STATUSES | {Booking.Status.CREDIT}:
                 raise serializers.ValidationError(
                     {"detail": f"This booking is {booking.get_status_display().lower()} — only live stays take payments."}
                 )
@@ -551,6 +601,14 @@ class BookingViewSet(
             new_end = booking.end
             cost = Decimal(0)
             if extra:
+                if booking.room_id is None:
+                    raise serializers.ValidationError(
+                        {"extend_nights": "This booking has no room yet — allocate one first, then extend."}
+                    )
+                if booking.status == Booking.Status.CREDIT:
+                    raise serializers.ValidationError(
+                        {"extend_nights": "This stay already checked out — there's no stay left to extend."}
+                    )
                 if booking.kind == Booking.Kind.DAY_REST:
                     raise serializers.ValidationError(
                         {"extend_nights": "Day rests run on hours — this booking can't stretch by nights."}
@@ -573,9 +631,25 @@ class BookingViewSet(
 
             payment = BookingPayment.objects.create(
                 booking=booking, amount=vd["amount"], method=vd["method"],
-                reference=(vd.get("reference") or "").strip() or ("Stay extension" if extra else "Top-up"),
+                reference=(vd.get("reference") or "").strip() or (
+                    "Stay extension" if extra else "Balance settlement" if booking.status == Booking.Status.CREDIT
+                    else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
+                ),
                 paid_at=vd.get("paid_at"),
+                prepayment=booking.status == Booking.Status.RESERVED,
             )
+            if booking.status == Booking.Status.CREDIT:
+                # The guest came back and settled — a cleared balance reads as
+                # an ordinary completed stay again. A referenced bill's VAT
+                # share counts as settled too, topping the money up.
+                paid = (booking.deposit or Decimal(0)) + (
+                    BookingPayment.objects.filter(booking=booking).aggregate(s=Sum("amount"))["s"] or Decimal(0)
+                )
+                bill = Decimal(self.get_serializer(booking).get_bill(booking))
+                paid += min(booking.tax_vat, max(bill - paid, Decimal(0)))
+                if bill - paid <= 0:
+                    booking.status = Booking.Status.COMPLETED
+                    booking.save(update_fields=["status", "updated_at"])
 
         _clear_prefetch(booking)
         applied = {"amount": str(vd["amount"]), "receipt": payment.receipt_number}
@@ -615,19 +689,25 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
+            # Several units land on one row at qty × the snapshot price — the
+            # name carries the count so the bill still reads one line per sale.
+            qty = vd["quantity"]
+            total = pkg.amount * qty
+            label = pkg.name if qty == 1 else f"{pkg.name} ×{qty}"
             BookingPackage.objects.create(
                 booking=booking, companion=companion, package=pkg,
-                name=pkg.name, amount=pkg.amount,
+                name=label, amount=total,
             )
             payment = None
             if method:
                 payment = BookingPayment.objects.create(
-                    booking=booking, companion=companion, amount=pkg.amount,
-                    method=method, reference=ref or pkg.name,
+                    booking=booking, companion=companion, amount=total,
+                    method=method, reference=ref or label,
+                    prepayment=booking.status == Booking.Status.RESERVED,
                 )
 
         _clear_prefetch(booking)
-        applied = {"name": pkg.name, "amount": str(pkg.amount)}
+        applied = {"name": label, "amount": str(total)}
         if payment:
             applied["paid"] = str(payment.amount)
             applied["receipt"] = payment.receipt_number
@@ -645,13 +725,15 @@ class BookingViewSet(
         rows = (
             self.get_queryset()
             .exclude(status=Booking.Status.CANCELLED)
-            .annotate(n=_booking_nights())
+            # Reservations booked without a room aren't per-room revenue yet.
+            .exclude(room__isnull=True)
+            .annotate(n=_booking_nights(), late=_booking_late_nights())
             .annotate(pkg=Coalesce(Subquery(pkg, output_field=_MONEY), Value(0), output_field=_MONEY))
             .values("room")
             .annotate(
                 bookings=Count("id"),
-                nights=Sum(Case(day_rest, default=F("n"), output_field=IntegerField())),
-                billed=Sum(ExpressionWrapper(F("n") * F("room__price") + F("pkg"), output_field=_MONEY)),
+                nights=Sum(Case(day_rest, default=F("n") + F("late"), output_field=IntegerField())),
+                billed=Sum(ExpressionWrapper((F("n") + F("late")) * F("room__price") + F("pkg"), output_field=_MONEY)),
                 deposits=Sum(Coalesce(F("deposit"), Value(0), output_field=_MONEY)),
             )
             .order_by("room")
@@ -677,7 +759,7 @@ class BookingViewSet(
         base = self.get_queryset()
         qs = (
             base.annotate(_phone_digits=_phone_digits())
-            .annotate(n=_booking_nights())
+            .annotate(n=_booking_nights(), late=_booking_late_nights())
             .annotate(pay=Coalesce(Subquery(pay, output_field=_MONEY), Value(0), output_field=_MONEY))
             .annotate(pkg=Coalesce(Subquery(pkg, output_field=_MONEY), Value(0), output_field=_MONEY))
             .annotate(key=_client_key())
@@ -692,7 +774,11 @@ class BookingViewSet(
         if frm and to:
             overlap = Q(start__lt=to) & Q(end__gt=frm)
         cancelled = Q(status=Booking.Status.CANCELLED)
-        charge = ExpressionWrapper(F("n") * F("room__price") + F("pkg"), output_field=_MONEY)
+        # Roomless reservations bill zero room charge — Coalesce keeps NULLs out of the sum.
+        charge = ExpressionWrapper(
+            (F("n") + F("late")) * Coalesce(F("room__price"), Value(0), output_field=_MONEY) + F("pkg"),
+            output_field=_MONEY,
+        )
         received = ExpressionWrapper(F("pay") + Coalesce(F("deposit"), Value(0), output_field=_MONEY), output_field=_MONEY)
         flag = lambda cond: Max(Case(When(cond, then=Value(1)), default=Value(0), output_field=IntegerField()))
         rows = (
@@ -708,13 +794,14 @@ class BookingViewSet(
                 bookings=Count("id"),
                 stays=Sum(Case(When(cancelled, then=Value(0)), default=Value(1), output_field=IntegerField())),
                 nights=Sum(
-                    Case(When(cancelled | Q(kind=Booking.Kind.DAY_REST), then=Value(0)), default=F("n"), output_field=IntegerField())
+                    Case(When(cancelled | Q(kind=Booking.Kind.DAY_REST), then=Value(0)), default=F("n") + F("late"), output_field=IntegerField())
                 ),
                 billed=Sum(Case(When(cancelled, then=Value(0)), default=charge, output_field=_MONEY)),
                 paid=Sum(Case(When(cancelled, then=Value(0)), default=received, output_field=_MONEY)),
                 last_visit=Max("start"),
                 since=Min("created_at"),
                 in_house=flag(Q(status=Booking.Status.OCCUPIED)),
+                has_credit=flag(Q(status=Booking.Status.CREDIT)),
                 has_reservation=flag(Q(status=Booking.Status.RESERVED)),
                 has_day_rest=flag(~cancelled & Q(kind=Booking.Kind.DAY_REST)),
                 in_range=flag(overlap),
@@ -792,13 +879,16 @@ class ClientPortalView(APIView):
 class ReferralViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Referrals are scoped to the caller's branch; Admin/IT Support see every referral."""
+    """Referrals are scoped to the caller's branch; Admin/IT Support see every
+    referral. PATCH edits the referrer and the agreed voucher commission —
+    a redeemed voucher is locked by the serializer."""
 
     permission_classes = [CanManageBookings, TillOwnerWriteOnly]
     serializer_class = ReferralSerializer
-    http_method_names = ["get", "post", "head", "options"]
+    http_method_names = ["get", "post", "patch", "head", "options"]
 
     def get_queryset(self):
         user = self.request.user
@@ -806,7 +896,7 @@ class ReferralViewSet(
             "branch", "booking", "booking__room", "redeemed_by"
         ).prefetch_related(
             "booking__payments", "booking__companions__room",
-            "booking__extra_packages",
+            "booking__extra_packages", "payouts",
         )
         if user.role in BNB_ROLES:
             if branch := self.request.query_params.get("branch"):
@@ -822,10 +912,38 @@ class ReferralViewSet(
         if referral.redeemed_at:
             raise serializers.ValidationError({"detail": "This voucher was already redeemed."})
         if referral.maturity != Referral.Maturity.MATURED:
-            raise serializers.ValidationError({"detail": "This referral hasn't matured yet — the client hasn't paid."})
+            raise serializers.ValidationError({"detail": "This referral hasn't matured yet — the client hasn't paid in full."})
         referral.redeemed_at = timezone.now()
         referral.redeemed_by = request.user
         referral.save(update_fields=["redeemed_at", "redeemed_by"])
+        return Response(self.get_serializer(referral).data)
+
+    @action(detail=True, methods=["post"])
+    def pay(self, request, pk=None):
+        """Pay the referrer their matured commission — logged as a commission
+        expense on the branch's open till, paid out through the chosen method."""
+        referral = self.get_object()
+        ser = ReferralPayoutSerializer(data=request.data, context={"referral": referral})
+        ser.is_valid(raise_exception=True)
+        if referral.maturity == Referral.Maturity.VOID:
+            raise serializers.ValidationError({"detail": "This booking was cancelled — no commission is payable."})
+        session = TillSession.objects.filter(branch=referral.branch, closed_at__isnull=True).first()
+        if session is None:
+            raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before paying."})
+        expense = Expense.objects.create(
+            branch=referral.branch,
+            session=session,
+            referral=referral,
+            category=Expense.Category.COMMISSION,
+            name=f"Referral commission {referral.voucher_code} — {referral.booking.guest_name}",
+            amount=ser.validated_data["amount"],
+            method=ser.validated_data["method"],
+            supplier_name=referral.referrer_name,
+            supplier_phone=referral.referrer_phone,
+            payment_status=Expense.PaymentStatus.PAID,
+            created_by=request.user,
+        )
+        Supplier.register(referral.branch, expense.supplier_name, expense.supplier_phone)
         return Response(self.get_serializer(referral).data)
 
 

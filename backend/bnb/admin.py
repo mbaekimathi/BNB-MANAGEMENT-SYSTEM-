@@ -117,8 +117,8 @@ class TicketAdmin(admin.ModelAdmin):
 @admin.register(Expense)
 class ExpenseAdmin(admin.ModelAdmin):
     ordering = ["-created_at"]
-    list_display = ["name", "branch", "session", "category", "amount", "supplier_name", "payment_status", "created_by", "created_at"]
-    list_filter = ["category", "payment_status", "branch"]
+    list_display = ["name", "branch", "session", "category", "amount", "method", "supplier_name", "referral", "payment_status", "created_by", "created_at"]
+    list_filter = ["category", "method", "payment_status", "branch"]
     search_fields = ["name", "supplier_name", "supplier_phone", "branch__name"]
     readonly_fields = ["created_at", "updated_at"]
 

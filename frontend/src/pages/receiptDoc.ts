@@ -29,7 +29,7 @@ export interface ReceiptPayment {
 /** A recorded booking payment → receipt shape. */
 export const receiptPayment = (p: BookingPayment): ReceiptPayment => ({
   payer: p.payer,
-  method: p.method_label,
+  method: p.prepayment ? `${p.method_label} (Prepayment)` : p.method_label,
   receipt: p.receipt_number || '—',
   ref: p.reference,
   when: p.paid_at ?? p.created_at,
@@ -183,7 +183,7 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
       ${totals(b)}
       ${dash}
 
-      ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)}</p>` : ''}
+      ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)} · VAT 16% ${escHtml(formatMoney(b.tax))}</p>` : ''}
       ${later ? `<p class="rc-note">Marked pay-later — the balance is settled progressively before checkout.</p>` : ''}
       <p class="rc-thanks">Thank you for staying with us</p>
       <p class="rc-meta">${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</p>
@@ -225,7 +225,7 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
       ${totals(b)}
       ${dash}
 
-      ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)}</p>` : ''}
+      ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)} · VAT 16% ${escHtml(formatMoney(b.tax))}</p>` : ''}
       <p class="rc-thanks">Thank you for staying with us</p>
       <p class="rc-meta">${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</p>
     </div>`

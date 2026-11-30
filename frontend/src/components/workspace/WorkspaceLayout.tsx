@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, Timer, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
@@ -410,9 +410,6 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
   )
 }
 
-const SESSION_MS = 6 * 3_600_000 // prompt after 6 clocked-in hours
-const GRACE_MS = 5 * 60_000 // unanswered prompt → system clock-out
-
 /** Blocking overlay card for the attendance/session gates — there is no
  *  backdrop dismiss: the only way out is one of the given actions. */
 function GateModal({ t, icon, title, sub, children, actions }: {
@@ -447,39 +444,20 @@ function GateModal({ t, icon, title, sub, children, actions }: {
 }
 
 /** Everyone except receptionists (whose till open is their clock-in) must clock
- *  in before using the system. Six hours into the shift a "still working?"
- *  prompt appears; if it goes unanswered for 5 minutes the system clocks them
- *  out — flagged `system_clock_out` so it's distinct from a normal clock-out. */
+ *  in before using the system. The shift then stays open until the employee
+ *  clocks out themselves — the system never ends a shift on its own. */
 function AttendanceGate({ workspace, user, onLogout }: { workspace: Workspace; user: Employee; onLogout: () => void }) {
   const t = workspace.theme
   const gated = user.role !== 'branch_receptionist'
-  const [skew, setSkew] = useState(0)
   const { data, error, reload, setData } = useApi(async () => {
     if (!gated) return null
-    const d = await hr.myAttendance()
-    setSkew(new Date(d.server_now).getTime() - Date.now())
-    return d
+    return hr.myAttendance()
   }, [gated])
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
-  const [confirmedAt, setConfirmedAt] = useState<number | null>(null)
-  const checkedOut = useRef(false)
-  const now = useNow(1_000).getTime() + skew
 
   const record = data?.record ?? null
-  const inAt = record?.clock_in ? new Date(`${record.date}T${record.clock_in}`).getTime() : null
-  const onShift = inAt !== null && !record?.clock_out
-  const anchor = confirmedAt ?? inAt ?? 0
-  const deadline = anchor + SESSION_MS + GRACE_MS
-  const due = onShift && now - anchor >= SESSION_MS
-
-  useEffect(() => {
-    if (!due || now < deadline || checkedOut.current) return
-    checkedOut.current = true
-    hr.clock('system-check-out')
-      .then((rec) => setData((d) => (d ? { ...d, record: rec } : d)))
-      .catch(() => reload())
-  }, [due, now, deadline, setData, reload])
+  const onShift = !!record?.clock_in && !record.clock_out
 
   const act = async (action: ClockAction) => {
     setBusy(true)
@@ -544,24 +522,6 @@ function AttendanceGate({ workspace, user, onLogout }: { workspace: Workspace; u
         }
       >
         Clock in to access the system — your working time is tracked from now until you clock out.{flash ? <span className="mt-1 block text-red-500">{flash}</span> : null}
-      </GateModal>
-    )
-  }
-
-  if (due) {
-    const left = Math.max(0, deadline - now)
-    const mm = String(Math.floor(left / 60_000))
-    const ss = String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')
-    return (
-      <GateModal
-        t={t} icon={<Timer className="size-5" />} title="Still working?" sub={`Clocked in for over 6 hours — auto clock-out in ${mm}:${ss}`}
-        actions={
-          <button type="button" onClick={() => setConfirmedAt(now)} className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive}`}>
-            <Timer className="size-4" /> I'm still working
-          </button>
-        }
-      >
-        Confirm you're still on shift or the system will clock you out in <b className={t.heading}>{mm}:{ss}</b>.
       </GateModal>
     )
   }

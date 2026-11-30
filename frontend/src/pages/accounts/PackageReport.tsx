@@ -19,7 +19,7 @@ export default function PackageReport(props: AccountPageProps) {
   )
 }
 
-function PackageReportBody({ t, me, branch, scope }: AccountPageProps) {
+function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const catalogue = useApi(() => bnb.packages({ branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange } = useRange()
@@ -71,7 +71,7 @@ function PackageReportBody({ t, me, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>

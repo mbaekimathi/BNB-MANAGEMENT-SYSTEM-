@@ -143,7 +143,12 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
     try {
       const next = await bnb.checkoutBooking(b.id)
       bookings.setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
-      setFlash({ text: `${b.guest_name} checked out — ${b.room_name} is free.`, bad: false })
+      setFlash({
+        text: next.status === 'credit'
+          ? `${b.guest_name} checked out on credit — ${b.room_name} is free, balance still due.`
+          : `${b.guest_name} checked out — ${b.room_name} is free.`,
+        bad: false,
+      })
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

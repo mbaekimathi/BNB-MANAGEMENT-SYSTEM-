@@ -141,7 +141,7 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
                       <th className={`w-28 ${th}`}>Capacity</th>
                       <th className={`w-28 ${th}`}>Price / night</th>
                       <th className={`w-28 ${th}`}>Day rest</th>
-                      <th className={`w-28 ${th}`}>Commission</th>
+                      <th className={`w-28 ${th}`}>Commission/day</th>
                       <th className={`w-28 ${th}`}>Status</th>
                       <th className={`w-48 ${th}`}>Notes</th>
                       <th className={`w-28 ${th} text-right`}>Actions</th>
@@ -493,7 +493,7 @@ function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t
             <Input t={t} label="Guest capacity" type="number" inputMode="numeric" min={1} max={30} value={form.capacity} onChange={set('capacity')} error={errors.capacity} required />
             <Input t={t} label="Nightly rate (KES)" type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 4500" value={form.price} onChange={set('price')} error={errors.price} required />
             <Input t={t} label="Day-rest rate (KES)" type="number" inputMode="decimal" min={0} step="0.01" placeholder="Same as nightly" value={form.day_rest_price} onChange={set('day_rest_price')} error={errors.day_rest_price} />
-            <Input t={t} label="Commission (KES)" type="number" inputMode="decimal" min={0} step="0.01" placeholder="None" value={form.commission} onChange={set('commission')} error={errors.commission} />
+            <Input t={t} label="Commission per day (KES)" type="number" inputMode="decimal" min={0} step="0.01" placeholder="None" value={form.commission} onChange={set('commission')} error={errors.commission} />
             <label className="flex min-w-0 flex-col gap-1 sm:col-span-2">
               <span className={`text-[11px] font-medium ${t.muted}`}>Description (optional)</span>
               <textarea

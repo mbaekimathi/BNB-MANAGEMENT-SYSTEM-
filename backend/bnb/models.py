@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import models
+from django.utils import timezone
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from PIL import Image, ImageOps
@@ -155,8 +157,8 @@ class Room(models.Model):
         help_text="What a day rest bills — blank falls back to the nightly rate.",
     )
     commission = models.DecimalField(
-        "commission per booking", max_digits=10, decimal_places=2, null=True, blank=True,
-        help_text="Commission this room pays out on a booking — blank means none.",
+        "commission per day", max_digits=10, decimal_places=2, null=True, blank=True,
+        help_text="Commission this room pays out for each booked day — blank means none.",
     )
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
@@ -232,6 +234,9 @@ class Booking(models.Model):
         RESERVED = "reserved", "Reserved"
         OCCUPIED = "occupied", "Occupied"
         COMPLETED = "completed", "Completed"
+        # Checked out while still owing — the balance stays on the client's
+        # account until a payment settles it back to completed.
+        CREDIT = "credit", "Out on credit"
         CANCELLED = "cancelled", "Cancelled"
 
     class IdType(models.TextChoices):
@@ -244,7 +249,8 @@ class Booking(models.Model):
     ACTIVE_STATUSES = {Status.RESERVED, Status.OCCUPIED}
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="bookings")
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="bookings")
+    # Reservations may be booked without a room — allocation happens later at check-in.
+    room = models.ForeignKey(Room, on_delete=models.CASCADE, related_name="bookings", null=True, blank=True)
     guest_name = models.CharField(max_length=120)
     guest_phone = models.CharField(max_length=20, blank=True)
     guest_email = models.EmailField(blank=True)
@@ -280,7 +286,81 @@ class Booking(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.guest_name} · {self.room.name} ({self.get_status_display()})"
+        where = self.room.name if self.room_id else "room not yet allocated"
+        return f"{self.guest_name} · {where} ({self.get_status_display()})"
+
+    def _late_nights(self, end):
+        """Nights a still-occupied stay has run past checkout — each extra night
+        bills on at the room's listed price, so the guest's credit keeps
+        accumulating until they actually check out."""
+        from math import ceil
+        if self.status != Booking.Status.OCCUPIED or self.kind == Booking.Kind.DAY_REST:
+            return 0
+        return max(0, ceil((timezone.now() - end).total_seconds() / 86400))
+
+    @property
+    def billed_nights(self):
+        """Nights the stay bills for — the booked span plus any late-checkout overrun."""
+        from math import ceil
+        booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
+        return booked + self._late_nights(self.end)
+
+    @property
+    def bill_total(self):
+        """Estimated charge — every distinct room × its billed nights; a companion's own
+        period overrides the booking's, and a shared room bills for the longest stay.
+        A stay still occupied past checkout keeps billing — every extra night adds
+        at the room's listed price. A day rest is a flat rate per room whatever the
+        hours — the room's own day-rest rate when it has one, the nightly rate
+        otherwise. An agreed `rate` settled at the desk replaces the listed price
+        for that room's booked nights."""
+        from math import ceil
+        day_rest = self.kind == Booking.Kind.DAY_REST
+
+        def listed(room):
+            return (room.day_rest_price or room.price) if day_rest else room.price
+
+        days, prices, rooms, out = {}, {}, {}, {}
+        if self.room_id:
+            days[self.room_id] = 1 if day_rest else max(
+                1, ceil((self.end - self.start).total_seconds() / 86400))
+            prices[self.room_id] = self.rate if self.rate is not None else listed(self.room)
+            rooms[self.room_id], out[self.room_id] = self.room, self.end
+        for c in self.companions.all():
+            if not c.room_id:
+                continue
+            s, e = c.start or self.start, c.end or self.end
+            d = 1 if day_rest else max(1, ceil((e - s).total_seconds() / 86400))
+            days[c.room_id] = max(days.get(c.room_id, 0), d)
+            prices[c.room_id] = c.rate if c.rate is not None else (
+                listed(c.room) if c.room else Decimal(0))
+            rooms[c.room_id] = c.room
+            out[c.room_id] = max(out.get(c.room_id, e), e)
+        rooms_total = sum(
+            prices.get(rid, Decimal(0)) * n
+            + (listed(rooms[rid]) if rooms[rid] else Decimal(0)) * self._late_nights(out[rid])
+            for rid, n in days.items())
+        # Extra packages bill on top of the rooms — the snapshot price on each row.
+        return rooms_total + sum(p.amount for p in self.extra_packages.all())
+
+    @property
+    def tax_vat(self):
+        """The 16% VAT inside this booking's bill — a bill carrying a tax
+        reference (the eTIMS/invoice code) has its VAT share invoiced already,
+        so that share counts as settled. Rates are VAT-inclusive, so the tax
+        is 16/116 of the bill."""
+        if not self.tax_reference:
+            return Decimal(0)
+        return (self.bill_total * 16 / 116).quantize(Decimal("0.01"))
+
+    @property
+    def paid_total(self):
+        """Money settled — the reservation deposit, every recorded payment, and
+        the VAT share of a referenced bill. The tax share tops up what's still
+        owing, never past the bill itself — money already covering the bill
+        holds the VAT inside itself."""
+        money = (self.deposit or 0) + sum(p.amount for p in self.payments.all())
+        return money + min(self.tax_vat, max(self.bill_total - money, Decimal(0)))
 
 
 class BookingGuest(models.Model):
@@ -501,6 +581,8 @@ class BookingPayment(models.Model):
     reference = models.CharField("receipt or transaction reference", max_length=60, blank=True)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = models.DateTimeField("time the payment was made", null=True, blank=True)
+    # Money collected while the booking is still `reserved` — the reservation's prepayment.
+    prepayment = models.BooleanField("paid ahead as a reservation prepayment", default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -524,12 +606,13 @@ class BookingPayment(models.Model):
 
 class Referral(models.Model):
     """A new client brought in by someone — usually a returning guest. The referrer
-    earns a gift voucher, which matures once the referred client pays for the room;
-    while the booking is only reserved the referral is partially mature."""
+    earns a gift voucher, whose commission matures with the referred client's
+    payments — paying for one day matures one day's commission, paying the whole
+    bill matures it fully. A cancelled booking voids the referral."""
 
     class Maturity(models.TextChoices):
-        PARTIAL = "partial", "Partial — reserved, awaiting payment"
-        MATURED = "matured", "Matured — client paid"
+        PARTIAL = "partial", "Partial — awaiting full payment"
+        MATURED = "matured", "Matured — client paid in full"
         VOID = "void", "Void — booking cancelled"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="referrals")
@@ -539,6 +622,11 @@ class Referral(models.Model):
     )
     referrer_name = models.CharField("who referred this client", max_length=120, blank=True)
     referrer_phone = models.CharField(max_length=20, blank=True)
+    # An agreed voucher amount settled at the desk — blank pays the room's
+    # commission for every billed night of the stay.
+    commission = models.DecimalField(
+        "agreed voucher amount", max_digits=10, decimal_places=2, null=True, blank=True,
+    )
     voucher_code = models.CharField("gift voucher code", max_length=12, unique=True, null=True, editable=False)
     redeemed_at = models.DateTimeField(null=True, blank=True)
     redeemed_by = models.ForeignKey(
@@ -556,13 +644,64 @@ class Referral(models.Model):
     @property
     def paid_amount(self):
         """Deposit + every payment recorded on the referred client's booking."""
-        return (self.booking.deposit or 0) + sum(p.amount for p in self.booking.payments.all())
+        return self.booking.paid_total
+
+    @property
+    def full_commission(self):
+        """The voucher's full value once the stay is paid in full — the agreed
+        amount when one's set, else the room's commission for every billed day."""
+        if self.commission is not None:
+            return self.commission
+        room = self.booking.room
+        if not room or not room.commission:
+            return Decimal(0)
+        return room.commission * self.booking.billed_nights
+
+    @property
+    def matured_commission(self):
+        """Commission earned so far — it matures with the client's payments.
+        An agreed amount matures in full on the first payment; the automatic
+        room commission matures proportionally — paying for one billed day of
+        three matures a third of it, paying the whole bill matures it all."""
+        if self.booking.status == Booking.Status.CANCELLED:
+            return Decimal(0)
+        if self.commission is not None:
+            return self.commission if self.paid_amount > 0 else Decimal(0)
+        bill = self.booking.bill_total
+        if bill <= 0:
+            return Decimal(0)
+        ratio = min(self.paid_amount / bill, Decimal(1))
+        return (self.full_commission * ratio).quantize(Decimal("0.01"))
+
+    @property
+    def days_matured(self):
+        """How much of the stay's commission has matured, in days — the same
+        share of the booked days as the matured share of the full commission."""
+        full = self.full_commission
+        if full <= 0:
+            return Decimal(0)
+        return (self.matured_commission / full * self.booking.billed_nights).quantize(Decimal("0.01"))
+
+    @property
+    def paid_out(self):
+        """Commission already paid to the referrer through the Commissions page —
+        the paid expense payouts recorded against this referral."""
+        return sum(
+            (p.amount for p in self.payouts.all() if p.payment_status == Expense.PaymentStatus.PAID),
+            Decimal(0),
+        )
+
+    @property
+    def outstanding_commission(self):
+        """Matured commission still owed to the referrer — the payable amount."""
+        return max(self.matured_commission - self.paid_out, Decimal(0))
 
     @property
     def maturity(self):
         if self.booking.status == Booking.Status.CANCELLED:
             return self.Maturity.VOID
-        return self.Maturity.MATURED if self.paid_amount > 0 else self.Maturity.PARTIAL
+        fully = self.paid_amount > 0 and self.matured_commission >= self.full_commission
+        return self.Maturity.MATURED if fully else self.Maturity.PARTIAL
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -723,11 +862,19 @@ class Expense(models.Model):
         TRANSPORT = "transport", "Transport"
         MARKETING = "marketing", "Marketing"
         FOOD_BEVERAGE = "food_beverage", "Food & beverage"
+        COMMISSION = "commission", "Referral commission"
         OTHER = "other", "Other"
 
     class PaymentStatus(models.TextChoices):
         PENDING = "pending", "Pending"
         PAID = "paid", "Paid"
+
+    class Method(models.TextChoices):
+        MPESA = "mpesa", "M-Pesa"
+        CASH = "cash", "Cash"
+        VISA = "visa", "Visa"
+        BANK = "bank", "Bank transfer"
+        OTHER = "other", "Other"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="expenses")
     # The till session the expense was registered under — set on creation;
@@ -735,9 +882,16 @@ class Expense(models.Model):
     session = models.ForeignKey(
         "TillSession", on_delete=models.SET_NULL, null=True, blank=True, related_name="expenses"
     )
+    # The referral a commission payout settles — null on every ordinary expense.
+    referral = models.ForeignKey(
+        Referral, on_delete=models.SET_NULL, null=True, blank=True, related_name="payouts"
+    )
     category = models.CharField(max_length=20, choices=Category.choices, default=Category.OTHER)
     name = models.CharField("expense name", max_length=160)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    # The channel the money left through — recorded on commission payouts;
+    # ordinary expenses don't pick a method (they're drawn from the cash drawer).
+    method = models.CharField(max_length=10, choices=Method.choices, null=True, blank=True)
     supplier_name = models.CharField("supplier / paid to", max_length=120)
     supplier_phone = models.CharField("supplier phone", max_length=30, blank=True)
     payment_status = models.CharField(

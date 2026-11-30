@@ -44,7 +44,7 @@ export interface MyAttendance {
   server_now: string
 }
 
-export type ClockAction = 'check-in' | 'check-out' | 'system-check-out'
+export type ClockAction = 'check-in' | 'check-out'
 
 export type LeaveType = 'annual' | 'sick' | 'maternity' | 'compassionate' | 'unpaid'
 export type LeaveStatus = 'pending' | 'approved' | 'rejected'

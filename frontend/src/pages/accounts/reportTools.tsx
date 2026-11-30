@@ -2,8 +2,8 @@ import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'luc
 import { Component, useMemo, useState, type ReactNode } from 'react'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
-import { todayISO } from '../../lib/hr'
-import type { WorkspaceTheme } from '../../lib/workspaces'
+import { formatDate, todayISO } from '../../lib/hr'
+import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
 import { downloadReportPdf, printReport } from './reportDoc'
 
@@ -104,8 +104,9 @@ const monthEnd = (m: string) => {
   return `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`
 }
 
-/** Period picker + Print/PDF/CSV actions — the top panel on every report. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me }: {
+/** Report banner + period picker + Print/PDF/CSV — the single compact header
+ *  card on every report. `item` supplies the banner's icon, label and blurb. */
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -116,6 +117,8 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   /** Document title used on the printed letterhead and the PDF header. */
   title: string
   me?: Employee
+  /** Nav item — supplies the banner icon, label and blurb. */
+  item?: NavItem
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [mode, setMode] = useState<RangeMode>('day')
@@ -144,84 +147,99 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
     else applyYear(year)
   }
   const lbl = `text-[11px] font-medium ${t.muted}`
-  const field = `h-10 w-full bg-transparent px-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
+  const field = `h-9 w-full bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
+  const range = fromD === toD ? formatDate(fromD) : `${formatDate(fromD)} — ${formatDate(toD)}`
+  const Icon = item?.icon
   return (
     <div data-report-toolbar>
-    <Panel t={t} title="Report period" actions={
-      <div className="flex flex-wrap gap-2">
-        <Button t={t} variant="ghost" onClick={() => void printReport(doc)} disabled={!ready}>
-          <Printer className="size-3.5" /> Print
-        </Button>
-        <Button t={t} variant="ghost" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
-          <FileDown className="size-3.5" /> Download PDF
-        </Button>
-        {onCsv && (
-          <Button t={t} variant="primary" onClick={onCsv} disabled={!ready}>
-            <Download className="size-3.5" /> Download CSV
-          </Button>
-        )}
-      </div>
-    }>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {RANGE_MODES.map((m) => (
-            <button
-              key={m.id} type="button" onClick={() => choose(m.id)}
-              className={`h-8 px-3 text-xs font-semibold transition ${t.radius} ${mode === m.id ? t.brandMark : `${t.chip} hover:brightness-95 dark:hover:brightness-125`}`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-        {mode === 'day' && (
-          <label className="flex flex-col gap-1 sm:max-w-52">
-            <span className={lbl}>Date</span>
-            <input
-              type="date" value={day} max={todayISO()} onChange={(e) => applyDay(e.target.value || day)}
-              className={field}
-            />
-          </label>
-        )}
-        {mode === 'period' && (
-          <div className="grid gap-3 sm:max-w-md sm:grid-cols-2">
-            <label className="flex flex-col gap-1">
-              <span className={lbl}>From</span>
-              <input
-                type="date" value={perFrom} max={perTo} onChange={(e) => applyPeriod(e.target.value || perFrom, perTo)}
-                className={field}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={lbl}>To</span>
-              <input
-                type="date" value={perTo} min={perFrom} max={todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
-                className={field}
-              />
-            </label>
+      <section className={`p-3.5 sm:p-4 ${t.radius} ${t.card}`}>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {Icon && (
+              <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+                <Icon className="size-4" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <h3 className={`text-sm sm:text-base ${t.heading}`}>{item?.label ?? 'Report period'}</h3>
+              {item?.description && <p className={`truncate text-[11px] ${t.muted}`}>{item.description}</p>}
+            </div>
           </div>
-        )}
-        {mode === 'month' && (
-          <label className="flex flex-col gap-1 sm:max-w-52">
-            <span className={lbl}>Month</span>
-            <input
-              type="month" value={month} max={todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
-              className={field}
-            />
-          </label>
-        )}
-        {mode === 'year' && (
-          <label className="flex flex-col gap-1 sm:max-w-52">
-            <span className={lbl}>Year</span>
-            <select
-              value={year} onChange={(e) => applyYear(e.target.value)}
-              className={`${field} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
-            >
-              {years.map((y) => <option key={y} value={y}>{y}</option>)}
-            </select>
-          </label>
-        )}
-      </div>
-    </Panel>
+          <div className="flex flex-wrap gap-2">
+            <Button t={t} variant="ghost" onClick={() => void printReport(doc)} disabled={!ready}>
+              <Printer className="size-3.5" /> Print
+            </Button>
+            <Button t={t} variant="ghost" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
+              <FileDown className="size-3.5" /> Download PDF
+            </Button>
+            {onCsv && (
+              <Button t={t} variant="primary" onClick={onCsv} disabled={!ready}>
+                <Download className="size-3.5" /> Download CSV
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className={`mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t ${GRID} pt-3`}>
+          <div className="flex flex-wrap gap-1">
+            {RANGE_MODES.map((m) => (
+              <button
+                key={m.id} type="button" onClick={() => choose(m.id)}
+                className={`h-8 px-2.5 text-[11px] font-semibold transition ${t.radius} ${mode === m.id ? t.brandMark : `${t.chip} hover:brightness-95 dark:hover:brightness-125`}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {mode === 'day' && (
+            <label className="flex items-center gap-1.5">
+              <span className={lbl}>Date</span>
+              <input
+                type="date" value={day} max={todayISO()} onChange={(e) => applyDay(e.target.value || day)}
+                className={`${field} sm:w-40`}
+              />
+            </label>
+          )}
+          {mode === 'period' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5">
+                <span className={lbl}>From</span>
+                <input
+                  type="date" value={perFrom} max={perTo} onChange={(e) => applyPeriod(e.target.value || perFrom, perTo)}
+                  className={`${field} sm:w-40`}
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className={lbl}>To</span>
+                <input
+                  type="date" value={perTo} min={perFrom} max={todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
+                  className={`${field} sm:w-40`}
+                />
+              </label>
+            </div>
+          )}
+          {mode === 'month' && (
+            <label className="flex items-center gap-1.5">
+              <span className={lbl}>Month</span>
+              <input
+                type="month" value={month} max={todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
+                className={`${field} sm:w-40`}
+              />
+            </label>
+          )}
+          {mode === 'year' && (
+            <label className="flex items-center gap-1.5">
+              <span className={lbl}>Year</span>
+              <select
+                value={year} onChange={(e) => applyYear(e.target.value)}
+                className={`${field} sm:w-28 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+              >
+                {years.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </label>
+          )}
+          <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}</span>
+        </div>
+      </section>
     </div>
   )
 }

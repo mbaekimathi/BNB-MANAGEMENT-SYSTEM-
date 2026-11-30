@@ -630,8 +630,9 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = BookingPayment
         fields = ["id", "guest", "companion", "payer", "amount", "method", "method_label",
-                  "receipt_number", "reference", "paid_at", "created_at"]
-        read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number", "created_at"]
+                  "receipt_number", "reference", "paid_at", "prepayment", "created_at"]
+        read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number",
+                            "prepayment", "created_at"]
 
     def get_payer(self, obj):
         return obj.companion.name if obj.companion_id else obj.booking.guest_name
@@ -669,8 +670,10 @@ class BookingPackageSerializer(serializers.ModelSerializer):
 
 
 class ReferralSerializer(serializers.ModelSerializer):
-    """A referrer and the new client's booking they sent. `maturity` is computed:
-    reserved-but-unpaid is partial, any money received matures it, cancelled voids it."""
+    """A referrer and the new client's booking they sent. The commission matures
+    with the client's payments — `matured` is what's earned so far, `paid_out`
+    what the referrer already collected, and `maturity` turns matured once the
+    whole voucher value has matured (a cancelled booking voids it)."""
 
     guest_name = serializers.CharField(source="booking.guest_name", read_only=True)
     guest_phone = serializers.CharField(source="booking.guest_phone", read_only=True)
@@ -681,6 +684,16 @@ class ReferralSerializer(serializers.ModelSerializer):
     maturity_label = serializers.SerializerMethodField()
     paid = serializers.SerializerMethodField()
     billed = serializers.SerializerMethodField()
+    commission = serializers.SerializerMethodField()
+    matured = serializers.SerializerMethodField()
+    paid_out = serializers.SerializerMethodField()
+    days_total = serializers.SerializerMethodField()
+    days_matured = serializers.SerializerMethodField()
+    # The agreed voucher amount — writes the model's `commission`; null leaves it
+    # on the automatic room-commission × billed-days pricing.
+    commission_override = serializers.DecimalField(
+        source="commission", max_digits=10, decimal_places=2, required=False, allow_null=True
+    )
     redeemed_by_name = serializers.CharField(source="redeemed_by.get_full_name", read_only=True, default=None)
 
     class Meta:
@@ -689,10 +702,38 @@ class ReferralSerializer(serializers.ModelSerializer):
             "id", "booking", "guest_name", "guest_phone", "room_name",
             "booking_status", "booking_status_label",
             "referrer_name", "referrer_phone", "voucher_code",
-            "maturity", "maturity_label", "paid", "billed",
+            "maturity", "maturity_label", "paid", "billed", "commission",
+            "matured", "paid_out", "days_total", "days_matured", "commission_override",
             "redeemed_at", "redeemed_by_name", "created_at",
         ]
-        read_only_fields = fields
+        read_only_fields = [
+            "id", "booking", "guest_name", "guest_phone", "room_name",
+            "booking_status", "booking_status_label", "voucher_code",
+            "maturity", "maturity_label", "paid", "billed", "commission",
+            "matured", "paid_out", "days_total", "days_matured",
+            "redeemed_at", "redeemed_by_name", "created_at",
+        ]
+
+    def validate_commission_override(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("The commission can't be negative.")
+        return value
+
+    def validate(self, attrs):
+        # A redeemed voucher is handed over — its referrer and amount are locked.
+        if self.instance and self.instance.redeemed_at:
+            raise serializers.ValidationError({"detail": "This voucher was already redeemed — its details are locked."})
+        if "referrer_name" in attrs:
+            attrs["referrer_name"] = attrs["referrer_name"].strip()
+        if "referrer_phone" in attrs:
+            phone = _normalize_phone(attrs["referrer_phone"])
+            if phone:
+                if not _valid_phone(phone):
+                    raise serializers.ValidationError({"referrer_phone": "Enter a valid phone number."})
+                if self.instance and _phone_tail(phone) == _phone_tail(self.instance.booking.guest_phone):
+                    raise serializers.ValidationError({"referrer_phone": "The referrer can't be the guest themself."})
+            attrs["referrer_phone"] = phone
+        return attrs
 
     def get_maturity(self, obj):
         return obj.maturity
@@ -704,7 +745,43 @@ class ReferralSerializer(serializers.ModelSerializer):
         return str(obj.paid_amount)
 
     def get_billed(self, obj):
-        return BookingSerializer().get_bill(obj.booking)
+        return str(obj.booking.bill_total)
+
+    def get_commission(self, obj):
+        """The voucher's full value once it matures — an agreed amount when one's
+        been settled at the desk, else the room's commission for every billed day
+        of the stay, not just the first. The automatic pricing follows the
+        booking's dates, so extensions and shortenings reprice it like the bill."""
+        return str(obj.full_commission)
+
+    def get_matured(self, obj):
+        return str(obj.matured_commission)
+
+    def get_paid_out(self, obj):
+        return str(obj.paid_out)
+
+    def get_days_total(self, obj):
+        return obj.booking.billed_nights
+
+    def get_days_matured(self, obj):
+        return str(obj.days_matured)
+
+
+class ReferralPayoutSerializer(serializers.Serializer):
+    """A commission payout to a referrer — the amount handed over and the
+    channel it left through. Recorded as a commission expense on the open till."""
+
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    method = serializers.ChoiceField(choices=Expense.Method.choices)
+
+    def validate(self, attrs):
+        referral = self.context["referral"]
+        outstanding = referral.outstanding_commission
+        if attrs["amount"] > outstanding:
+            raise serializers.ValidationError(
+                {"amount": f"Only {outstanding} has matured and is still unpaid on this voucher."}
+            )
+        return attrs
 
 
 class VoucherSerializer(serializers.ModelSerializer):
@@ -762,6 +839,8 @@ class BookingSerializer(serializers.ModelSerializer):
         queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
     )
     branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    # Optional on reservations — they can book ahead unallocated and get a room at check-in.
+    room = serializers.PrimaryKeyRelatedField(queryset=Room.objects.all(), required=False, allow_null=True)
     room_name = serializers.CharField(source="room.name", read_only=True, default=None)
     kind = serializers.ChoiceField(choices=Booking.Kind.choices, required=False, default=Booking.Kind.RESERVATION)
     kind_label = serializers.CharField(source="get_kind_display", read_only=True)
@@ -774,12 +853,17 @@ class BookingSerializer(serializers.ModelSerializer):
     packages = BookingPackageSerializer(many=True, required=False, source="extra_packages")
     nights = serializers.SerializerMethodField()
     bill = serializers.SerializerMethodField()
+    tax = serializers.SerializerMethodField()
     paid = serializers.SerializerMethodField()
     balance = serializers.SerializerMethodField()
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
     # Write-only referral capture — the person who sent this client, for new guests.
     referrer_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     referrer_phone = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # An agreed voucher amount; null/omitted keeps the room's commission × billed days.
+    referrer_commission = serializers.DecimalField(
+        write_only=True, required=False, allow_null=True, max_digits=10, decimal_places=2
+    )
     referral = ReferralSerializer(read_only=True)
     vouchers = VoucherSerializer(many=True, read_only=True)
 
@@ -791,50 +875,34 @@ class BookingSerializer(serializers.ModelSerializer):
             "guest_id_type", "guest_id_type_label", "guest_id_number",
             "guest_nationality", "guests", "guest_notes", "companions", "payments", "packages",
             "kind", "kind_label", "status", "status_label",
-            "start", "end", "nights", "deposit", "tax_reference", "rate", "bill", "paid", "balance",
-            "referrer_name", "referrer_phone", "referral", "vouchers",
+            "start", "end", "nights", "deposit", "tax_reference", "rate", "bill", "tax", "paid", "balance",
+            "referrer_name", "referrer_phone", "referrer_commission", "referral", "vouchers",
             "created_by_name", "created_at",
         ]
         read_only_fields = ["id", "created_at"]
 
     def get_nights(self, obj):
-        from math import ceil
-        return max(1, ceil((obj.end - obj.start).total_seconds() / 86400))
+        return obj.billed_nights
 
     def get_bill(self, obj):
         """Estimated charge — every distinct room × its billed nights; a companion's own
         period overrides the booking's, and a shared room bills for the longest stay.
-        A day rest is a flat rate per room whatever the hours — the room's own
-        day-rest rate when it has one, the nightly rate otherwise. An agreed `rate`
-        settled at the desk replaces the listed price for that room."""
-        from math import ceil
-        day_rest = obj.kind == Booking.Kind.DAY_REST
+        A stay still occupied past checkout keeps billing — every extra night adds
+        at the room's listed price. A day rest is a flat rate per room whatever the
+        hours — the room's own day-rest rate when it has one, the nightly rate
+        otherwise. An agreed `rate` settled at the desk replaces the listed price
+        for that room's booked nights."""
+        return str(obj.bill_total)
 
-        def listed(room):
-            return (room.day_rest_price or room.price) if day_rest else room.price
-
-        days, prices = {}, {}
-        if obj.room_id:
-            days[obj.room_id] = 1 if day_rest else self.get_nights(obj)
-            prices[obj.room_id] = obj.rate if obj.rate is not None else listed(obj.room)
-        for c in obj.companions.all():
-            if not c.room_id:
-                continue
-            if day_rest:
-                d = 1
-            else:
-                s, e = c.start or obj.start, c.end or obj.end
-                d = max(1, ceil((e - s).total_seconds() / 86400))
-            days[c.room_id] = max(days.get(c.room_id, 0), d)
-            prices[c.room_id] = c.rate if c.rate is not None else (
-                listed(c.room) if c.room else Decimal(0))
-        rooms_total = sum(prices.get(rid, Decimal(0)) * n for rid, n in days.items())
-        # Extra packages bill on top of the rooms — the snapshot price on each row.
-        return str(rooms_total + sum(p.amount for p in obj.extra_packages.all()))
+    def get_tax(self, obj):
+        """The 16% VAT share of the bill once it carries a tax reference —
+        invoiced tax counts as settled, so it shows inside `paid`."""
+        return str(obj.tax_vat)
 
     def get_paid(self, obj):
-        """Money received — the reservation deposit plus every recorded payment."""
-        return str((obj.deposit or 0) + sum(p.amount for p in obj.payments.all()))
+        """Money settled — the reservation deposit, every recorded payment,
+        and the VAT share of a bill carrying a tax reference."""
+        return str(obj.paid_total)
 
     def get_balance(self, obj):
         """What the guest still owes — negative means they've overpaid."""
@@ -882,6 +950,11 @@ class BookingSerializer(serializers.ModelSerializer):
     def validate_tax_reference(self, value):
         return value.strip()
 
+    def validate_referrer_commission(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("The commission can't be negative.")
+        return value
+
     def validate(self, attrs):
         user_branch = self.context.get("user_branch")
         if self.instance:
@@ -894,6 +967,11 @@ class BookingSerializer(serializers.ModelSerializer):
 
         if branch is None:
             raise serializers.ValidationError({"branch": "Pick a branch for this booking."})
+        # Only reservations may skip the room — a guest being checked in needs
+        # somewhere to sleep, so stays and day rests still require one.
+        kind = attrs.get("kind", getattr(self.instance, "kind", Booking.Kind.RESERVATION))
+        if room is None and kind != Booking.Kind.RESERVATION:
+            raise serializers.ValidationError({"room": "Pick a room for this booking."})
         if room and room.branch_id != branch.id:
             raise serializers.ValidationError({"room": "That room doesn't belong to this branch."})
         if room and room.status != Room.Status.ACTIVE:
@@ -1032,7 +1110,9 @@ class BookingSerializer(serializers.ModelSerializer):
                 target, p["companion"] = booking, member
             buckets.setdefault(target, []).append(p)
         for b, rows in buckets.items():
-            BookingPayment.objects.bulk_create(BookingPayment(booking=b, **p) for p in rows)
+            # Money taken while the booking is still reserved is a prepayment.
+            ahead = b.status == Booking.Status.RESERVED
+            BookingPayment.objects.bulk_create(BookingPayment(booking=b, prepayment=ahead, **p) for p in rows)
             # bulk_create skips save(), so the receipt numbers get stamped on after.
             for p in BookingPayment.objects.filter(booking=b, receipt_number__isnull=True):
                 p.save()
@@ -1060,14 +1140,14 @@ class BookingSerializer(serializers.ModelSerializer):
         packages = validated_data.pop("extra_packages", [])
         ref_name = validated_data.pop("referrer_name", "")
         ref_phone = validated_data.pop("referrer_phone", "")
+        ref_commission = validated_data.pop("referrer_commission", None)
         with transaction.atomic():
             # Lock the booked rooms, then re-check overlaps — two concurrent creates
             # otherwise both pass validate() and double-book the room.
-            room_ids = {validated_data["room"].pk} | {c["room"].pk for c in companions if c.get("room")}
+            room = validated_data.get("room")
+            room_ids = ({room.pk} if room else set()) | {c["room"].pk for c in companions if c.get("room")}
             _lock_rooms(room_ids)
-            _check_room_clashes(
-                validated_data["room"], validated_data["start"], validated_data["end"], companions,
-            )
+            _check_room_clashes(room, validated_data["start"], validated_data["end"], companions)
             # An extra guest with their own room becomes a full booking — a separate
             # client with their own room, bill and payments, registered in one go.
             # Guests left without a room stay BookingGuest rows on the main booking:
@@ -1095,6 +1175,7 @@ class BookingSerializer(serializers.ModelSerializer):
                 Referral.objects.create(
                     branch=booking.branch, booking=booking,
                     referrer_name=ref_name, referrer_phone=ref_phone,
+                    commission=ref_commission,
                 )
         return booking
 
@@ -1104,6 +1185,8 @@ class BookingSerializer(serializers.ModelSerializer):
         packages = validated_data.pop("extra_packages", None)
         ref_name = validated_data.pop("referrer_name", None)
         ref_phone = validated_data.pop("referrer_phone", None)
+        ref_commission_sent = "referrer_commission" in validated_data
+        ref_commission = validated_data.pop("referrer_commission", None)
         for key, value in validated_data.items():
             setattr(instance, key, value)
         # Companion dicts, or the booking's existing companions as dict-shaped rows.
@@ -1113,15 +1196,17 @@ class BookingSerializer(serializers.ModelSerializer):
         with transaction.atomic():
             # Lock the booking row so concurrent edits to it serialize too.
             Booking.objects.select_for_update().filter(pk=instance.pk).exists()
-            room_ids = {instance.room_id} | {c["room"].pk for c in comp_rows if c.get("room")}
+            room_ids = ({instance.room_id} if instance.room_id else set()) | {c["room"].pk for c in comp_rows if c.get("room")}
             _lock_rooms(room_ids)
             _check_room_clashes(instance.room, instance.start, instance.end, comp_rows, instance)
             instance.save()
             if ref_name or ref_phone:
-                Referral.objects.update_or_create(
-                    booking=instance,
-                    defaults={"branch": instance.branch, "referrer_name": ref_name or "", "referrer_phone": ref_phone or ""},
-                )
+                # The agreed amount only changes when the field was actually
+                # sent — an older client updating just the name keeps the override.
+                defaults = {"branch": instance.branch, "referrer_name": ref_name or "", "referrer_phone": ref_phone or ""}
+                if ref_commission_sent:
+                    defaults["commission"] = ref_commission
+                Referral.objects.update_or_create(booking=instance, defaults=defaults)
             # When companions or payments are sent, the whole list is replaced — payment
             # guests map onto the party that results (new or existing).
             if companions is not None:
@@ -1143,12 +1228,13 @@ class BookingSerializer(serializers.ModelSerializer):
 
 class RoomChangeSerializer(serializers.Serializer):
     """A room move on a live booking. `option` settles the price difference on the
-    unused nights — switch (same rate); refund, extend or voucher when the new
-    room is cheaper; topup, shorten or split when it costs more."""
+    unused nights — switch (same rate); refund, extend, voucher or keep when the
+    new room is cheaper (keep leaves the balance on the booking as credit — no
+    refund); topup, shorten or split when it costs more."""
 
     room = serializers.PrimaryKeyRelatedField(queryset=Room.objects.all())
     option = serializers.ChoiceField(choices=[
-        "switch", "refund", "extend", "voucher", "topup", "shorten", "split",
+        "switch", "refund", "extend", "voucher", "keep", "topup", "shorten", "split",
     ])
     # `split` only — how many of the remaining nights to keep in the new room.
     nights = serializers.IntegerField(required=False, min_value=1)
@@ -1183,12 +1269,14 @@ class PayBookingSerializer(serializers.Serializer):
 
 class AddPackageSerializer(serializers.Serializer):
     """Sell an extra package on a live booking — the catalogue name/price snapshot
-    onto a BookingPackage row. `guest` is the same party-position key payments use.
+    onto a BookingPackage row. `guest` is the same party-position key payments use,
+    `quantity` sells several units at once (one row at qty × the catalogue price).
     Send `method` to collect the price in the same call; without it the package
     just goes on the bill."""
 
     package = serializers.PrimaryKeyRelatedField(queryset=ExtraPackage.objects.all())
     guest = serializers.IntegerField(required=False, default=0, min_value=0)
+    quantity = serializers.IntegerField(required=False, default=1, min_value=1, max_value=50)
     method = serializers.ChoiceField(choices=MONEY_METHODS, required=False)
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
 
@@ -1471,6 +1559,9 @@ class ExpenseSerializer(serializers.ModelSerializer):
     session = serializers.PrimaryKeyRelatedField(read_only=True)
     category = serializers.ChoiceField(choices=Expense.Category.choices, required=False)
     category_label = serializers.CharField(source="get_category_display", read_only=True)
+    method = serializers.ChoiceField(choices=Expense.Method.choices, required=False, allow_null=True)
+    method_label = serializers.CharField(source="get_method_display", read_only=True, default=None)
+    referral = serializers.PrimaryKeyRelatedField(read_only=True)
     payment_status = serializers.ChoiceField(choices=Expense.PaymentStatus.choices, required=False)
     payment_status_label = serializers.CharField(source="get_payment_status_display", read_only=True)
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
@@ -1479,11 +1570,11 @@ class ExpenseSerializer(serializers.ModelSerializer):
         model = Expense
         fields = [
             "id", "branch", "branch_name", "session", "category", "category_label",
-            "name", "amount", "supplier_name", "supplier_phone",
+            "name", "amount", "method", "method_label", "referral", "supplier_name", "supplier_phone",
             "payment_status", "payment_status_label",
             "created_by_name", "created_at",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "referral", "created_at"]
 
     def validate_name(self, value):
         value = value.strip()

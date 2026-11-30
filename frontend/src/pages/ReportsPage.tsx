@@ -7,8 +7,12 @@ import { useApi } from '../lib/hr'
 import { isBranchRole } from '../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import ClientReport from './accounts/ClientReport'
+import CreditReport from './accounts/CreditReport'
+import KraStatement from './accounts/KraStatement'
 import MoneyFlowReport from './accounts/MoneyFlowReport'
+import MpesaStatement from './accounts/MpesaStatement'
 import PackageReport from './accounts/PackageReport'
+import PrepaymentReport from './accounts/PrepaymentReport'
 import ReferralReport from './accounts/ReferralReport'
 import Report from './accounts/Report'
 import RoomReport from './accounts/RoomReport'
@@ -22,6 +26,10 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   clients: ClientReport,
   referrals: ReferralReport,
   packages: PackageReport,
+  prepayments: PrepaymentReport,
+  credit: CreditReport,
+  'mpesa-statement': MpesaStatement,
+  'kra-statement': KraStatement,
 }
 
 export default function ReportsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
@@ -36,7 +44,6 @@ export default function ReportsPage({ item, t, me }: { item: NavItem; t: Workspa
 
   return (
     <div className="space-y-5">
-      <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
       {companyWide ? (
         <>
           <Panel t={t} title="Branch">
@@ -56,21 +63,24 @@ export default function ReportsPage({ item, t, me }: { item: NavItem; t: Workspa
             </Select>
           </Panel>
           <div data-report-root className="space-y-5">
-            <Page t={t} me={me} branch={branch ? Number(branch) : undefined} scope={scope} />
+            <Page t={t} me={me} item={item} branch={branch ? Number(branch) : undefined} scope={scope} />
           </div>
         </>
       ) : !me.branch ? (
-        <Panel t={t}>
-          <Empty
-            t={t}
-            icon={Building2}
-            title="No branch allocated yet"
-            text="Your account isn't assigned to a BnB branch, so there are no reports to show. Ask your manager or IT support to allocate you."
-          />
-        </Panel>
+        <>
+          <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
+          <Panel t={t}>
+            <Empty
+              t={t}
+              icon={Building2}
+              title="No branch allocated yet"
+              text="Your account isn't assigned to a BnB branch, so there are no reports to show. Ask your manager or IT support to allocate you."
+            />
+          </Panel>
+        </>
       ) : (
         <div data-report-root className="space-y-5">
-          <Page t={t} me={me} />
+          <Page t={t} me={me} item={item} />
         </div>
       )}
     </div>

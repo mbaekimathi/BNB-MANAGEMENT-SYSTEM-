@@ -1,8 +1,8 @@
-import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, Clock, Construction, Contact, Download, Hash, History, Hourglass, Mail, MapPin, MessageCircle, Minus, Phone, Ticket, TrendingDown, TrendingUp, Users, Wallet, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useMemo } from 'react'
+import { motion } from 'framer-motion'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, CalendarCheck, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, Minus, MoveHorizontal, Phone, Search, Sofa, Sparkles, Ticket, TrendingDown, TrendingUp, Users, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Empty, LinkButton, Loading, Panel, Pill } from '../components/hr/ui'
+import { Empty, Loading } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
 import { WorkspaceLayout } from '../components/workspace/WorkspaceLayout'
 import { useAuth } from '../context/AuthContext'
@@ -10,9 +10,8 @@ import type { Employee } from '../lib/api'
 import { clientPath, isBranchRole, rolePath } from '../lib/roles'
 import { greetingFor, useNow } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
-import { BNB_PAGE_SLUGS, bnb, clientKey, type Booking } from '../lib/bnb'
+import { BNB_PAGE_SLUGS, bnb, clientKey, type Booking, type Room, type RoomType } from '../lib/bnb'
 import { HR_PAGE_SLUGS, useApi } from '../lib/hr'
-import { departCountdown, fmtTime, sameDay } from '../lib/notifications'
 import type { RegisterMode } from './ReservationsPage'
 
 // Each workspace page is its own chunk — the first paint only downloads the
@@ -85,56 +84,60 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
   const t = workspace.theme
   const now = useNow(60_000)
   const modules = workspace.nav.slice(1)
+  const recep = user.role === 'branch_receptionist'
   return (
     <div className="space-y-6">
-      <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
-        <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
-        {/* Phones keep only the essentials — the status counts below (front
-            desk) or a one-line greeting (other roles). Full details show from sm up. */}
-        <div className="relative hidden flex-col gap-6 sm:flex xl:flex-row xl:items-center">
-          <div className="flex min-w-0 flex-1 flex-col gap-5 sm:flex-row sm:items-center">
-            <Avatar user={user} className={`size-20 sm:size-24 ${t.radius}`} ring={t.ring} />
-            <div className="min-w-0 flex-1">
-              <p className={`text-sm ${t.muted}`}>{workspace.nav[0].description}</p>
-              <h2 className={`mt-1 text-2xl sm:text-3xl lg:text-4xl ${t.heading}`}>
-                {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
-              </h2>
-              <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${t.badge}`}>
-                  <BadgeCheck className="size-3.5" /> {user.role_label}
-                </span>
-                <span className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 ${t.chip}`}>
-                  <Mail className="size-3.5 shrink-0" /> <span className="truncate">{user.email}</span>
-                </span>
-                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${t.chip}`}>
-                  <Phone className="size-3.5" /> {user.phone}
-                </span>
+      {recep ? (
+        <>
+          <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
+            <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
+            <h2 className={`relative text-2xl sm:text-3xl ${t.heading}`}>
+              {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
+            </h2>
+            <p className={`relative mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
+          </section>
+          <FrontDeskRooms t={t} me={user} basePath={basePath} />
+        </>
+      ) : (
+        <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
+          <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
+          {/* Phones keep only the essentials — a one-line greeting. Full details show from sm up. */}
+          <div className="relative hidden flex-col gap-6 sm:flex xl:flex-row xl:items-center">
+            <div className="flex min-w-0 flex-1 flex-col gap-5 sm:flex-row sm:items-center">
+              <Avatar user={user} className={`size-20 sm:size-24 ${t.radius}`} ring={t.ring} />
+              <div className="min-w-0 flex-1">
+                <p className={`text-sm ${t.muted}`}>{workspace.nav[0].description}</p>
+                <h2 className={`mt-1 text-2xl sm:text-3xl lg:text-4xl ${t.heading}`}>
+                  {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
+                </h2>
+                <div className="mt-4 flex flex-wrap gap-2 text-xs">
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${t.badge}`}>
+                    <BadgeCheck className="size-3.5" /> {user.role_label}
+                  </span>
+                  <span className={`inline-flex max-w-full items-center gap-1.5 truncate rounded-full px-3 py-1 ${t.chip}`}>
+                    <Mail className="size-3.5 shrink-0" /> <span className="truncate">{user.email}</span>
+                  </span>
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 ${t.chip}`}>
+                    <Phone className="size-3.5" /> {user.phone}
+                  </span>
+                </div>
               </div>
             </div>
+            {isBranchRole(user.role) && user.branch_detail && <BranchSummary t={t} user={user} />}
           </div>
-          {isBranchRole(user.role) && user.branch_detail && <BranchSummary t={t} user={user} />}
-        </div>
-        {user.role !== 'branch_receptionist' && (
           <h2 className={`relative text-xl sm:hidden ${t.heading}`}>
             {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
           </h2>
-        )}
-        {user.role === 'branch_receptionist' && <FrontDeskRoomStats t={t} basePath={basePath} />}
-      </section>
-
-      {user.role === 'branch_receptionist' && <ChatAppLink basePath={basePath} />}
+        </section>
+      )}
 
       {isBranchRole(user.role) && !user.branch_detail && <NoBranchNotice t={t} />}
-
-      {user.role === 'branch_receptionist' && <DeparturesToday t={t} me={user} basePath={basePath} />}
-
-      {user.role === 'branch_receptionist' && <ClientTrends t={t} basePath={basePath} />}
 
       {user.role === 'branch_manager' && (
         <ClientTrends t={t} basePath={basePath} links={['guest-history', 'branch-bookings', 'branch-bookings']} />
       )}
 
-      {user.role !== 'branch_receptionist' && <section>
+      {!recep && <section>
         <h3 className={`mb-3 text-base ${t.heading}`}>Your tools</h3>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {modules.map((item, i) => (
@@ -164,38 +167,6 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
         </div>
       </section>}
     </div>
-  )
-}
-
-/** The chat-app shortcut on the receptionist landing — redirects to the
- *  full-page WhatsApp-style front desk where clients are registered by
- *  texting their details step by step. */
-function ChatAppLink({ basePath }: { basePath: string }) {
-  return (
-    <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-      <Link
-        to={`${basePath}/chat`}
-        className="group relative flex items-center gap-4 overflow-hidden rounded-2xl bg-[#00a884] p-5 text-white shadow-lg shadow-[#00a884]/25 transition hover:bg-[#008069] sm:p-6"
-      >
-        <div className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full bg-white/10 blur-2xl" />
-        <span className="relative grid size-12 shrink-0 place-items-center rounded-full bg-white/15 sm:size-14">
-          <MessageCircle className="size-6 sm:size-7" />
-        </span>
-        <span className="relative min-w-0 flex-1">
-          <span className="block text-lg font-semibold sm:text-xl">Open the front-desk chat</span>
-          <span className="mt-0.5 block text-sm text-white/85">
-            Register clients by texting their details — check-ins, reservations and day rests, step by step like WhatsApp.
-          </span>
-        </span>
-        <ArrowUpRight className="relative size-5 shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-      </Link>
-      <a
-        href="/chat.html"
-        className="mt-2 inline-flex items-center gap-1.5 px-1 text-xs font-medium text-[#00a884] transition hover:text-[#008069] dark:text-emerald-300"
-      >
-        <Download className="size-3.5" /> Haven Chat is also its own app — open it to install separately
-      </a>
-    </motion.section>
   )
 }
 
@@ -402,154 +373,302 @@ function ClientTrends({ t, basePath, links = ['guests-in-house/in-house', 'guest
   )
 }
 
-/** Live room counts in the front desk hero — an occupied booking wins, then suspended rooms, then pending reservations. */
-function FrontDeskRoomStats({ t, basePath }: { t: WorkspaceTheme; basePath: string }) {
-  const rooms = useApi(bnb.rooms)
-  const bookings = useApi(recentBookings)
+type RoomState = 'occupied' | 'reserved' | 'free' | 'unavailable'
 
-  const counts = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved')
-    const occupied = new Set(live.filter((b) => b.status === 'occupied').map((b) => b.room))
-    const reserved = new Set(live.filter((b) => b.status === 'reserved').map((b) => b.room))
-    const c = { available: 0, reserved: 0, occupied: 0, suspended: 0 }
-    for (const r of rooms.data ?? []) {
-      if (occupied.has(r.id)) c.occupied += 1
-      else if (r.status !== 'active') c.suspended += 1
-      else if (reserved.has(r.id)) c.reserved += 1
-      else c.available += 1
-    }
-    return c
-  }, [rooms.data, bookings.data])
+/** Tile order — the desk's live work (guests in, then arrivals) sits on top. */
+const ROOM_STATE_ORDER: Record<RoomState, number> = { occupied: 0, reserved: 1, free: 2, unavailable: 3 }
 
-  const ready = Boolean(rooms.data && bookings.data)
-  const cards = [
-    { label: 'Available', icon: BedDouble, value: counts.available, look: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300' },
-    { label: 'Reserved', icon: CalendarCheck, value: counts.reserved, look: 'bg-amber-500/12 text-amber-600 dark:text-amber-300' },
-    { label: 'Occupied', icon: Users, value: counts.occupied, look: 'bg-sky-500/12 text-sky-600 dark:text-sky-300' },
-    { label: 'Suspended', icon: Ban, value: counts.suspended, look: 'bg-rose-500/12 text-rose-600 dark:text-rose-300' },
-  ]
-
-  return (
-    <div className="relative grid grid-cols-2 gap-3 sm:mt-5 lg:grid-cols-4">
-      {cards.map((card) => (
-        <Link
-          key={card.label}
-          to={`${basePath}/room-availability`}
-          className={`group flex items-center gap-3 px-4 py-3 transition ${t.radius} ${t.chip} ${t.cardHover}`}
-        >
-          <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${card.look}`}>
-            <card.icon className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <p className={`text-xl leading-tight sm:text-2xl ${t.heading}`}>{ready ? card.value : '—'}</p>
-            <p className={`truncate text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>{card.label}</p>
-          </div>
-        </Link>
-      ))}
-    </div>
-  )
+/** Each room type gets its own tint and icon so the grid reads at a glance. */
+const ROOM_TYPE_LOOKS: Record<RoomType, { wash: string; chip: string; icon: LucideIcon }> = {
+  single:    { wash: 'from-sky-500/15',     chip: 'bg-sky-500/12 text-sky-600 dark:text-sky-300',             icon: BedSingle },
+  double:    { wash: 'from-indigo-500/15',  chip: 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300',    icon: BedDouble },
+  twin:      { wash: 'from-cyan-500/15',    chip: 'bg-cyan-500/12 text-cyan-600 dark:text-cyan-300',          icon: Columns2 },
+  queen:     { wash: 'from-violet-500/15',  chip: 'bg-violet-500/12 text-violet-600 dark:text-violet-300',    icon: Gem },
+  king:      { wash: 'from-amber-500/15',   chip: 'bg-amber-500/12 text-amber-600 dark:text-amber-300',       icon: Crown },
+  deluxe:    { wash: 'from-emerald-500/15', chip: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300', icon: Sparkles },
+  executive: { wash: 'from-rose-500/15',    chip: 'bg-rose-500/12 text-rose-600 dark:text-rose-300',          icon: Briefcase },
+  suite:     { wash: 'from-fuchsia-500/15', chip: 'bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300', icon: Sofa },
+  family:    { wash: 'from-teal-500/15',    chip: 'bg-teal-500/12 text-teal-600 dark:text-teal-300',          icon: UsersRound },
 }
 
-const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
+/** Occupation status — a colour, icon and live pulsing dot per state. */
+const ROOM_STATE_LOOKS: Record<RoomState, { label: string; icon: LucideIcon; dot: string; chip: string }> = {
+  occupied:    { label: 'Occupied',    icon: Lock,       dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300' },
+  reserved:    { label: 'Reserved',    icon: Bookmark,   dot: 'bg-amber-500',   chip: 'bg-amber-500/15 text-amber-700 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300' },
+  free:        { label: 'Free',        icon: DoorOpen,   dot: 'bg-emerald-500', chip: 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' },
+  unavailable: { label: 'Unavailable', icon: Wrench,     dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300' },
+}
 
-/** Occupied stays ending today, soonest checkout first. */
-const departuresToday = (bookings: Booking[], now: number) =>
-  bookings.filter((b) => b.status === 'occupied' && sameDay(b.end, now)).sort((a, b) => a.end.localeCompare(b.end))
+/** Checkout moment on an occupied tile — compact date and time. */
+const outAt = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-/** Receptionist landing section — every occupied stay ending today, with a live
- *  countdown and a shortcut into the guest's portal (where check-out happens).
- *  Sits on the same shared bookings fetch as the room stats and trends, so it
- *  adds no extra request. */
-function DeparturesToday({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
-  const now = useNow(15_000).getTime()
+/** The board's layouts — a card grid, a compact list, or a horizontal scroll
+ *  strip. The receptionist's pick is remembered between visits. */
+type RoomView = 'card' | 'list' | 'scroll'
+
+const ROOM_VIEWS: { id: RoomView; label: string; icon: LucideIcon }[] = [
+  { id: 'card', label: 'Cards', icon: LayoutGrid },
+  { id: 'list', label: 'List', icon: List },
+  { id: 'scroll', label: 'Scroll', icon: MoveHorizontal },
+]
+
+const ROOM_VIEW_KEY = 'frontdesk-room-view'
+
+/** Sections on the board follow this type order — singles first, family last. */
+const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family']
+
+/** The receptionist's landing — every room as a live tile. The tile's tint is
+ *  the room type; the pulsing chip is who's in it right now. Occupied and
+ *  reserved rooms open that guest's client portal, the rest open the
+ *  availability board. Shares the fortnight bookings fetch — no extra request. */
+function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
+  const rooms = useApi(bnb.rooms)
   const bookings = useApi(recentBookings)
+  const [q, setQ] = useState('')
+  const [view, setView] = useState<RoomView>(() => {
+    const v = localStorage.getItem(ROOM_VIEW_KEY)
+    return v === 'list' || v === 'scroll' ? v : 'card'
+  })
 
-  const list = useMemo(() => departuresToday(bookings.data ?? [], now), [bookings.data, now])
+  const rows = useMemo(() => {
+    const live = (bookings.data ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved')
+    const occupied = new Map(live.filter((b) => b.status === 'occupied').map((b) => [b.room, b]))
+    const reserved = new Map<number, Booking>()
+    for (const b of live.filter((x) => x.status === 'reserved').sort((a, c) => a.start.localeCompare(c.start)))
+      if (b.room != null && !reserved.has(b.room)) reserved.set(b.room, b)
+    return (rooms.data ?? [])
+      .map((room) => {
+        const occ = occupied.get(room.id)
+        const next = reserved.get(room.id)
+        const state: RoomState = occ ? 'occupied' : room.status !== 'active' ? 'unavailable' : next ? 'reserved' : 'free'
+        return { room, occ, next, state }
+      })
+      .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name))
+  }, [rooms.data, bookings.data])
+
+  const query = q.trim().toLowerCase()
+  const list = query
+    ? rows.filter(({ room, occ, next, state }) =>
+        [
+          room.name,
+          room.type_label,
+          state === 'unavailable' ? room.status_label : ROOM_STATE_LOOKS[state].label,
+          occ?.guest_name,
+          next?.guest_name,
+        ].some((v) => v?.toLowerCase().includes(query)),
+      )
+    : rows
+
+  /** One section per room type, in the fixed type order — each keeps the
+   *  live-state-first order inside it. */
+  const groups = ROOM_TYPE_ORDER
+    .map((type) => ({
+      type,
+      look: ROOM_TYPE_LOOKS[type],
+      label: list.find((r) => r.room.room_type === type)?.room.type_label ?? type,
+      rows: list.filter((r) => r.room.room_type === type),
+    }))
+    .filter((g) => g.rows.length)
+
+  const pickView = (v: RoomView) => {
+    setView(v)
+    localStorage.setItem(ROOM_VIEW_KEY, v)
+  }
+
+  const loading = (rooms.loading || bookings.loading) && !rooms.data
+  const error = rooms.error || bookings.error
 
   return (
     <section>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h3 className={`text-base ${t.heading}`}>Checking out today</h3>
-          <p className={`mt-0.5 text-xs ${t.muted}`}>
-            Guests whose stay ends today — a notification lands 30 minutes before and again when the time is due.
-          </p>
-        </div>
-        <Link to={`${basePath}/guests-in-house/in-house`} className={`inline-flex items-center gap-1 text-xs font-semibold hover:underline ${t.accentText}`}>
-          Guests in house <ArrowUpRight className="size-3.5" />
-        </Link>
-      </div>
-      <Panel t={t} className="mt-3" actions={
-        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tabular-nums ${t.radius} ${t.chip}`}>
-          <span className="size-1.5 rounded-full bg-amber-500" />
-          {bookings.data ? list.length : '—'}
+      <div className="mb-3 flex items-end justify-between gap-2">
+        <h3 className={`text-base ${t.heading}`}>Rooms</h3>
+        <span className={`text-xs ${t.muted}`}>
+          {loading ? 'Loading…' : error || (query ? `${list.length} of ${rows.length} rooms` : `${rows.length} rooms`)}
         </span>
-      }>
-        {!bookings.data && !bookings.error ? (
-          <Loading t={t} rows={2} />
-        ) : bookings.error ? (
-          <p className={`py-6 text-center text-xs ${t.muted}`}>{bookings.error}</p>
-        ) : !list.length ? (
-          <Empty
-            t={t}
-            icon={CalendarCheck}
-            title="No departures today"
-            text="Nobody staying tonight is due to leave today. This list fills in as checkout day arrives."
+      </div>
+      <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative sm:max-w-xs sm:flex-1">
+          <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search room, type or guest"
+            className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
           />
-        ) : (
-          <ul className="space-y-2">
-            <AnimatePresence initial={false}>
-              {list.map((b, i) => {
-                const left = departCountdown(b.end, now)
-                const due = left.tone === 'red'
-                return (
-                  <motion.li
-                    key={b.id}
-                    layout
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, x: -12 }}
-                    transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-                    className={`flex flex-col gap-3 p-3 sm:flex-row sm:items-center ${t.radius} ${t.chip}`}
-                  >
-                    <Link
-                      to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
-                      title={`Open ${b.guest_name}'s portal`}
-                      className="group flex min-w-0 flex-1 items-center gap-3"
-                    >
-                      <span className={`grid size-10 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
-                        {initials(b.guest_name)}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
-                        <p className={`truncate text-xs ${t.muted}`}>
-                          <BedDouble className="mr-1 inline size-3" />{b.room_name}
-                          {b.guest_phone && <><span className="mx-1.5">·</span><Phone className="mr-1 inline size-3" />{b.guest_phone}</>}
-                        </p>
-                      </div>
-                    </Link>
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <Pill tone="slate"><Clock className="mr-1 inline size-3" />{fmtTime(b.end)}</Pill>
-                      <Pill tone={left.tone}>
-                        {due ? <AlarmClock className="mr-1 inline size-3" /> : <Hourglass className="mr-1 inline size-3" />}
-                        {left.text}
-                      </Pill>
-                      <LinkButton
-                        t={t}
-                        to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
-                        title={`Open ${b.guest_name}'s portal — check out happens there`}
-                      >
-                        <ArrowUpRight className="size-3.5" /> Open portal
-                      </LinkButton>
-                    </div>
-                  </motion.li>
-                )
-              })}
-            </AnimatePresence>
-          </ul>
-        )}
-      </Panel>
+        </div>
+        <div className={`inline-flex w-fit items-center gap-0.5 p-0.5 ${t.radius} ${t.chip}`} role="group" aria-label="Room view">
+          {ROOM_VIEWS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => pickView(v.id)}
+              aria-pressed={view === v.id}
+              title={`${v.label} view`}
+              className={`inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold transition ${t.radius} ${view === v.id ? t.navActive : ''}`}
+            >
+              <v.icon className="size-3.5" />
+              <span className="hidden sm:inline">{v.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {loading ? (
+        <Loading t={t} rows={2} />
+      ) : error ? (
+        <p className={`py-6 text-center text-xs ${t.muted}`}>{error}</p>
+      ) : !list.length ? (
+        <Empty
+          t={t}
+          icon={BedDouble}
+          title={rows.length ? 'No rooms match your search' : 'No rooms yet'}
+          text={rows.length ? 'Try a different search.' : 'The branch manager can register rooms from Room management.'}
+        />
+      ) : (
+        groups.map((g) => (
+          <div key={g.type} className="mb-6 last:mb-0">
+            <div className="mb-2 flex items-center gap-2">
+              <span className={`grid size-6 place-items-center rounded-md ${g.look.chip}`}>
+                <g.look.icon className="size-3.5" />
+              </span>
+              <h4 className={`text-sm ${t.heading}`}>{g.label} rooms</h4>
+              <span className={`text-[11px] ${t.muted}`}>{g.rows.length}</span>
+            </div>
+            {view === 'card' ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                {g.rows.map((row, i) => (
+                  <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} i={i} {...row} />
+                ))}
+              </div>
+            ) : view === 'list' ? (
+              <ul className="grid gap-2">
+                {g.rows.map((row, i) => (
+                  <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} i={i} {...row} />
+                ))}
+              </ul>
+            ) : (
+              <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
+                {g.rows.map((row, i) => (
+                  <div key={row.room.id} className="w-52 shrink-0 snap-start sm:w-60">
+                    <RoomTile t={t} me={me} basePath={basePath} i={i} {...row} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))
+      )}
     </section>
+  )
+}
+
+/** One room on the front desk grid — occupied and reserved tiles land on the
+ *  guest's client portal; free and out-of-service rooms land on the
+ *  availability board. */
+function RoomTile({ t, me, basePath, room, occ, next, state, i }: {
+  t: WorkspaceTheme
+  me: Employee
+  basePath: string
+  room: Room
+  occ?: Booking
+  next?: Booking
+  state: RoomState
+  i: number
+}) {
+  const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
+  const st = ROOM_STATE_LOOKS[state]
+  const guest = occ ?? next
+  /** Free rooms jump straight into check-in with the room pre-picked —
+   *  carried as router state, still changeable in the form's room picker. */
+  const to = guest
+    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
+    : state === 'free'
+      ? `${basePath}/register-client/check-in`
+      : `${basePath}/room-availability`
+  return (
+    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.35 }}>
+      <Link
+        to={to}
+        state={state === 'free' ? { room: room.id } : undefined}
+        className={`group flex h-full flex-col gap-3 bg-gradient-to-br p-4 transition ${t.radius} ${t.card} ${t.cardHover} ${look.wash} to-transparent`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
+            <look.icon className="size-5" />
+          </span>
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
+            <span className="relative flex size-1.5">
+              <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
+              <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+            </span>
+            <st.icon className="size-3" />
+            {state === 'unavailable' ? room.status_label : st.label}
+          </span>
+        </div>
+        <div className="min-w-0">
+          <p className={`truncate text-lg sm:text-xl ${t.heading}`}>{room.name}</p>
+          <p className={`truncate text-xs sm:text-sm ${t.muted}`}>{room.type_label}</p>
+        </div>
+        <p className={`mt-auto flex items-center gap-1.5 truncate text-xs ${guest ? '' : t.muted}`}>
+          {occ ? <><Lock className="size-3 shrink-0 text-rose-500" />{occ.guest_name} · out {outAt(occ.end)}</>
+            : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
+            : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
+            : 'Ready for the next guest'}
+        </p>
+      </Link>
+    </motion.div>
+  )
+}
+
+/** One room in list view — the same live state as a tile, packed into a row
+ *  so more rooms fit on screen. */
+function RoomRow({ t, me, basePath, room, occ, next, state, i }: {
+  t: WorkspaceTheme
+  me: Employee
+  basePath: string
+  room: Room
+  occ?: Booking
+  next?: Booking
+  state: RoomState
+  i: number
+}) {
+  const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
+  const st = ROOM_STATE_LOOKS[state]
+  const guest = occ ?? next
+  const to = guest
+    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
+    : state === 'free'
+      ? `${basePath}/register-client/check-in`
+      : `${basePath}/room-availability`
+  return (
+    <motion.li initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}>
+      <Link
+        to={to}
+        state={state === 'free' ? { room: room.id } : undefined}
+        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${look.wash} to-transparent`}
+      >
+        <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
+          <look.icon className="size-5" />
+        </span>
+        <div className="min-w-0 sm:w-40 sm:shrink-0">
+          <p className={`truncate text-sm ${t.heading}`}>{room.name}</p>
+          <p className={`truncate text-[11px] ${t.muted}`}>{room.type_label}</p>
+        </div>
+        <p className={`hidden min-w-0 flex-1 items-center gap-1.5 truncate text-xs sm:flex ${guest ? '' : t.muted}`}>
+          {occ ? <><Lock className="size-3 shrink-0 text-rose-500" />{occ.guest_name} · out {outAt(occ.end)}</>
+            : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
+            : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
+            : 'Ready for the next guest'}
+        </p>
+        <span className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold sm:ml-0 ${st.chip}`}>
+          <span className="relative flex size-1.5">
+            <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
+            <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+          </span>
+          <st.icon className="size-3" />
+          {state === 'unavailable' ? room.status_label : st.label}
+        </span>
+      </Link>
+    </motion.li>
   )
 }
 
