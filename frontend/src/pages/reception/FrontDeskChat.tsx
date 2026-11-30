@@ -312,13 +312,8 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       }
       case 'paymethod': {
         if (d.mode === 'reserve') return go('deposit', d)
-        const lines = billLinesFor(d)
-        const total = lines.reduce((n, l) => n + l.amount, 0)
         bot([
-          {
-            text: `Here is the bill — ${lines.map((l) => `${l.label} ${formatMoney(l.amount)}`).join(', ')}. Total ${formatMoney(total)}. Tap a price to change it.`,
-            widget: { type: 'bill', lines, total },
-          },
+          billMsg(d),
           {
             text: 'How is the guest paying?',
             chips: CHECKIN_METHODS.map((m) => ({ act: `pay:${m.value}`, label: m.label })),
@@ -342,14 +337,17 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
       case 'deposit': {
         const total = billFor(d)
-        bot([{
-          text: 'Are they leaving a deposit to hold the room?',
-          chips: [
-            { act: 'deposit:0', label: 'No deposit' },
-            { act: `deposit:${Math.round(total / 2)}`, label: `${formatMoney(Math.round(total / 2))} (half)` },
-            { act: 'deposit:x', label: 'Custom amount…' },
-          ],
-        }])
+        bot([
+          billMsg(d),
+          {
+            text: 'Are they leaving a deposit to hold the room?',
+            chips: [
+              { act: 'deposit:0', label: 'No deposit' },
+              { act: `deposit:${Math.round(total / 2)}`, label: `${formatMoney(Math.round(total / 2))} (half)` },
+              { act: 'deposit:x', label: 'Custom amount…' },
+            ],
+          },
+        ])
         break
       }
       case 'deposit_x':
@@ -413,6 +411,17 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       if (p) lines.push({ guest: d.guest_name, label: p.name, detail: 'Extra package', amount: Number(p.amount) })
     }
     return lines
+  }
+
+  /** The bill bubble — rows stay editable so the receptionist can agree a
+   *  different room rate until the booking is saved. */
+  const billMsg = (d: Draft): Omit<Msg, 'id' | 'ts' | 'side'> => {
+    const lines = billLinesFor(d)
+    const total = lines.reduce((n, l) => n + l.amount, 0)
+    return {
+      text: `Here is the bill — ${lines.map((l) => `${l.label} ${formatMoney(l.amount)}`).join(', ')}. Total ${formatMoney(total)}. Tap a price to change it.`,
+      widget: { type: 'bill', lines, total },
+    }
   }
 
   /* ---------- step transitions ---------- */
