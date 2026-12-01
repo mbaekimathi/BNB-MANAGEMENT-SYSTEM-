@@ -72,6 +72,7 @@ export default function TeamShiftsPage({ item, t, me, view = 'list' }: { item: N
       const next = u.status === 'active' ? await hr.suspendMember(u.id) : await hr.activateMember(u.id)
       setData((list) => list?.map((x) => (x.id === u.id ? next : x)) ?? null)
       setFlash({ text: `${next.full_name} is now ${next.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {
@@ -326,6 +327,7 @@ function PendingPanel({ t, me, onDecided }: { t: WorkspaceTheme; me: Employee; o
         onDecided(u, false)
       }
       setData((list) => list?.filter((x) => x.id !== u.id) ?? null)
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {
@@ -479,6 +481,7 @@ function EditorPanel({ t, employee: u, onClose, onSaved }: { t: WorkspaceTheme; 
     setMessage('')
     try {
       onSaved(await hr.updateMember(u.id, changes, photo))
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -641,6 +644,7 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
     setSaving(true)
     try {
       onSaved(await hr.registerMember({ ...form, email: form.email.trim(), phone: form.phone.trim() }, photo))
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -753,6 +757,7 @@ function ConfirmDelete({ t, employee, onClose, onDeleted }: { t: WorkspaceTheme;
       await hr.deleteMember(employee.id)
       onDeleted(employee)
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

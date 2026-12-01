@@ -66,6 +66,7 @@ export default function StaffAccountsPage({ item, t, me }: { item: NavItem; t: W
       const next = u.status === 'active' ? await hr.suspend(u.id) : await hr.activate(u.id, undefined, u.branch)
       setData((list) => list?.map((x) => (x.id === u.id ? next : x)) ?? null)
       setFlash({ text: `${next.full_name} is now ${next.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {
@@ -239,6 +240,7 @@ function ConfirmDelete({ t, employee: u, onClose, onDeleted }: { t: WorkspaceThe
     try {
       await hr.deleteEmployee(u.id)
       onDeleted(u)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

@@ -699,6 +699,7 @@ export function AllocateRoomDialog({ t, b, bookings, onAllocated, onClose }: {
     setErr('')
     try {
       onAllocated(await bnb.updateBooking(b.id, { room: r.id }))
+      window.location.reload()
     } catch (x) {
       setErr(parseApiError(x).message)
     } finally {
@@ -951,6 +952,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const [suggest, setSuggest] = useState<string | null>(null)
   // The referral popup — an optional extra on card 3, opened by its add button.
   const [refOpen, setRefOpen] = useState(false)
+  /** Bookings.com referral — recorded without a phone or a voucher fee. */
+  const [refOta, setRefOta] = useState(false)
   // The wizard's current card and the direction it's travelling for the flip.
   const [card, setCard] = useState(0)
   const [dir, setDir] = useState(1)
@@ -1023,7 +1026,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const offerRef = !known || partyNew
   // A referrer counts as captured once either field holds something — the
   // referral chip then reads as filled and reopens its popup for editing.
-  const hasRef = !!(form.ref_name.trim() || digits(form.ref_phone))
+  // A Bookings.com referral counts on its own — it needs neither field.
+  const hasRef = refOta || !!(form.ref_name.trim() || digits(form.ref_phone))
 
   const pickGuest = (g: GuestRef) => {
     setForm((f) => ({
@@ -1224,7 +1228,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // commission proportionally to the bill's coverage.
   const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
   const refSet = form.ref_commission.trim() !== ''
-  const refFull = refSet ? (Number(form.ref_commission) || 0) : refAuto
+  // Bookings.com referrals carry no fee — the voucher is worth nothing.
+  const refFull = refOta ? 0 : refSet ? (Number(form.ref_commission) || 0) : refAuto
   const refMatured = refFull <= 0 ? 0
     : refSet ? (paidNow > 0 ? refFull : 0)
     : billTotal > 0 ? refFull * Math.min(paidNow / billTotal, 1) : 0
@@ -1308,10 +1313,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             rate: rateSent(i + 1),
           }
         }),
-        referrer_name: form.ref_name.trim(),
-        referrer_phone: form.ref_phone.trim(),
-        // Blank keeps the voucher on the room's automatic commission pricing.
-        referrer_commission: form.ref_commission.trim() === '' ? null : Number(form.ref_commission),
+        referrer_name: refOta ? 'BOOKINGS.COM' : form.ref_name.trim(),
+        referrer_phone: refOta ? '' : form.ref_phone.trim(),
+        // Blank keeps the voucher on the room's automatic commission pricing;
+        // a Bookings.com referral is fee-free — the voucher pays nothing.
+        referrer_commission: refOta ? 0 : form.ref_commission.trim() === '' ? null : Number(form.ref_commission),
         // The commission payout picked in the referral popup — 'paid'/'partial'
         // settles out of the client's payment now; 'not_paid' (or an unsettled
         // rest) pays out automatically as the client pays.
@@ -1384,6 +1390,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         setEditing(null)
         setExtrasFor(null)
         setRefOpen(false)
+        setRefOta(false)
         setSuggest(null)
         setMode(initialMode)
         setCard(0)
@@ -1391,6 +1398,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         reloadBookings?.()
       }
       onDone(again)
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -1721,72 +1729,78 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   /** Referral popup — opened by the 'Add who referred them' chip on card 3. */
   const refDialog = () => {
     if (!refOpen) return null
-    const payoutOpts: { v: 'not_paid' | 'partial' | 'paid'; label: string }[] = [
-      { v: 'not_paid', label: 'Not paid' },
-      { v: 'partial', label: 'Partial' },
-      { v: 'paid', label: 'Paid (full)' },
-    ]
     return (
       <Popup
         key="ref" t={t} icon={Gift} title="Who referred them?"
         sub="Not the guest — they earn a gift voucher once this client pays."
         onClose={() => setRefOpen(false)}
         foot={hasRef ? (
-          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); put('ref_payout_status', ''); put('ref_payout_method', 'cash'); put('ref_payout_amount', ''); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission'); clearErr('referrer_payout_status'); clearErr('referrer_payout_method'); clearErr('referrer_payout_amount') }}>
+          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); put('ref_payout_status', ''); put('ref_payout_method', 'cash'); put('ref_payout_amount', ''); setRefOta(false); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission'); clearErr('referrer_payout_status'); clearErr('referrer_payout_method'); clearErr('referrer_payout_amount') }}>
             <X className="size-3.5" /> Clear
           </Button>
         ) : undefined}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="relative" onFocus={() => setSuggest('rp')} onBlur={blurSuggest}>
-            <PhoneInput t={t} label="Referrer's phone (optional)" value={form.ref_phone} onChange={(v) => { put('ref_phone', v); clearErr('referrer_phone') }} error={errors.referrer_phone} />
-            {suggest === 'rp' && <SuggestList t={t} items={phoneSug(form.ref_phone, referrers)} onPick={pickReferrer} />}
-          </div>
-          <div className="relative" onFocus={() => setSuggest('rn')} onBlur={blurSuggest}>
-            <Input t={t} label="Referrer's name (optional)" value={form.ref_name} onChange={setUpper('ref_name')} error={errors.referrer_name} placeholder="e.g. JANE MWANGI" autoComplete="off" />
-            {suggest === 'rn' && <SuggestList t={t} items={nameSug(form.ref_name, referrers)} onPick={pickReferrer} />}
-          </div>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Input
-            t={t} label="Voucher commission (optional)" type="number" min={0} step="0.01"
-            value={form.ref_commission}
-            onChange={(e) => { put('ref_commission', e.target.value); clearErr('referrer_commission') }}
-            error={errors.referrer_commission} placeholder={refAuto.toFixed(2)}
+        <label className="flex items-center gap-2.5 text-sm font-medium">
+          <input
+            type="checkbox" checked={refOta} onChange={(e) => setRefOta(e.target.checked)}
+            className="size-4 shrink-0 accent-sky-600"
           />
-          <p className={`self-end pb-2 text-[11px] leading-snug ${t.muted}`}>
-            {refSet ? (
-              <>The voucher pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(Number(form.ref_commission) || 0)}</b>.</>
-            ) : chosen?.commission ? (
-              <>Blank pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(refAuto)}</b> — {chosen.name}'s {formatMoney(chosen.commission)} commission{dayRest ? '' : ` × ${days} ${days === 1 ? 'night' : 'nights'}`}.</>
-            ) : (
-              <>Blank pays {chosen ? `${chosen.name}'s commission — it has none set, so the voucher pays ${formatMoney(0)}` : 'the booked room\'s commission automatically'}.</>
-            )}
+          Bookings.com booking — no referral fee
+        </label>
+        {refOta ? (
+          <p className={`text-[11px] leading-snug ${t.muted}`}>
+            Saved as referred by <b className="text-slate-700 dark:text-slate-200">BOOKINGS.COM</b> — no phone number is needed and no voucher commission pays out.
           </p>
-        </div>
-        {hasRef && refFull > 0 && (
-          <div className="space-y-3">
-            <p className={`text-[11px] font-medium ${t.muted}`}>
-              Commission payout — paid out of the client's payment, logged as a commission expense on the open till.
-            </p>
-            <div className={`grid grid-cols-3 gap-1 p-1 ${t.radius} ${t.chip}`}>
-              {payoutOpts.map(({ v, label }) => {
-                const sel = refStatus === v
-                // Paying needs money collected — 'paid' needs the bill settled
-                // in full, 'partial' needs at least something paid.
-                const locked = (v === 'paid' && paidNow < billTotal) || (v === 'partial' && paidNow <= 0)
-                return (
-                  <button
-                    key={v} type="button" disabled={locked}
-                    onClick={() => { put('ref_payout_status', v); clearErr('referrer_payout_status'); clearErr('referrer_payout_amount') }}
-                    className={`h-8 text-xs font-semibold transition disabled:opacity-35 ${t.radius} ${sel ? 'bg-teal-500/15 text-teal-600 ring-1 ring-teal-500/40 dark:text-teal-300' : t.muted}`}
-                  >
-                    {label}
-                  </button>
-                )
-              })}
+        ) : (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="relative" onFocus={() => setSuggest('rp')} onBlur={blurSuggest}>
+                <PhoneInput t={t} label="Referrer's phone (optional)" value={form.ref_phone} onChange={(v) => { put('ref_phone', v); clearErr('referrer_phone') }} error={errors.referrer_phone} />
+                {suggest === 'rp' && <SuggestList t={t} items={phoneSug(form.ref_phone, referrers)} onPick={pickReferrer} />}
+              </div>
+              <div className="relative" onFocus={() => setSuggest('rn')} onBlur={blurSuggest}>
+                <Input t={t} label="Referrer's name (optional)" value={form.ref_name} onChange={setUpper('ref_name')} error={errors.referrer_name} placeholder="e.g. JANE MWANGI" autoComplete="off" />
+                {suggest === 'rn' && <SuggestList t={t} items={nameSug(form.ref_name, referrers)} onPick={pickReferrer} />}
+              </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                t={t} label="Voucher commission (optional)" type="number" min={0} step="0.01"
+                value={form.ref_commission}
+                onChange={(e) => { put('ref_commission', e.target.value); clearErr('referrer_commission') }}
+                error={errors.referrer_commission} placeholder={refAuto.toFixed(2)}
+              />
+              <p className={`self-end pb-2 text-[11px] leading-snug ${t.muted}`}>
+                {refSet ? (
+                  <>The voucher pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(Number(form.ref_commission) || 0)}</b>.</>
+                ) : chosen?.commission ? (
+                  <>Blank pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(refAuto)}</b> — {chosen.name}'s {formatMoney(chosen.commission)} commission{dayRest ? '' : ` × ${days} ${days === 1 ? 'night' : 'nights'}`}.</>
+                ) : (
+                  <>Blank pays {chosen ? `${chosen.name}'s commission — it has none set, so the voucher pays ${formatMoney(0)}` : 'the booked room\'s commission automatically'}.</>
+                )}
+              </p>
+            </div>
+          </>
+        )}
+        {refFull > 0 && (
+          <div className="space-y-3">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Select
+                t={t} label="Commission payout" value={refStatus}
+                onChange={(e) => { put('ref_payout_status', e.target.value); clearErr('referrer_payout_status'); clearErr('referrer_payout_amount') }}
+                error={errors.referrer_payout_status}
+              >
+                <option value="not_paid">Not paid</option>
+                <option value="partial" disabled={paidNow <= 0}>Partial payment</option>
+                <option value="paid" disabled={paidNow < billTotal}>Paid (full amount)</option>
+              </Select>
+              <Select
+                t={t} label="Payout method" value={form.ref_payout_method || 'cash'}
+                onChange={(e) => { put('ref_payout_method', e.target.value); clearErr('referrer_payout_method') }}
+                error={errors.referrer_payout_method}
+              >
+                {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </Select>
               {refStatus === 'partial' && (
                 <Input
                   t={t} label="Pay out now" type="number" min={0} step="0.01"
@@ -1795,24 +1809,14 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   error={errors.referrer_payout_amount} placeholder={refMatured.toFixed(2)}
                 />
               )}
-              <Select
-                t={t} label="Payout method" value={form.ref_payout_method || 'cash'}
-                onChange={(e) => { put('ref_payout_method', e.target.value); clearErr('referrer_payout_method') }}
-                error={errors.referrer_payout_method}
-              >
-                {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </Select>
             </div>
             <p className={`text-[11px] leading-snug ${t.muted}`}>
-              {refStatus === 'paid' ? (
-                <>Pays the referrer <b className="text-slate-700 dark:text-slate-200">{formatMoney(refMatured)}</b> now — the voucher's full value, out of what the client paid.</>
-              ) : refStatus === 'partial' ? (
-                <>Pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(refPayAmount)}</b> of the {formatMoney(refMatured)} matured now — the rest pays out automatically as {form.guest_name.trim() || 'the client'} settles the balance.</>
-              ) : paidNow <= 0 ? (
-                <>The client hasn't paid{dayRest || days === 1 ? ' for today' : ''} yet — the commission stays unpaid and pays out automatically once they pay.</>
-              ) : (
-                <>Nothing pays out now — the {formatMoney(refMatured)} matured pays out automatically as {form.guest_name.trim() || 'the client'} settles.</>
-              )}
+              {refStatus === 'not_paid'
+                ? 'Pays out automatically once the client pays.'
+                : refStatus === 'partial'
+                  ? `The rest of the ${formatMoney(refFull)} pays out automatically as the client settles.`
+                  : `Pays the full ${formatMoney(refMatured)} out of the client's payment.`}
+              {!hasRef && ' Applies once the referrer above is saved.'}
             </p>
           </div>
         )}
@@ -2287,7 +2291,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             <Gift className="mr-1 inline size-3.5" /> Referral voucher (optional)
           </legend>
           {addBtn(
-            'Add who referred them', hasRef ? `Referred by ${form.ref_name.trim() || form.ref_phone.trim()}` : null,
+            'Add who referred them', hasRef ? `Referred by ${refOta ? 'Bookings.com' : form.ref_name.trim() || form.ref_phone.trim()}` : null,
             Gift, () => setRefOpen(true),
             { amber: true, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
           )}
@@ -2403,12 +2407,12 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       // The referral voucher sits under the payment — both fields are optional,
       // the phone only needs to be valid when it's given, and the referrer
       // can't be the guest themself.
-      if (digits(form.ref_phone)) {
+      if (!refOta && digits(form.ref_phone)) {
         if (!phoneComplete(form.ref_phone)) errs.referrer_phone = 'Enter a valid phone number.'
         else if (tail9(form.ref_phone) === tail9(form.guest_phone)) errs.referrer_phone = "The referrer can't be the guest themself."
       }
       const refCommission = form.ref_commission.trim()
-      if (refCommission && !(Number(refCommission) >= 0)) errs.referrer_commission = 'Enter a valid amount.'
+      if (!refOta && refCommission && !(Number(refCommission) >= 0)) errs.referrer_commission = 'Enter a valid amount.'
       // A partial commission payout pays a named slice of what the client's
       // payment matured — never more than that.
       if (hasRef && refStatus === 'partial') {

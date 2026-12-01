@@ -118,6 +118,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       const r = await fn()
       onChanged()
       bot([{ text: typeof done === 'function' ? done(r) : done }, { text: 'Anything else?', actions: true }])
+      window.location.reload()
     } catch (err) {
       bot([{ text: `Couldn't — ${parseApiError(err).message}` }, { text: 'Try again?', actions: true }])
     } finally {
@@ -214,6 +215,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       setPay(null)
       onChanged()
       bot([{ text: `${formatMoney(amount)} recorded for ${b.guest_name} (${method}).` }, { text: 'Anything else?', actions: true }])
+      window.location.reload()
     } catch (err) {
       bot([{ text: `Couldn't save it — ${parseApiError(err).message}` }])
     } finally {

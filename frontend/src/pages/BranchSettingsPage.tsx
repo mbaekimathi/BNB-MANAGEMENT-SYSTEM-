@@ -51,6 +51,7 @@ function usePanelSave(onSaved: (p: BranchProfile) => void, doneText: string) {
     try {
       onSaved(await bnb.updateMyBranch(changes, photo))
       setFlash({ text: doneText, bad: false })
+      window.location.reload()
       return true
     } catch (err) {
       const { message, fields } = parseApiError(err)

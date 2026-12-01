@@ -426,6 +426,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
         bad: false,
       })
       onChanged?.()
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -454,6 +455,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       await bnb.updateClient(c.key, { status: 'active' })
       setFlash({ text: `${c.name} reinstated — they can make bookings again.`, bad: false })
       onChanged?.()
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -1069,6 +1071,7 @@ function EditClient({ t, c, onClose, onDone }: {
         guest_notes: notes.trim(),
       })
       onDone(r)
+      window.location.reload()
     } catch (e) {
       const p = parseApiError(e)
       setErr(p.message)
@@ -1161,6 +1164,7 @@ function SuspendClient({ t, c, onClose, onDone }: {
     try {
       await bnb.updateClient(c.key, { status: 'suspended', reason: reason.trim() })
       onDone()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1469,6 +1473,7 @@ function CancelStay({ t, b, me, onClose, onDone }: {
           : {},
       )
       onDone(next, settle, paid)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1685,6 +1690,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         reference: ref.trim() || undefined,
       })
       onDone(r.booking, r.applied)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1970,6 +1976,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         if (p) await printPaymentReceipt(r.booking, receiptPayment(p))
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(r.booking, r.applied)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2142,6 +2149,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
         if (p) await printPaymentReceipt(r.booking, receiptPayment(p))
       } catch { /* Printing is best-effort — the sale is already recorded. */ }
       onDone(r.booking, r.applied)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2333,6 +2341,7 @@ function EditBill({ t, b, rooms, onClose, onDone }: {
     try {
       const next = await bnb.updateBooking(b.id, { rate: listed != null && rate === listed ? null : rate })
       onDone(next)
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)

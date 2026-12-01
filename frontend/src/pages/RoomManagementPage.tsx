@@ -59,6 +59,7 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
       const next = await bnb.updateRoom(r.id, { status: 'active' })
       setData((l) => l?.map((x) => (x.id === r.id ? next : x)) ?? null)
       setFlash({ text: `${next.name} is now ${next.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -387,6 +388,7 @@ function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t
           images.map((i) => i.file!).filter(Boolean),
         ))
       }
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -561,6 +563,7 @@ function SuspendDialog({ t, room, onClose, onSaved }: { t: WorkspaceTheme; room:
     try {
       onSaved(await bnb.updateRoom(room.id, { status: 'suspended', status_reason: reason }))
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {
@@ -622,6 +625,7 @@ function ConfirmDelete({ t, room, onClose, onDeleted }: { t: WorkspaceTheme; roo
       await bnb.deleteRoom(room.id)
       onDeleted(room.id)
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

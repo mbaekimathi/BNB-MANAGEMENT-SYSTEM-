@@ -733,6 +733,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
       bad: !!failed.length,
     })
     setBusy(false)
+    if (done.length) window.location.reload()
   }
 
   return (

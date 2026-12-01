@@ -39,6 +39,7 @@ export default function Attendance({ t }: HrPageProps) {
       setData((l) => [...(l ?? []), rec])
       setForm(blank)
       setFlash({ text: `Saved ${rec.employee.full_name} as ${rec.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -52,6 +53,7 @@ export default function Attendance({ t }: HrPageProps) {
     try {
       await hr.deleteAttendance(id)
       setData((l) => l?.filter((r) => r.id !== id) ?? null)
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     }

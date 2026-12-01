@@ -62,6 +62,7 @@ export function EmployeeRecords({ t, me }: HrPageProps) {
       const next = u.status === 'active' ? await hr.suspend(u.id) : await hr.activate(u.id)
       setData((list) => list?.map((x) => (x.id === u.id ? next : x)) ?? null)
       setFlash({ text: `${next.full_name} is now ${next.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {
@@ -306,6 +307,7 @@ function RegisterEmployeeForm({ t, me, onClose, onSaved }: { t: WorkspaceTheme; 
           photo ?? undefined,
         ),
       )
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -458,6 +460,7 @@ export function PendingActivation({ t, me }: HrPageProps) {
           : `${next.full_name}'s sign-up was declined.`,
         bad: false,
       })
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {
@@ -535,6 +538,7 @@ export function RoleAssignment({ t, me }: HrPageProps) {
       const next = await hr.updateEmployee(u.id, { role })
       setData((l) => l?.map((x) => (x.id === u.id ? next : x)) ?? null)
       setFlash({ text: `${next.full_name} is now ${next.role_label}.`, bad: false })
+      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {

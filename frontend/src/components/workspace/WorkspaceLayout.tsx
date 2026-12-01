@@ -465,6 +465,7 @@ function AttendanceGate({ workspace, user, onLogout }: { workspace: Workspace; u
     try {
       const rec = await hr.clock(action)
       setData((d) => (d ? { ...d, record: rec } : d))
+      window.location.reload()
     } catch (e) {
       setFlash(parseApiError(e).message)
       reload()

@@ -40,6 +40,7 @@ export default function Payroll({ t }: HrPageProps) {
       setData((l) => [...(l ?? []), rec])
       setForm(blank)
       setFlash({ text: `Payslip added for ${rec.employee.full_name}: ${formatMoney(rec.net_pay)}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -59,6 +60,7 @@ export default function Payroll({ t }: HrPageProps) {
         await hr.deletePayroll(id)
         setData((l) => l?.filter((x) => x.id !== id) ?? null)
       }
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

@@ -372,7 +372,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'refopt':
         bot([{
           text: 'Last thing — was this guest referred by a client?',
-          chips: [{ act: 'ref:no', label: 'No referral' }, { act: 'ref:yes', label: 'Add referrer' }],
+          chips: [{ act: 'ref:no', label: 'No referral' }, { act: 'ref:yes', label: 'Add referrer' }, { act: 'ref:ota', label: 'Bookings.com' }],
         }])
         break
       case 'refname':
@@ -705,6 +705,13 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           setDraft(nd)
           return go('review', nd)
         }
+        if (val === 'ota') {
+          // A Bookings.com booking — recorded as the referrer with no phone and
+          // a zero commission, so no voucher fee ever pays out.
+          const nd = { ...d, ref_name: 'BOOKINGS.COM', ref_phone: '', ref_commission: '0' }
+          setDraft(nd)
+          return go('review', nd)
+        }
         return go('refname', d)
       }
       case 'refcomm': {
@@ -886,7 +893,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         return go('refopt', nd)
       }
       case 'refopt':
-        return bot([{ text: 'Tap "No referral" or "Add referrer" above.' }])
+        return bot([{ text: 'Tap "No referral", "Add referrer" or "Bookings.com" above.' }])
       case 'refname': {
         const nd = { ...d, ref_name: v.trim().toUpperCase() }
         setDraft(nd)
@@ -987,6 +994,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         },
       ])
       onSaved()
+      window.location.reload()
     } catch (err) {
       const { message } = parseApiError(err)
       bot([
@@ -1170,7 +1178,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       d.mode === 'reserve'
         ? ['Prepayment', Number(d.deposit) > 0 ? `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.deposit))}${d.payRef ? ` · ${d.payRef}` : ''}` : 'None']
         : ['Payment', d.payMethod === 'later' ? 'Pay later' : `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.payAmount || bill))}${d.payRef ? ` · ${d.payRef}` : ''}`],
-      d.ref_name ? ['Referred by', `${d.ref_name} ${d.ref_phone}`] : null,
+      d.ref_name ? ['Referred by', `${d.ref_name}${d.ref_phone ? ` ${d.ref_phone}` : ''}`] : null,
       d.ref_name ? ['Gift voucher', `${formatMoney(d.ref_commission === '' ? refAutoFor(d) : Number(d.ref_commission))}${d.ref_commission === '' ? ' · auto' : ''}`] : null,
     ].filter(Boolean) as [string, ReactNode][]
     return (

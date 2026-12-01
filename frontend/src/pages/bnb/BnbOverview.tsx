@@ -24,6 +24,7 @@ export default function BnbOverview({ t, base }: BnbPageProps) {
     try {
       const updated = await bnb.updateBranch(b.id, { status: b.status === 'suspended' ? 'active' : 'suspended' })
       setData((l) => l?.map((x) => (x.id === b.id ? updated : x)) ?? null)
+      window.location.reload()
     } catch (err) {
       setFlash(parseApiError(err).message)
     } finally {
@@ -146,6 +147,7 @@ function ConfirmDelete({ t, branch, onClose, onDeleted }: { t: WorkspaceTheme; b
       await bnb.deleteBranch(branch.id)
       onDeleted(branch.id)
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

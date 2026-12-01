@@ -34,6 +34,7 @@ export default function Leave({ t }: HrPageProps) {
       if (tab === 'pending' || tab === '') setData((l) => [rec, ...(l ?? [])])
       setForm(blank)
       setFlash({ text: `Leave request added for ${rec.employee.full_name} (${rec.days} days).`, bad: false })
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -49,6 +50,7 @@ export default function Leave({ t }: HrPageProps) {
       const rec = await hr.decideLeave(id, decision)
       setData((l) => (tab === '' ? l?.map((x) => (x.id === id ? rec : x)) : l?.filter((x) => x.id !== id)) ?? null)
       setFlash({ text: `${rec.employee.full_name}'s leave was ${rec.status_label.toLowerCase()}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

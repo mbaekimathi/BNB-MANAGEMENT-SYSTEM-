@@ -46,6 +46,7 @@ export default function CheckInPage({ item, t }: { item: NavItem; t: WorkspaceTh
         text: action === 'check-in' ? 'Clocked in — have a great shift.' : 'Clocked out — see you next time.',
         bad: false,
       })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
       reload()

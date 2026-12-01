@@ -45,6 +45,7 @@ export default function ExtraPackagesPage({ item, t, me, view = 'list' }: { item
       const next = await bnb.updatePackage(p.id, { status: 'active' })
       setData((l) => l?.map((x) => (x.id === p.id ? next : x)) ?? null)
       setFlash({ text: `${next.name} is now active.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -280,6 +281,7 @@ function PackageFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme
           file,
         ))
       }
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -407,6 +409,7 @@ function SuspendDialog({ t, pkg, onClose, onSaved }: { t: WorkspaceTheme; pkg: E
     try {
       onSaved(await bnb.updatePackage(pkg.id, { status: 'suspended' }))
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {
@@ -455,6 +458,7 @@ function ConfirmDelete({ t, pkg, onClose, onDeleted }: { t: WorkspaceTheme; pkg:
       await bnb.deletePackage(pkg.id)
       onDeleted(pkg.id)
       onClose()
+      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

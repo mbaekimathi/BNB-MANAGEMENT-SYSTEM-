@@ -46,6 +46,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
       const next = await bnb.redeemReferral(r.id)
       setData((l) => l?.map((x) => (x.id === r.id ? next : x)) ?? null)
       setFlash({ text: `${next.voucher_code} redeemed — hand ${next.referrer_name} their ${formatMoney(next.commission)} gift voucher.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -76,6 +77,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
       setData((l) => l?.map((x) => (x.id === edit.id ? next : x)) ?? null)
       setEdit(null)
       setFlash({ text: `${next.voucher_code} updated — it pays ${formatMoney(next.commission)}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setEErr(parseApiError(err).message)
     } finally {

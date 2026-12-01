@@ -149,6 +149,7 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
           : `${b.guest_name} checked out — ${b.room_name} is free.`,
         bad: false,
       })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

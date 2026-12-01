@@ -67,6 +67,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
       setForm(EMPTY_FORM)
       setParams({})
       setFlash({ text: `Expense “${expense.name}” recorded — ${formatMoney(expense.amount)}.`, bad: false })
+      window.location.reload()
     } catch (err) {
       const parsed = parseApiError(err)
       setErrors(parsed.fields)
@@ -82,6 +83,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
     try {
       const next = await bnb.updateExpense(row.id, { payment_status: 'paid' })
       setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -96,6 +98,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
       await bnb.deleteExpense(row.id)
       setData((l) => l?.filter((x) => x.id !== row.id) ?? null)
       setFlash({ text: `Expense “${row.name}” deleted.`, bad: false })
+      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

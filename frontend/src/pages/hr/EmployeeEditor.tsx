@@ -86,6 +86,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
     setMessage('')
     try {
       onSaved(await hr.updateEmployee(u.id, changes, photo))
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)

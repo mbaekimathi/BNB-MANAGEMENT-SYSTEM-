@@ -52,6 +52,7 @@ export function TasksPanel({ t, types, tasks, query, onQuery, onAssign, flash, o
       tasks.setData((l) => l?.map((x) => (x.id === a.id ? next : x)) ?? null)
       types.reload()
       onFlash(`${a.task_type.name} for ${a.employee.full_name} is now ${next.status_label.toLowerCase()}.`)
+      window.location.reload()
     } catch (e) {
       onFlash(parseApiError(e).message, true)
     } finally {
@@ -67,6 +68,7 @@ export function TasksPanel({ t, types, tasks, query, onQuery, onAssign, flash, o
       tasks.setData((l) => l?.filter((x) => x.id !== a.id) ?? null)
       types.reload()
       onFlash(`The ${a.task_type.name.toLowerCase()} task for ${a.employee.full_name} was removed.`)
+      window.location.reload()
     } catch (e) {
       onFlash(parseApiError(e).message, true)
     } finally {
@@ -81,6 +83,7 @@ export function TasksPanel({ t, types, tasks, query, onQuery, onAssign, flash, o
       await hr.deleteTaskType(tt.id)
       types.setData((l) => l?.filter((x) => x.id !== tt.id) ?? null)
       onFlash(`Task type "${tt.name}" was removed.`)
+      window.location.reload()
     } catch (e) {
       onFlash(parseApiError(e).message, true)
     } finally {
@@ -303,6 +306,7 @@ function TaskTypeDialog({ t, type, onClose, onSaved }: {
     try {
       const data = { name: name.trim(), description: description.trim() }
       onSaved(type ? await hr.updateTaskType(type.id, data) : await hr.addTaskType(data), !type)
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -431,6 +435,7 @@ function AssignTaskForm({ t, state, types, team, onClose, onSaved }: {
         note: form.note.trim(),
       }
       onSaved(editing ? await hr.updateTask(editing.id, data) : await hr.addTask(data), !editing)
+      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
