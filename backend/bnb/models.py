@@ -627,6 +627,15 @@ class Referral(models.Model):
     commission = models.DecimalField(
         "agreed voucher amount", max_digits=10, decimal_places=2, null=True, blank=True,
     )
+    # The channel the referrer's commission pays out through — picked at
+    # check-in, cash by default. Every money channel but the pay-later marker.
+    payout_method = models.CharField(
+        "commission payout channel", max_length=10, default="cash",
+        choices=[m for m in BookingPayment.Method.choices if m[0] != BookingPayment.Method.LATER],
+    )
+    # New payments on the client's booking settle the matured commission still
+    # owed — a payout expenses the open till through `payout_method`.
+    auto_payout = models.BooleanField("pay out commission as the client pays", default=False)
     voucher_code = models.CharField("gift voucher code", max_length=12, unique=True, null=True, editable=False)
     redeemed_at = models.DateTimeField(null=True, blank=True)
     redeemed_by = models.ForeignKey(
@@ -702,6 +711,45 @@ class Referral(models.Model):
             return self.Maturity.VOID
         fully = self.paid_amount > 0 and self.matured_commission >= self.full_commission
         return self.Maturity.MATURED if fully else self.Maturity.PARTIAL
+
+    def record_payout(self, amount, session, method=None, created_by=None):
+        """A commission payout to the referrer — logged as a commission expense
+        on the branch's open till, leaving through `method` (the referral's own
+        payout channel when none is named)."""
+        expense = Expense.objects.create(
+            branch=self.branch,
+            session=session,
+            referral=self,
+            category=Expense.Category.COMMISSION,
+            name=f"Referral commission {self.voucher_code} — {self.booking.guest_name}",
+            amount=amount,
+            method=method or self.payout_method or Expense.Method.CASH,
+            supplier_name=self.referrer_name,
+            supplier_phone=self.referrer_phone,
+            created_by=created_by,
+        )
+        Supplier.register(self.branch, expense.supplier_name, expense.supplier_phone)
+        return expense
+
+    def auto_settle(self, created_by=None):
+        """Pay out whatever commission the client's payments have matured and is
+        still owed — runs after a payment lands on the booking, so a voucher left
+        unpaid at check-in settles itself as the client clears the balance. Skips
+        silently when the referral isn't auto-pay, is void, has nothing owing, or
+        the till is closed (the balance stays payable on the Commissions page)."""
+        if not self.auto_payout or self.maturity == self.Maturity.VOID:
+            return None
+        # Maturity reads the booking's payments — a caller mid-flow can hold a
+        # stale prefetch, so recompute on a fresh read for the just-landed
+        # payment to count.
+        self.booking = Booking.objects.get(pk=self.booking_id)
+        outstanding = self.outstanding_commission
+        if outstanding <= 0:
+            return None
+        session = TillSession.objects.filter(branch=self.branch, closed_at__isnull=True).first()
+        if session is None:
+            return None
+        return self.record_payout(outstanding, session, created_by=created_by)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)

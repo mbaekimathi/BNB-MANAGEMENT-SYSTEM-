@@ -261,6 +261,10 @@ export interface Referral {
   referrer_name: string
   referrer_phone: string
   voucher_code: string
+  /** The channel commission payouts leave through — picked at check-in, cash by default. */
+  payout_method: ExpenseMethod
+  /** Client payments auto-settle the matured commission still owed. */
+  auto_payout: boolean
   maturity: ReferralMaturity
   maturity_label: string
   paid: string
@@ -470,6 +474,14 @@ export interface BookingRegister {
   referrer_phone?: string
   /** The agreed gift-voucher amount — null/omitted prices it off the room's commission. */
   referrer_commission?: number | null
+  /** The commission payout at registration — 'paid' settles whatever the client's
+   *  payment matured, 'partial' a named amount; 'not_paid' leaves it to pay out
+   *  automatically as the client settles the balance. */
+  referrer_payout_status?: 'paid' | 'partial' | 'not_paid'
+  /** The channel commission payouts leave through — cash by default. */
+  referrer_payout_method?: ExpenseMethod
+  /** `partial` only — how much of the matured commission pays out now. */
+  referrer_payout_amount?: number | null
   guests: number
   kind: BookingKind
   start: string

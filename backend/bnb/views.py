@@ -551,6 +551,9 @@ class BookingViewSet(
             # bills its listed price unless the desk agrees another.
             booking.rate = None
             booking.save(update_fields=["room", "end", "rate", "updated_at"])
+            # A top-up matures the referral's commission too — pay out what's owed.
+            referral = getattr(booking, "referral", None)
+            payout = referral.auto_settle(created_by=request.user) if referral else None
 
         _clear_prefetch(booking)
         applied = {
@@ -572,6 +575,8 @@ class BookingViewSet(
             applied["kept_nights"] = kept
         if leftover:
             applied["leftover"] = str(leftover)
+        if payout:
+            applied["commission_paid"] = str(payout.amount)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=True, methods=["post"])
@@ -651,8 +656,15 @@ class BookingViewSet(
                     booking.status = Booking.Status.COMPLETED
                     booking.save(update_fields=["status", "updated_at"])
 
+            # A referral's unpaid commission settles itself — the client's
+            # payment pays it out through the referral's payout channel.
+            referral = getattr(booking, "referral", None)
+            payout = referral.auto_settle(created_by=request.user) if referral else None
+
         _clear_prefetch(booking)
         applied = {"amount": str(vd["amount"]), "receipt": payment.receipt_number}
+        if payout:
+            applied["commission_paid"] = str(payout.amount)
         if extra:
             applied["extra_nights"], applied["cost"] = extra, str(cost)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
@@ -705,12 +717,19 @@ class BookingViewSet(
                     method=method, reference=ref or label,
                     prepayment=booking.status == Booking.Status.RESERVED,
                 )
+                # The sale's payment matures the referral's commission too.
+                referral = getattr(booking, "referral", None)
+                payout = referral.auto_settle(created_by=request.user) if referral else None
+            else:
+                payout = None
 
         _clear_prefetch(booking)
         applied = {"name": label, "amount": str(total)}
         if payment:
             applied["paid"] = str(payment.amount)
             applied["receipt"] = payment.receipt_number
+        if payout:
+            applied["commission_paid"] = str(payout.amount)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=False, methods=["get"])
@@ -930,20 +949,10 @@ class ReferralViewSet(
         session = TillSession.objects.filter(branch=referral.branch, closed_at__isnull=True).first()
         if session is None:
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before paying."})
-        expense = Expense.objects.create(
-            branch=referral.branch,
-            session=session,
-            referral=referral,
-            category=Expense.Category.COMMISSION,
-            name=f"Referral commission {referral.voucher_code} — {referral.booking.guest_name}",
-            amount=ser.validated_data["amount"],
-            method=ser.validated_data["method"],
-            supplier_name=referral.referrer_name,
-            supplier_phone=referral.referrer_phone,
-            payment_status=Expense.PaymentStatus.PAID,
-            created_by=request.user,
+        referral.record_payout(
+            ser.validated_data["amount"], session,
+            method=ser.validated_data["method"], created_by=request.user,
         )
-        Supplier.register(referral.branch, expense.supplier_name, expense.supplier_phone)
         return Response(self.get_serializer(referral).data)
 
 

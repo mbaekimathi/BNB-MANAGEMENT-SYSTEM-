@@ -702,6 +702,7 @@ class ReferralSerializer(serializers.ModelSerializer):
             "id", "booking", "guest_name", "guest_phone", "room_name",
             "booking_status", "booking_status_label",
             "referrer_name", "referrer_phone", "voucher_code",
+            "payout_method", "auto_payout",
             "maturity", "maturity_label", "paid", "billed", "commission",
             "matured", "paid_out", "days_total", "days_matured", "commission_override",
             "redeemed_at", "redeemed_by_name", "created_at",
@@ -864,6 +865,20 @@ class BookingSerializer(serializers.ModelSerializer):
     referrer_commission = serializers.DecimalField(
         write_only=True, required=False, allow_null=True, max_digits=10, decimal_places=2
     )
+    # The check-in's commission payout choice — 'paid' hands over whatever the
+    # client's payment already matured, 'partial' a named amount, 'not_paid'
+    # leaves it to settle automatically as the client pays. `method` is the
+    # channel payouts leave through (cash by default) — it stays on the
+    # referral and auto-payouts reuse it.
+    referrer_payout_status = serializers.ChoiceField(
+        write_only=True, required=False, choices=["paid", "partial", "not_paid"]
+    )
+    referrer_payout_method = serializers.ChoiceField(
+        write_only=True, required=False, choices=Expense.Method.choices
+    )
+    referrer_payout_amount = serializers.DecimalField(
+        write_only=True, required=False, allow_null=True, max_digits=10, decimal_places=2
+    )
     referral = ReferralSerializer(read_only=True)
     vouchers = VoucherSerializer(many=True, read_only=True)
 
@@ -876,7 +891,9 @@ class BookingSerializer(serializers.ModelSerializer):
             "guest_nationality", "guests", "guest_notes", "companions", "payments", "packages",
             "kind", "kind_label", "status", "status_label",
             "start", "end", "nights", "deposit", "tax_reference", "rate", "bill", "tax", "paid", "balance",
-            "referrer_name", "referrer_phone", "referrer_commission", "referral", "vouchers",
+            "referrer_name", "referrer_phone", "referrer_commission",
+            "referrer_payout_status", "referrer_payout_method", "referrer_payout_amount",
+            "referral", "vouchers",
             "created_by_name", "created_at",
         ]
         read_only_fields = ["id", "created_at"]
@@ -1134,6 +1151,35 @@ class BookingSerializer(serializers.ModelSerializer):
             ))
         BookingPackage.objects.bulk_create(rows)
 
+    @staticmethod
+    def _settle_payout(referral, status, amount, created_by=None):
+        """The check-in's commission payout choice — 'paid' hands over everything
+        the client's payment already matured, 'partial' a named amount, 'not_paid'
+        leaves it to auto-pay as the client settles the rest. Paying out needs an
+        open till, like every other movement of money."""
+        if not status or status == "not_paid":
+            return
+        session = TillSession.objects.filter(branch=referral.branch, closed_at__isnull=True).first()
+        if session is None:
+            raise serializers.ValidationError(
+                {"detail": "The till is closed — the commission can't be paid out now."}
+            )
+        matured = referral.matured_commission
+        if status == "paid":
+            if matured <= 0:
+                raise serializers.ValidationError(
+                    {"referrer_payout_status": "Nothing has matured — the client hasn't paid yet."}
+                )
+            referral.record_payout(matured, session, created_by=created_by)
+            return
+        if amount is None or amount <= 0:
+            raise serializers.ValidationError({"referrer_payout_amount": "Enter the amount to pay out."})
+        if amount > matured:
+            raise serializers.ValidationError(
+                {"referrer_payout_amount": f"Only {matured} has matured — the client hasn't paid more yet."}
+            )
+        referral.record_payout(amount, session, created_by=created_by)
+
     def create(self, validated_data):
         companions = validated_data.pop("companions", [])
         payments = validated_data.pop("payments", [])
@@ -1141,6 +1187,9 @@ class BookingSerializer(serializers.ModelSerializer):
         ref_name = validated_data.pop("referrer_name", "")
         ref_phone = validated_data.pop("referrer_phone", "")
         ref_commission = validated_data.pop("referrer_commission", None)
+        ref_payout_status = validated_data.pop("referrer_payout_status", None)
+        ref_payout_method = validated_data.pop("referrer_payout_method", None)
+        ref_payout_amount = validated_data.pop("referrer_payout_amount", None)
         with transaction.atomic():
             # Lock the booked rooms, then re-check overlaps — two concurrent creates
             # otherwise both pass validate() and double-book the room.
@@ -1172,11 +1221,15 @@ class BookingSerializer(serializers.ModelSerializer):
             self._save_payments(booking, people, payments)
             self._save_packages(booking, people, packages)
             if ref_name or ref_phone:
-                Referral.objects.create(
+                referral = Referral.objects.create(
                     branch=booking.branch, booking=booking,
                     referrer_name=ref_name, referrer_phone=ref_phone,
                     commission=ref_commission,
+                    payout_method=ref_payout_method or Expense.Method.CASH,
+                    # Later payments settle what's still owed automatically.
+                    auto_payout=True,
                 )
+                self._settle_payout(referral, ref_payout_status, ref_payout_amount)
         return booking
 
     def update(self, instance, validated_data):
@@ -1187,6 +1240,9 @@ class BookingSerializer(serializers.ModelSerializer):
         ref_phone = validated_data.pop("referrer_phone", None)
         ref_commission_sent = "referrer_commission" in validated_data
         ref_commission = validated_data.pop("referrer_commission", None)
+        ref_payout_status = validated_data.pop("referrer_payout_status", None)
+        ref_payout_method = validated_data.pop("referrer_payout_method", None)
+        ref_payout_amount = validated_data.pop("referrer_payout_amount", None)
         for key, value in validated_data.items():
             setattr(instance, key, value)
         # Companion dicts, or the booking's existing companions as dict-shaped rows.
@@ -1206,6 +1262,8 @@ class BookingSerializer(serializers.ModelSerializer):
                 defaults = {"branch": instance.branch, "referrer_name": ref_name or "", "referrer_phone": ref_phone or ""}
                 if ref_commission_sent:
                     defaults["commission"] = ref_commission
+                if ref_payout_method:
+                    defaults["payout_method"] = ref_payout_method
                 Referral.objects.update_or_create(booking=instance, defaults=defaults)
             # When companions or payments are sent, the whole list is replaced — payment
             # guests map onto the party that results (new or existing).
@@ -1222,6 +1280,15 @@ class BookingSerializer(serializers.ModelSerializer):
                 )
                 self._save_payments(instance, people, payments or [])
                 self._save_packages(instance, people, packages or [])
+            # A payout choice sent with the edit settles against whatever the
+            # client's payments matured; rewritten payments otherwise settle
+            # themselves through the referral's auto-pay.
+            referral = Referral.objects.filter(booking=instance).first()
+            if referral and (ref_payout_status or payments is not None):
+                if ref_payout_status:
+                    self._settle_payout(referral, ref_payout_status, ref_payout_amount)
+                else:
+                    referral.auto_settle()
         _clear_prefetch(instance)
         return instance
 

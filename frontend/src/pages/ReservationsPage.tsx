@@ -10,7 +10,7 @@ import { PayState } from './GuestsInHousePage'
 import { printReceipt, type ReceiptLine } from './receiptDoc'
 import { clientPath } from '../lib/roles'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, dayRestHours, PAYMENT_METHODS, stayLength, type Booking, type BookingStatus, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room } from '../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, dayRestHours, PAYMENT_METHODS, stayLength, type Booking, type BookingStatus, type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room } from '../lib/bnb'
 import { localDigits, phoneComplete } from '../lib/countries'
 import { formatMoney, useApi } from '../lib/hr'
 import { useNow } from '../lib/time'
@@ -752,6 +752,7 @@ const blank = {
   guest_id_type: 'national_id' as GuestIdType, guest_id_number: '',
   guest_nationality: 'Kenya', guest_notes: '',
   ref_name: '', ref_phone: '', ref_commission: '',
+  ref_payout_status: '', ref_payout_method: 'cash', ref_payout_amount: '',
   guests: '1', room: '',
   start: localDT(new Date()), days: '1', hours: '3',
 }
@@ -1209,6 +1210,34 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   }
   const payOk = payers.every((p) => payRowOk(p.gi, dueFor(p)))
 
+  // Money actually collected now — the reservation's prepayment, or the check-in
+  // rows summed (pay-later marks nothing). It drives how much of the referral's
+  // commission can pay out on the spot.
+  const paidNow = mode === 'reserve'
+    ? (preRow.method && Number(preRow.amount) > 0 ? Number(preRow.amount) : 0)
+    : payers.reduce((n, p) => {
+        const r = payRow(p.gi, dueFor(p))
+        return r.method === 'later' || !r.amount.trim() ? n : n + (Number(r.amount) || 0)
+      }, 0)
+  // The voucher's full value and the share the collected money matures — an
+  // agreed amount matures in full on any payment, the automatic room
+  // commission proportionally to the bill's coverage.
+  const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
+  const refSet = form.ref_commission.trim() !== ''
+  const refFull = refSet ? (Number(form.ref_commission) || 0) : refAuto
+  const refMatured = refFull <= 0 ? 0
+    : refSet ? (paidNow > 0 ? refFull : 0)
+    : billTotal > 0 ? refFull * Math.min(paidNow / billTotal, 1) : 0
+  // The commission payout — 'paid' needs the whole bill settled; a part-payment
+  // pays the matured share; nothing collected stays not-paid and pays out
+  // automatically once the client pays.
+  const refStatus: 'paid' | 'partial' | 'not_paid' =
+    paidNow <= 0 || refFull <= 0 ? 'not_paid'
+      : paidNow < billTotal ? (form.ref_payout_status === 'not_paid' ? 'not_paid' : 'partial')
+      : (form.ref_payout_status || 'paid') as 'paid' | 'partial' | 'not_paid'
+  /** The amount a 'partial' payout hands over — defaults to what's matured. */
+  const refPayAmount = form.ref_payout_amount.trim() === '' ? refMatured : (Number(form.ref_payout_amount) || 0)
+
   // Extra details read as filled once anything is captured — the Kenya
   // default alone doesn't count. `extraErrors` flags the chip instead.
   const extras = !!(form.guest_email || form.guest_id_number || form.guest_notes || (form.guest_nationality && form.guest_nationality !== 'Kenya'))
@@ -1283,6 +1312,14 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         referrer_phone: form.ref_phone.trim(),
         // Blank keeps the voucher on the room's automatic commission pricing.
         referrer_commission: form.ref_commission.trim() === '' ? null : Number(form.ref_commission),
+        // The commission payout picked in the referral popup — 'paid'/'partial'
+        // settles out of the client's payment now; 'not_paid' (or an unsettled
+        // rest) pays out automatically as the client pays.
+        ...(hasRef ? {
+          referrer_payout_status: refStatus,
+          referrer_payout_method: (form.ref_payout_method || 'cash') as ExpenseMethod,
+          referrer_payout_amount: refStatus === 'partial' ? refPayAmount : null,
+        } : {}),
         // Package picks travel with the booking — the same party-position key
         // payments use, so each package lands on the right guest's bill.
         packages: Object.entries(picked).flatMap(([gi, ids]) =>
@@ -1684,17 +1721,18 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   /** Referral popup — opened by the 'Add who referred them' chip on card 3. */
   const refDialog = () => {
     if (!refOpen) return null
-    // The voucher's automatic price — the picked room's commission for every
-    // billed day (a day rest counts as one). A typed amount overrides it.
-    const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
-    const refSet = form.ref_commission.trim() !== ''
+    const payoutOpts: { v: 'not_paid' | 'partial' | 'paid'; label: string }[] = [
+      { v: 'not_paid', label: 'Not paid' },
+      { v: 'partial', label: 'Partial' },
+      { v: 'paid', label: 'Paid (full)' },
+    ]
     return (
       <Popup
         key="ref" t={t} icon={Gift} title="Who referred them?"
         sub="Not the guest — they earn a gift voucher once this client pays."
         onClose={() => setRefOpen(false)}
         foot={hasRef ? (
-          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission') }}>
+          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); put('ref_payout_status', ''); put('ref_payout_method', 'cash'); put('ref_payout_amount', ''); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission'); clearErr('referrer_payout_status'); clearErr('referrer_payout_method'); clearErr('referrer_payout_amount') }}>
             <X className="size-3.5" /> Clear
           </Button>
         ) : undefined}
@@ -1726,6 +1764,58 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             )}
           </p>
         </div>
+        {hasRef && refFull > 0 && (
+          <div className="space-y-3">
+            <p className={`text-[11px] font-medium ${t.muted}`}>
+              Commission payout — paid out of the client's payment, logged as a commission expense on the open till.
+            </p>
+            <div className={`grid grid-cols-3 gap-1 p-1 ${t.radius} ${t.chip}`}>
+              {payoutOpts.map(({ v, label }) => {
+                const sel = refStatus === v
+                // Paying needs money collected — 'paid' needs the bill settled
+                // in full, 'partial' needs at least something paid.
+                const locked = (v === 'paid' && paidNow < billTotal) || (v === 'partial' && paidNow <= 0)
+                return (
+                  <button
+                    key={v} type="button" disabled={locked}
+                    onClick={() => { put('ref_payout_status', v); clearErr('referrer_payout_status'); clearErr('referrer_payout_amount') }}
+                    className={`h-8 text-xs font-semibold transition disabled:opacity-35 ${t.radius} ${sel ? 'bg-teal-500/15 text-teal-600 ring-1 ring-teal-500/40 dark:text-teal-300' : t.muted}`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {refStatus === 'partial' && (
+                <Input
+                  t={t} label="Pay out now" type="number" min={0} step="0.01"
+                  value={form.ref_payout_amount || refMatured.toFixed(2)}
+                  onChange={(e) => { put('ref_payout_amount', e.target.value); clearErr('referrer_payout_amount') }}
+                  error={errors.referrer_payout_amount} placeholder={refMatured.toFixed(2)}
+                />
+              )}
+              <Select
+                t={t} label="Payout method" value={form.ref_payout_method || 'cash'}
+                onChange={(e) => { put('ref_payout_method', e.target.value); clearErr('referrer_payout_method') }}
+                error={errors.referrer_payout_method}
+              >
+                {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </Select>
+            </div>
+            <p className={`text-[11px] leading-snug ${t.muted}`}>
+              {refStatus === 'paid' ? (
+                <>Pays the referrer <b className="text-slate-700 dark:text-slate-200">{formatMoney(refMatured)}</b> now — the voucher's full value, out of what the client paid.</>
+              ) : refStatus === 'partial' ? (
+                <>Pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(refPayAmount)}</b> of the {formatMoney(refMatured)} matured now — the rest pays out automatically as {form.guest_name.trim() || 'the client'} settles the balance.</>
+              ) : paidNow <= 0 ? (
+                <>The client hasn't paid{dayRest || days === 1 ? ' for today' : ''} yet — the commission stays unpaid and pays out automatically once they pay.</>
+              ) : (
+                <>Nothing pays out now — the {formatMoney(refMatured)} matured pays out automatically as {form.guest_name.trim() || 'the client'} settles.</>
+              )}
+            </p>
+          </div>
+        )}
         {refMatch && (
           <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
             <BadgeCheck className="size-3.5" /> Registered client · {refMatch.name}
@@ -2199,7 +2289,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           {addBtn(
             'Add who referred them', hasRef ? `Referred by ${form.ref_name.trim() || form.ref_phone.trim()}` : null,
             Gift, () => setRefOpen(true),
-            { amber: true, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission) },
+            { amber: true, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
           )}
         </section>
       )}
@@ -2319,6 +2409,12 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       }
       const refCommission = form.ref_commission.trim()
       if (refCommission && !(Number(refCommission) >= 0)) errs.referrer_commission = 'Enter a valid amount.'
+      // A partial commission payout pays a named slice of what the client's
+      // payment matured — never more than that.
+      if (hasRef && refStatus === 'partial') {
+        if (!(refPayAmount > 0)) errs.referrer_payout_amount = 'Enter the amount to pay out.'
+        else if (refPayAmount > refMatured) errs.referrer_payout_amount = `Only ${formatMoney(refMatured)} has matured — the client hasn't paid more yet.`
+      }
     }
     setErrors((prev) => ({ ...Object.fromEntries(Object.entries(prev).filter(([k]) => !cardField(i, k))), ...errs }))
     return !Object.keys(errs).length
