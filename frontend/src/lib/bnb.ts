@@ -900,10 +900,24 @@ export interface TillDrawing {
   created_at: string
 }
 
+/** Spend that left through a till session — an expense, a commission payout
+ *  or a paid stock buy. `method` is the channel it left through. */
+export interface TillSpend {
+  id: number
+  kind: string
+  name: string
+  amount: string
+  method: PaymentMethod
+  method_label: string | null
+  supplier_name: string
+  created_by_name: string | null
+  created_at: string
+}
+
 /** One till session — opened with cash, M-Pesa and card floats, closed with
  *  each channel's counted total. `*_in` is that channel's booking payments
- *  received in the window; `expected*` = float + in − channel drawings;
- *  `over_short*` = counted − expected. */
+ *  received in the window; `expected*` = float + in − channel drawings −
+ *  channel spending; `over_short*` = counted − expected. */
 export interface TillSession {
   id: number
   branch: number
@@ -924,11 +938,21 @@ export interface TillSession {
   closing_card: string | null
   closing_note: string
   drawings: TillDrawing[]
+  /** Paid expenses, payouts and stock buys that left through the till. */
+  spend: TillSpend[]
   /** All drawings combined, then each channel on its own. */
   drawings_total: string
   drawings_cash: string
   drawings_mpesa: string
   drawings_card: string
+  /** Paid expenses that left the till — per channel (channel-less expenses
+   *  and payouts drew from the cash drawer) plus the till total; `stock_out`
+   *  is paid stock purchases, always drawn from the cash drawer. */
+  expenses_total: string
+  expenses_cash: string
+  expenses_mpesa: string
+  expenses_card: string
+  stock_out: string
   /** Payments received during the session per channel, and how many there were. */
   cash_in: string
   cash_in_count: number

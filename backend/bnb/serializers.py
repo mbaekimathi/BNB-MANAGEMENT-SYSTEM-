@@ -1754,10 +1754,45 @@ class TillDrawingSerializer(serializers.ModelSerializer):
         return value.strip()
 
 
+class TillSpendSerializer(serializers.Serializer):
+    """Spend that left through a till session — an expense or payout with its
+    channel (blank means it drew from the cash drawer), or a paid stock buy.
+    Shared shape so expenses and stock purchases can list in one ledger."""
+
+    id = serializers.IntegerField()
+    name = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
+    kind = serializers.SerializerMethodField()
+    method = serializers.SerializerMethodField()
+    method_label = serializers.SerializerMethodField()
+    supplier_name = serializers.CharField()
+    created_by_name = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField()
+
+    def get_name(self, obj):
+        return f"{obj.item} × {obj.quantity}" if isinstance(obj, StockPurchase) else obj.name
+
+    def get_amount(self, obj):
+        return obj.unit_price * obj.quantity if isinstance(obj, StockPurchase) else obj.amount
+
+    def get_kind(self, obj):
+        return "Stock purchase" if isinstance(obj, StockPurchase) else obj.get_category_display()
+
+    def get_method(self, obj):
+        # Stock buys always draw from the cash drawer — no channel recorded.
+        return getattr(obj, "method", None) or Expense.Method.CASH
+
+    def get_method_label(self, obj):
+        return dict(Expense.Method.choices).get(self.get_method(obj))
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_full_name() if obj.created_by else None
+
+
 class TillSessionSerializer(serializers.ModelSerializer):
     """A till session with its report computed: payments taken per channel in
-    the session window, drawings out, expected channel totals and the
-    over/short against each counted close."""
+    the session window, drawings and paid spending out, expected channel
+    totals and the over/short against each counted close."""
 
     branch = serializers.PrimaryKeyRelatedField(
         queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
@@ -1768,10 +1803,16 @@ class TillSessionSerializer(serializers.ModelSerializer):
     opened_by_name = serializers.CharField(source="opened_by.get_full_name", read_only=True, default=None)
     closed_by_name = serializers.CharField(source="closed_by.get_full_name", read_only=True, default=None)
     drawings = TillDrawingSerializer(many=True, read_only=True)
+    spend = serializers.SerializerMethodField()
     drawings_total = serializers.SerializerMethodField()
     drawings_cash = serializers.SerializerMethodField()
     drawings_mpesa = serializers.SerializerMethodField()
     drawings_card = serializers.SerializerMethodField()
+    expenses_total = serializers.SerializerMethodField()
+    expenses_cash = serializers.SerializerMethodField()
+    expenses_mpesa = serializers.SerializerMethodField()
+    expenses_card = serializers.SerializerMethodField()
+    stock_out = serializers.SerializerMethodField()
     cash_in = serializers.SerializerMethodField()
     cash_in_count = serializers.SerializerMethodField()
     mpesa_in = serializers.SerializerMethodField()
@@ -1791,7 +1832,8 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "id", "branch", "branch_name", "status",
             "opened_by", "opened_by_name", "opened_at", "opening_float", "opening_mpesa", "opening_card", "note",
             "closed_by_name", "closed_at", "closing_count", "closing_mpesa", "closing_card", "closing_note",
-            "drawings", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
+            "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
+            "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
             "expected", "expected_mpesa", "expected_card",
             "over_short", "over_short_mpesa", "over_short_card",
@@ -1828,6 +1870,60 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def get_drawings_card(self, obj):
         return str(self._drawings_channel(obj, TillDrawing.Method.VISA))
 
+    def _paid_expenses(self, obj):
+        """Paid expenses registered inside this session — pending bills haven't
+        left the drawer yet, so only the paid rows count against the till."""
+        return [e for e in obj.expenses.all() if e.payment_status == Expense.PaymentStatus.PAID]
+
+    def _expenses_channel(self, obj, *methods):
+        """Paid expenses that left through one channel — an expense with no
+        channel recorded was drawn from the cash drawer; bank/other payouts
+        never passed through the till at all."""
+        return sum(
+            (e.amount for e in self._paid_expenses(obj) if e.method in methods),
+            Decimal(0),
+        )
+
+    def get_expenses_cash(self, obj):
+        return str(self._expenses_channel(obj, None, Expense.Method.CASH))
+
+    def get_expenses_mpesa(self, obj):
+        return str(self._expenses_channel(obj, Expense.Method.MPESA))
+
+    def get_expenses_card(self, obj):
+        return str(self._expenses_channel(obj, Expense.Method.VISA))
+
+    def get_expenses_total(self, obj):
+        """Only spend that left through a till channel — bank/other payouts
+        never touched the drawer or the mobile/card floats."""
+        return str(
+            self._expenses_channel(obj, None, Expense.Method.CASH)
+            + self._expenses_channel(obj, Expense.Method.MPESA)
+            + self._expenses_channel(obj, Expense.Method.VISA)
+        )
+
+    def get_stock_out(self, obj):
+        """Paid stock buys draw from the cash drawer — no channel is recorded."""
+        return str(sum(
+            (p.unit_price * p.quantity for p in obj.stock_purchases.all()
+             if p.payment_status == StockPurchase.PaymentStatus.PAID),
+            Decimal(0),
+        ))
+
+    def get_spend(self, obj):
+        """Everything paid out of the till — expenses, payouts and stock buys,
+        oldest first. Only till-channel spend lists (bank/other payouts went
+        around the till, so they don't appear)."""
+        rows = [
+            e for e in self._paid_expenses(obj)
+            if e.method in (None, Expense.Method.CASH, Expense.Method.MPESA, Expense.Method.VISA)
+        ] + [
+            p for p in obj.stock_purchases.all()
+            if p.payment_status == StockPurchase.PaymentStatus.PAID
+        ]
+        rows.sort(key=lambda r: r.created_at)
+        return TillSpendSerializer(rows, many=True).data
+
     def _channel_total(self, obj, channel, method):
         """One channel's payments-in total. The list queryset annotates the
         `_cash_in`/`_mpesa_in`/`_card_in` subqueries — instances built outside
@@ -1862,14 +1958,19 @@ class TillSessionSerializer(serializers.ModelSerializer):
         return self._channel_count(obj, "card", BookingPayment.Method.VISA)
 
     def _expected(self, obj):
-        """The drawer only holds cash — M-Pesa/card drawings don't touch it."""
-        return obj.opening_float + self._channel_total(obj, "cash", BookingPayment.Method.CASH) - Decimal(self.get_drawings_cash(obj))
+        """The drawer only holds cash — M-Pesa/card spending doesn't touch it.
+        Channel-less expenses and paid stock buys all drew from the drawer."""
+        return (obj.opening_float + self._channel_total(obj, "cash", BookingPayment.Method.CASH)
+                - Decimal(self.get_drawings_cash(obj))
+                - Decimal(self.get_expenses_cash(obj)) - Decimal(self.get_stock_out(obj)))
 
     def _expected_mpesa(self, obj):
-        return obj.opening_mpesa + self._channel_total(obj, "mpesa", BookingPayment.Method.MPESA) - Decimal(self.get_drawings_mpesa(obj))
+        return (obj.opening_mpesa + self._channel_total(obj, "mpesa", BookingPayment.Method.MPESA)
+                - Decimal(self.get_drawings_mpesa(obj)) - Decimal(self.get_expenses_mpesa(obj)))
 
     def _expected_card(self, obj):
-        return obj.opening_card + self._channel_total(obj, "card", BookingPayment.Method.VISA) - Decimal(self.get_drawings_card(obj))
+        return (obj.opening_card + self._channel_total(obj, "card", BookingPayment.Method.VISA)
+                - Decimal(self.get_drawings_card(obj)) - Decimal(self.get_expenses_card(obj)))
 
     def get_expected(self, obj):
         return str(self._expected(obj))

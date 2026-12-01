@@ -1132,7 +1132,7 @@ class TillViewSet(
             )
         qs = (
             TillSession.objects.select_related("branch", "opened_by", "closed_by")
-            .prefetch_related("drawings__created_by")
+            .prefetch_related("drawings__created_by", "expenses", "stock_purchases")
             .annotate(**channel_sub)
         )
         if user.role in BNB_ROLES:

@@ -123,7 +123,7 @@ export default function Counter({ t, me }: AccountPageProps) {
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <Stat t={t} i={0} icon={Wallet} label="Opening" value={formatMoney(Number(current.opening_float) + Number(current.opening_mpesa) + Number(current.opening_card))} hint="cash + M-Pesa + Visa" />
                 <Stat t={t} i={1} icon={ArrowUpFromLine} label="Received" value={formatMoney(Number(current.cash_in) + Number(current.mpesa_in) + Number(current.card_in))} hint={`${current.cash_in_count + current.mpesa_in_count + current.card_in_count} ${current.cash_in_count + current.mpesa_in_count + current.card_in_count === 1 ? 'payment' : 'payments'} on bookings`} />
-                <Stat t={t} i={2} icon={ArrowDownToLine} label="Drawings out" value={formatMoney(current.drawings_total)} hint={`${current.drawings.length} ${current.drawings.length === 1 ? 'drawing' : 'drawings'}`} />
+                <Stat t={t} i={2} icon={ArrowDownToLine} label="Money out" value={formatMoney(Number(current.drawings_total) + Number(current.expenses_total) + Number(current.stock_out))} hint={`${current.drawings.length} ${current.drawings.length === 1 ? 'drawing' : 'drawings'} + expenses & stock`} />
                 <Stat t={t} i={3} icon={Scale} label="Expected" value={formatMoney(Number(current.expected) + Number(current.expected_mpesa) + Number(current.expected_card))} hint="across all channels" />
               </div>
               <TillReport t={t} s={current} title="Your current till" />
@@ -190,6 +190,11 @@ function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?
       label: 'Drawings',
       hint: `${s.drawings.length} ${s.drawings.length === 1 ? 'drawing' : 'drawings'}`,
       mpesa: Number(s.drawings_mpesa), cash: Number(s.drawings_cash), visa: Number(s.drawings_card), sign: 'out',
+    },
+    {
+      label: 'Expenses & stock',
+      hint: 'paid spend & payouts out of the till',
+      mpesa: Number(s.expenses_mpesa), cash: Number(s.expenses_cash) + Number(s.stock_out), visa: Number(s.expenses_card), sign: 'out',
     },
     {
       label: 'Expected',
@@ -272,6 +277,18 @@ function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?
           ))}
         </ul>
       )}
+      {s.spend.length > 0 && (
+        <ul className="mt-2 divide-y divide-slate-900/5 border-t border-slate-900/10 dark:divide-white/5 dark:border-white/10">
+          {s.spend.map((e) => (
+            <li key={`${e.kind}-${e.id}`} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+              <span className={`min-w-0 truncate ${t.muted}`}>
+                {fmtT(e.created_at)} · {e.kind} · {e.name}{e.supplier_name ? ` — ${e.supplier_name}` : ''}{e.created_by_name ? ` (${e.created_by_name})` : ''}
+              </span>
+              <span className="shrink-0 font-medium text-rose-600 dark:text-rose-300">−{formatMoney(e.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {s.closing_note && (
         <p className={`px-3 py-2 text-xs ${t.muted}`}>Closing note — “{s.closing_note}”</p>
       )}
@@ -297,7 +314,7 @@ function HistoryRow({ t, s, i, open, onToggle }: { t: WorkspaceTheme; s: TillSes
             {fmtDT(s.opened_at)} <span className={`font-normal ${t.muted}`}>→ {s.closed_at ? fmtDT(s.closed_at) : '—'}</span>
           </p>
           <p className={`truncate text-xs ${t.muted}`}>
-            float {formatMoney(s.opening_float)} · mpesa {formatMoney(s.opening_mpesa)} · card {formatMoney(s.opening_card)} · cash in {formatMoney(s.cash_in)} · out {formatMoney(s.drawings_total)}
+            float {formatMoney(s.opening_float)} · mpesa {formatMoney(s.opening_mpesa)} · card {formatMoney(s.opening_card)} · cash in {formatMoney(s.cash_in)} · out {formatMoney(Number(s.drawings_total) + Number(s.expenses_total) + Number(s.stock_out))}
             {s.closed_by_name ? ` · closed by ${s.closed_by_name}` : ''}
           </p>
         </div>
