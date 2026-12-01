@@ -21,12 +21,13 @@ export interface CheckinPayState {
   method: PaymentMethod | ''
   amount: string
   reference: string
+  note: string
   paid_at: string
 }
 
 /** The payment row defaults to settling the whole balance now. */
 export const blankCheckinPay = (due: number): CheckinPayState => ({
-  method: '', amount: due > 0 ? String(due) : '', reference: '', paid_at: localDT(new Date()),
+  method: '', amount: due > 0 ? String(due) : '', reference: '', note: '', paid_at: localDT(new Date()),
 })
 
 /** The check-in request a filled pay state builds — `null` when the state
@@ -35,13 +36,13 @@ export const blankCheckinPay = (due: number): CheckinPayState => ({
  *  just the marker — it carries no money. */
 export function checkinPayRequest(pay: CheckinPayState): CheckinRequest | null {
   if (!pay.method) return null
-  if (pay.method === 'later') return { method: 'later' }
+  if (pay.method === 'later') return { method: 'later', note: pay.note.trim() }
   const amount = Number(pay.amount)
   if (!(amount > 0)) return null
   const reference = pay.reference.trim()
   if (needsRef(pay.method) && !reference) return null
   return {
-    amount, method: pay.method, reference,
+    amount, method: pay.method, reference, note: pay.note.trim(),
     paid_at: pay.paid_at ? new Date(pay.paid_at).toISOString() : null,
   }
 }
@@ -108,6 +109,11 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
               />
             </>
           )}
+          <Input
+            t={t} label="Note (optional)"
+            value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })}
+            placeholder="e.g. paid through a relative" autoComplete="off" maxLength={200}
+          />
         </div>
       ) : (
         <p className={`flex items-center gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>

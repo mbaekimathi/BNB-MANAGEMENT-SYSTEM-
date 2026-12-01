@@ -11,7 +11,7 @@ from rest_framework import serializers
 
 from accounts.models import User, six_digit_code
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
 from .permissions import TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -29,21 +29,6 @@ def _phone_tail(value):
 def _valid_phone(value):
     digits = value.lstrip("+").replace(" ", "").replace("-", "")
     return digits.isdigit() and 9 <= len(digits) <= 15
-
-
-def _client_key_of(name="", phone="", email="", id_number=""):
-    """The rollup key a guest maps to — mirrors `clientKey` in the app and the
-    clients view's `_client_key`: ID number, then phone digits, email, name."""
-    idn = (id_number or "").strip().lower().replace("/", "_")
-    if idn:
-        return f"id:{idn}"
-    ph = re.sub(r"\D", "", phone or "")
-    if ph:
-        return f"ph:{ph}"
-    em = (email or "").strip().lower().replace("/", "_")
-    if em:
-        return f"em:{em}"
-    return f"nm:{(name or '').strip().lower().replace('/', '_')}"
 
 
 def _normalize_phone(value):
@@ -64,12 +49,14 @@ def _normalize_phone(value):
 
 
 def _clear_prefetch(instance):
-    """Drop an instance's cached prefetched relations. Nested rows replaced inside
-    create/update leave stale objects in the cache, which then leaks into the
-    serialized response."""
+    """Drop an instance's cached prefetched relations and memoized totals.
+    Nested rows replaced inside create/update leave stale objects in the
+    cache, which then leaks into the serialized response."""
     cache = getattr(instance, "_prefetched_objects_cache", None)
     if cache is not None:
         cache.clear()
+    for key in getattr(instance, "DERIVED_MEMO", ()):
+        instance.__dict__.pop(key, None)
 
 
 def _room_clash(room, start, end, exclude=None):
@@ -110,6 +97,260 @@ def _lock_rooms(room_ids):
     on the rooms instead of racing past each other's overlap checks."""
     if room_ids:
         list(Room.objects.select_for_update().filter(pk__in=room_ids).order_by("pk"))
+
+
+# ---- read-path dict builders ------------------------------------------------
+# DRF's per-field machinery — source traversal plus an `inspect.signature` call
+# on every callable attribute — costs ~2 ms per row on the nested booking
+# shape, ~1 s of pure CPU inside a 500-row list response that Python threads
+# can't parallelise. These builders emit identical output without it; the
+# serializer field declarations above stay the contract for writes and docs.
+
+
+def _iso(dt):
+    """DRF's ISO-8601 datetime output — aware values land in local time, UTC reads 'Z'."""
+    if dt is None:
+        return None
+    out = timezone.localtime(dt).isoformat()
+    return out[:-6] + "Z" if out.endswith("+00:00") else out
+
+
+def _dec(value):
+    """DRF's DecimalField(decimal_places=2) output — a quantized plain string."""
+    return None if value is None else format(value.quantize(Decimal("0.01")), "f")
+
+
+def _guest_dict(g):
+    """BookingGuestSerializer's read shape."""
+    return {
+        "id": g.pk, "name": g.name, "phone": g.phone, "email": g.email,
+        "id_type": g.id_type, "id_type_label": g.get_id_type_display(),
+        "id_number": g.id_number, "nationality": g.nationality, "notes": g.notes,
+        "room": g.room_id, "room_name": g.room.name if g.room_id else None,
+        "start": _iso(g.start), "end": _iso(g.end), "rate": _dec(g.rate),
+    }
+
+
+def _payment_dict(p):
+    """BookingPaymentSerializer's read shape (write-only `guest` omitted)."""
+    return {
+        "id": p.pk, "companion": p.companion_id,
+        "payer": p.companion.name if p.companion_id else p.booking.guest_name,
+        "amount": _dec(p.amount), "method": p.method,
+        "method_label": p.get_method_display(), "receipt_number": p.receipt_number,
+        "reference": p.reference, "note": p.note, "paid_at": _iso(p.paid_at),
+        "prepayment": p.prepayment, "created_at": _iso(p.created_at),
+    }
+
+
+def _package_dict(p):
+    """BookingPackageSerializer's read shape (write-only `guest` omitted)."""
+    return {
+        "id": p.pk, "package": p.package_id,
+        "payer": p.companion.name if p.companion_id else p.booking.guest_name,
+        "name": p.name, "amount": _dec(p.amount), "created_at": _iso(p.created_at),
+    }
+
+
+def _voucher_dict(v):
+    """VoucherSerializer's read shape."""
+    return {
+        "id": v.pk, "code": v.code, "kind": v.kind, "kind_label": v.get_kind_display(),
+        "amount": _dec(v.amount), "redeemed_at": _iso(v.redeemed_at),
+        "redeemed_booking": v.redeemed_booking_id, "created_at": _iso(v.created_at),
+    }
+
+
+def _referral_dict(r):
+    """ReferralSerializer's read shape."""
+    b = r.booking
+    return {
+        "id": r.pk, "booking": r.booking_id,
+        "guest_name": b.guest_name, "guest_phone": b.guest_phone,
+        "room_name": b.room.name if b.room_id else None,
+        "booking_status": b.status, "booking_status_label": b.get_status_display(),
+        "referrer_name": r.referrer_name, "referrer_phone": r.referrer_phone,
+        "note": r.note,
+        "voucher_code": r.voucher_code,
+        "payout_method": r.payout_method, "auto_payout": r.auto_payout,
+        "maturity": str(r.maturity), "maturity_label": Referral.Maturity(r.maturity).label,
+        "paid": str(r.paid_amount), "billed": str(b.bill_total),
+        "commission": str(r.full_commission), "matured": str(r.matured_commission),
+        "paid_out": str(r.paid_out),
+        "days_total": b.billed_nights, "days_matured": str(r.days_matured),
+        "commission_override": _dec(r.commission),
+        "redeemed_at": _iso(r.redeemed_at),
+        "redeemed_by_name": r.redeemed_by.get_full_name() if r.redeemed_by_id else None,
+        "created_at": _iso(r.created_at),
+    }
+
+
+def _drawing_dict(d):
+    """TillDrawingSerializer's read shape."""
+    return {
+        "id": d.pk, "method": d.method, "amount": _dec(d.amount),
+        "reason": d.reason, "given_to": d.given_to,
+        "created_by_name": d.created_by.get_full_name() if d.created_by_id else None,
+        "created_at": _iso(d.created_at),
+    }
+
+
+def _spend_dict(obj):
+    """TillSpendSerializer's read shape — `amount` stays a Decimal (JSON number)."""
+    is_stock = isinstance(obj, StockPurchase)
+    method = getattr(obj, "method", None) or Expense.Method.CASH
+    return {
+        "id": obj.pk,
+        "name": f"{obj.item} × {obj.quantity}" if is_stock else obj.name,
+        "amount": obj.unit_price * obj.quantity if is_stock else obj.amount,
+        "kind": "Stock purchase" if is_stock else obj.get_category_display(),
+        "method": method, "method_label": dict(Expense.Method.choices).get(method),
+        "supplier_name": obj.supplier_name,
+        "created_by_name": obj.created_by.get_full_name() if obj.created_by else None,
+        "created_at": _iso(obj.created_at),
+    }
+
+
+def _date(d):
+    """DRF's ISO-8601 date output."""
+    return d.isoformat() if d else None
+
+
+def _room_photo_dict(p):
+    """RoomPhotoSerializer's read shape."""
+    return {
+        "id": p.pk, "url": p.image.url if p.image else None,
+        "thumb": p.thumb.url if p.thumb else (p.image.url if p.image else None),
+        "position": p.position,
+    }
+
+
+def _room_dict(obj):
+    """RoomSerializer's read shape (write-only photo fields omitted)."""
+    photos = list(obj.photos.all())
+    first = photos[0] if photos else None
+    return {
+        "id": obj.pk, "branch": obj.branch_id,
+        "branch_name": obj.branch.name if obj.branch_id else None,
+        "name": obj.name, "room_type": obj.room_type,
+        "type_label": obj.get_room_type_display(),
+        "capacity": obj.capacity, "price": _dec(obj.price),
+        "day_rest_price": _dec(obj.day_rest_price), "commission": _dec(obj.commission),
+        "description": obj.description, "status": obj.status,
+        "status_label": obj.get_status_display(), "status_reason": obj.status_reason,
+        "photo": (first.thumb.url if first.thumb else (first.image.url if first.image else None)) if first else None,
+        "photos": [_room_photo_dict(p) for p in photos],
+        "created_at": _iso(obj.created_at),
+    }
+
+
+def _ticket_dict(obj):
+    """TicketSerializer's read shape (write-only file fields omitted)."""
+    items = list(obj.items.all())
+    return {
+        "id": obj.pk, "number": obj.number, "branch": obj.branch_id,
+        "branch_name": obj.branch.name if obj.branch_id else None,
+        "title": obj.title, "description": obj.description,
+        "category": obj.category, "category_label": obj.get_category_display(),
+        "priority": obj.priority, "priority_label": obj.get_priority_display(),
+        "status": obj.status, "status_label": obj.get_status_display(),
+        "room": obj.room_id, "room_name": obj.room.name if obj.room_id else None,
+        "location": obj.location, "booking": obj.booking_id,
+        "guest_name": obj.booking.guest_name if obj.booking_id else None,
+        "reported_by_name": obj.reported_by.get_full_name() if obj.reported_by_id else None,
+        "reporter_name": obj.reporter_name,
+        "source": obj.source, "source_label": obj.get_source_display(),
+        "assigned_to": obj.assigned_to_id,
+        "assigned_to_name": obj.assigned_to.get_full_name() if obj.assigned_to_id else None,
+        "assignee_name": obj.assignee_name,
+        "due": _date(obj.due), "supplier_name": obj.supplier_name,
+        "supplier_phone": obj.supplier_phone, "started_on": _date(obj.started_on),
+        "hold_reason": obj.hold_reason, "held_on": _date(obj.held_on),
+        "labour_cost": _dec(obj.labour_cost), "payment_ref": obj.payment_ref,
+        "reopen_reason": obj.reopen_reason, "reopened_on": _date(obj.reopened_on),
+        "resolved_at": _iso(obj.resolved_at),
+        "items": [{"id": i.pk, "name": i.name, "price": _dec(i.price)} for i in items],
+        "items_total": sum((i.price for i in items), Decimal("0")),
+        "attachments": [
+            {"id": a.pk, "url": a.file.url if a.file else None,
+             "name": a.name, "created_at": _iso(a.created_at)}
+            for a in obj.attachments.all()
+        ],
+        "created_at": _iso(obj.created_at),
+    }
+
+
+def _expense_dict(obj):
+    """ExpenseSerializer's read shape."""
+    return {
+        "id": obj.pk, "branch": obj.branch_id,
+        "branch_name": obj.branch.name if obj.branch_id else None,
+        "session": obj.session_id,
+        "category": obj.category, "category_label": obj.get_category_display(),
+        "name": obj.name, "amount": _dec(obj.amount),
+        "method": obj.method, "method_label": obj.get_method_display(),
+        "referral": obj.referral_id,
+        "supplier_name": obj.supplier_name, "supplier_phone": obj.supplier_phone,
+        "payment_status": obj.payment_status,
+        "payment_status_label": obj.get_payment_status_display(),
+        "created_by_name": obj.created_by.get_full_name() if obj.created_by_id else None,
+        "created_at": _iso(obj.created_at),
+    }
+
+
+def _stock_purchase_dict(obj):
+    """StockPurchaseSerializer's read shape."""
+    return {
+        "id": obj.pk, "branch": obj.branch_id,
+        "branch_name": obj.branch.name if obj.branch_id else None,
+        "session": obj.session_id,
+        "supplier_name": obj.supplier_name, "supplier_phone": obj.supplier_phone,
+        "item": obj.item, "quantity": obj.quantity,
+        "unit_price": _dec(obj.unit_price), "total": str(obj.unit_price * obj.quantity),
+        "payment_status": obj.payment_status,
+        "payment_status_label": obj.get_payment_status_display(),
+        "created_by_name": obj.created_by.get_full_name() if obj.created_by_id else None,
+        "created_at": _iso(obj.created_at),
+    }
+
+
+def _booking_dict(obj):
+    """BookingSerializer's read shape (write-only referrer fields omitted)."""
+    referral = getattr(obj, "referral", None)
+    if referral is not None:
+        # Pin the back-link so the referral's money properties reuse this
+        # prefetched booking instead of fetching a stale, unprefetched copy.
+        referral.booking = obj
+    bill, paid = obj.bill_total, obj.paid_total
+    return {
+        "id": obj.pk, "branch": obj.branch_id,
+        "branch_name": obj.branch.name if obj.branch_id else None,
+        "room": obj.room_id, "room_name": obj.room.name if obj.room_id else None,
+        "guest_name": obj.guest_name, "guest_phone": obj.guest_phone,
+        "guest_email": obj.guest_email,
+        "guest_id_type": obj.guest_id_type,
+        "guest_id_type_label": obj.get_guest_id_type_display(),
+        "guest_id_number": obj.guest_id_number,
+        "guest_nationality": obj.guest_nationality,
+        "guests": obj.guests, "guest_notes": obj.guest_notes,
+        "companions": [_guest_dict(c) for c in obj.companions.all()],
+        "payments": [_payment_dict(p) for p in obj.payments.all()],
+        "packages": [_package_dict(p) for p in obj.extra_packages.all()],
+        "kind": obj.kind, "kind_label": obj.get_kind_display(),
+        "status": obj.status, "status_label": obj.get_status_display(),
+        "start": _iso(obj.start), "end": _iso(obj.end), "actual_end": _iso(obj.actual_end),
+        "nights": obj.billed_nights, "deposit": _dec(obj.deposit),
+        "tax_reference": obj.tax_reference, "rate": _dec(obj.rate),
+        "bill": str(bill), "tax": str(obj.tax_vat), "paid": str(paid),
+        "balance": str(bill - paid), "earned": str(obj.earned_total),
+        "due": str(obj.due_total), "held": str(obj.held_total),
+        "nightly": str(obj.rate if obj.rate is not None else (obj.room.price if obj.room else Decimal(0))),
+        "proceed_nights": obj.proceed_nights,
+        "referral": _referral_dict(referral) if referral is not None else None,
+        "vouchers": [_voucher_dict(v) for v in obj.vouchers.all()],
+        "created_by_name": obj.created_by.get_full_name() if obj.created_by_id else None,
+        "created_at": _iso(obj.created_at),
+    }
 
 
 class BranchSerializer(serializers.ModelSerializer):
@@ -433,6 +674,10 @@ class RoomSerializer(serializers.ModelSerializer):
             return None
         return first.thumb.url if first.thumb else (first.image.url if first.image else None)
 
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _room_dict(obj)
+
     def to_internal_value(self, data):
         # FormData can't send null — an empty optional rate clears to "no override".
         if hasattr(data, "get") and (data.get("day_rest_price") == "" or data.get("commission") == ""):
@@ -632,7 +877,7 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = BookingPayment
         fields = ["id", "guest", "companion", "payer", "amount", "method", "method_label",
-                  "receipt_number", "reference", "paid_at", "prepayment", "created_at"]
+                  "receipt_number", "reference", "note", "paid_at", "prepayment", "created_at"]
         read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number",
                             "prepayment", "created_at"]
 
@@ -651,6 +896,9 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
         return attrs
 
     def validate_reference(self, value):
+        return value.strip()
+
+    def validate_note(self, value):
         return value.strip()
 
 
@@ -703,7 +951,7 @@ class ReferralSerializer(serializers.ModelSerializer):
         fields = [
             "id", "booking", "guest_name", "guest_phone", "room_name",
             "booking_status", "booking_status_label",
-            "referrer_name", "referrer_phone", "voucher_code",
+            "referrer_name", "referrer_phone", "note", "voucher_code",
             "payout_method", "auto_payout",
             "maturity", "maturity_label", "paid", "billed", "commission",
             "matured", "paid_out", "days_total", "days_matured", "commission_override",
@@ -726,6 +974,8 @@ class ReferralSerializer(serializers.ModelSerializer):
         # A redeemed voucher is handed over — its referrer and amount are locked.
         if self.instance and self.instance.redeemed_at:
             raise serializers.ValidationError({"detail": "This voucher was already redeemed — its details are locked."})
+        if "note" in attrs:
+            attrs["note"] = attrs["note"].strip()
         if "referrer_name" in attrs:
             attrs["referrer_name"] = attrs["referrer_name"].strip()
         if "referrer_phone" in attrs:
@@ -768,6 +1018,10 @@ class ReferralSerializer(serializers.ModelSerializer):
 
     def get_days_matured(self, obj):
         return str(obj.days_matured)
+
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _referral_dict(obj)
 
 
 class ReferralPayoutSerializer(serializers.Serializer):
@@ -888,8 +1142,14 @@ class BookingSerializer(serializers.ModelSerializer):
     referrer_payout_amount = serializers.DecimalField(
         write_only=True, required=False, allow_null=True, max_digits=10, decimal_places=2
     )
+    # A desk note on the referral — lands on the Referral row when one is saved.
+    referrer_note = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=200)
     referral = ReferralSerializer(read_only=True)
     vouchers = VoucherSerializer(many=True, read_only=True)
+    # Writable so the desk can backdate a registration or fix the checkout
+    # stamp — auto_now_add only fires on INSERT, so PATCH values persist.
+    actual_end = serializers.DateTimeField(required=False, allow_null=True)
+    created_at = serializers.DateTimeField(required=False)
 
     class Meta:
         model = Booking
@@ -903,10 +1163,11 @@ class BookingSerializer(serializers.ModelSerializer):
             "earned", "due", "held", "nightly", "proceed_nights",
             "referrer_name", "referrer_phone", "referrer_commission",
             "referrer_payout_status", "referrer_payout_method", "referrer_payout_amount",
+            "referrer_note",
             "referral", "vouchers",
             "created_by_name", "created_at",
         ]
-        read_only_fields = ["id", "actual_end", "created_at"]
+        read_only_fields = ["id"]
 
     def get_nights(self, obj):
         return obj.billed_nights
@@ -957,6 +1218,10 @@ class BookingSerializer(serializers.ModelSerializer):
         """Nights the held advance buys to reach the next checkout boundary —
         0 when the stay can't proceed on its own money."""
         return obj.proceed_nights
+
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _booking_dict(obj)
 
     def validate_guest_name(self, value):
         value = value.strip()
@@ -1226,6 +1491,7 @@ class BookingSerializer(serializers.ModelSerializer):
         ref_payout_status = validated_data.pop("referrer_payout_status", None)
         ref_payout_method = validated_data.pop("referrer_payout_method", None)
         ref_payout_amount = validated_data.pop("referrer_payout_amount", None)
+        ref_note = validated_data.pop("referrer_note", "")
         with transaction.atomic():
             # Lock the booked rooms, then re-check overlaps — two concurrent creates
             # otherwise both pass validate() and double-book the room.
@@ -1238,7 +1504,12 @@ class BookingSerializer(serializers.ModelSerializer):
             # Guests left without a room stay BookingGuest rows on the main booking:
             # they share the main room and count in its headcount.
             validated_data["guests"] = 1 + sum(1 for c in companions if not c.get("room"))
+            # auto_now_add overwrites created_at on INSERT — apply a sent one after.
+            backdate = validated_data.pop("created_at", None)
             booking = Booking.objects.create(**validated_data)
+            if backdate is not None:
+                Booking.objects.filter(pk=booking.pk).update(created_at=backdate)
+                booking.created_at = backdate
             people = []
             for c in companions:
                 if c.get("room"):
@@ -1261,6 +1532,7 @@ class BookingSerializer(serializers.ModelSerializer):
                     branch=booking.branch, booking=booking,
                     referrer_name=ref_name, referrer_phone=ref_phone,
                     commission=ref_commission,
+                    note=ref_note.strip(),
                     payout_method=ref_payout_method or Expense.Method.CASH,
                     # Later payments settle what's still owed automatically.
                     auto_payout=True,
@@ -1279,6 +1551,8 @@ class BookingSerializer(serializers.ModelSerializer):
         ref_payout_status = validated_data.pop("referrer_payout_status", None)
         ref_payout_method = validated_data.pop("referrer_payout_method", None)
         ref_payout_amount = validated_data.pop("referrer_payout_amount", None)
+        ref_note_sent = "referrer_note" in validated_data
+        ref_note = validated_data.pop("referrer_note", None)
         for key, value in validated_data.items():
             setattr(instance, key, value)
         # Companion dicts, or the booking's existing companions as dict-shaped rows.
@@ -1298,6 +1572,8 @@ class BookingSerializer(serializers.ModelSerializer):
                 defaults = {"branch": instance.branch, "referrer_name": ref_name or "", "referrer_phone": ref_phone or ""}
                 if ref_commission_sent:
                     defaults["commission"] = ref_commission
+                if ref_note_sent:
+                    defaults["note"] = (ref_note or "").strip()
                 if ref_payout_method:
                     defaults["payout_method"] = ref_payout_method
                 Referral.objects.update_or_create(booking=instance, defaults=defaults)
@@ -1380,6 +1656,7 @@ class PayBookingSerializer(serializers.Serializer):
         choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"]
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
     # Buy extra nights on the same room — the payment covers the extension.
@@ -1397,9 +1674,9 @@ class PayBookingSerializer(serializers.Serializer):
 
 
 class PaymentEditSerializer(serializers.Serializer):
-    """Correct a recorded payment — amount, channel, reference or the time it
-    was paid. The `reason` is required and lands on the correction's audit row,
-    so the money ledger never changes without a note."""
+    """Correct a recorded payment — amount, channel, reference, note or the
+    time it was paid. The `reason` is required and lands on the correction's
+    audit row, so the money ledger never changes without a note."""
 
     payment = serializers.IntegerField(min_value=1)
     amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
@@ -1410,7 +1687,10 @@ class PaymentEditSerializer(serializers.Serializer):
         required=False,
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
+    # When the payment was recorded — a wrong stamp is corrected like the rest.
+    created_at = serializers.DateTimeField(required=False)
     reason = serializers.CharField(max_length=200)
 
     def validate_reason(self, value):
@@ -1420,7 +1700,7 @@ class PaymentEditSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        if not {"amount", "method", "reference", "paid_at"} & set(attrs):
+        if not {"amount", "method", "reference", "note", "paid_at", "created_at"} & set(attrs):
             raise serializers.ValidationError({"detail": "Nothing to correct — send a field to change."})
         return attrs
 
@@ -1440,6 +1720,7 @@ class ConvertStaySerializer(serializers.Serializer):
         choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
 
@@ -1468,6 +1749,7 @@ class CheckinBookingSerializer(serializers.Serializer):
         choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
 
@@ -1624,6 +1906,10 @@ class TicketSerializer(serializers.ModelSerializer):
 
     def get_items_total(self, obj):
         return sum((i.price for i in obj.items.all()), Decimal("0"))
+
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _ticket_dict(obj)
 
     def to_internal_value(self, data):
         # Multipart submissions can't nest objects — `items` arrives as a JSON string.
@@ -1794,6 +2080,10 @@ class ExpenseSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "referral", "created_at"]
 
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _expense_dict(obj)
+
     def validate_name(self, value):
         value = value.strip()
         if not value:
@@ -1850,6 +2140,10 @@ class StockPurchaseSerializer(serializers.ModelSerializer):
 
     def get_total(self, obj):
         return str(obj.unit_price * obj.quantity)
+
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return _stock_purchase_dict(obj)
 
     def validate_supplier_name(self, value):
         value = value.strip()
@@ -2058,7 +2352,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             Decimal(0),
         ))
 
-    def get_spend(self, obj):
+    def _spend_rows(self, obj):
         """Everything paid out of the till — expenses, payouts and stock buys,
         oldest first. Only till-channel spend lists (bank/other payouts went
         around the till, so they don't appear)."""
@@ -2070,7 +2364,10 @@ class TillSessionSerializer(serializers.ModelSerializer):
             if p.payment_status == StockPurchase.PaymentStatus.PAID
         ]
         rows.sort(key=lambda r: r.created_at)
-        return TillSpendSerializer(rows, many=True).data
+        return rows
+
+    def get_spend(self, obj):
+        return [_spend_dict(r) for r in self._spend_rows(obj)]
 
     def _channel_total(self, obj, channel, method):
         """One channel's payments-in total. The list queryset annotates the
@@ -2150,6 +2447,50 @@ class TillSessionSerializer(serializers.ModelSerializer):
         if obj.closed_at is None:
             return None
         return self._diff(obj.closing_card, self._expected_card(obj))
+
+    def to_representation(self, obj):
+        # Hand-built read path — identical shape, a fraction of the CPU.
+        return {
+            "id": obj.pk, "branch": obj.branch_id,
+            "branch_name": obj.branch.name if obj.branch_id else None,
+            "status": self.get_status(obj),
+            "opened_by": obj.opened_by_id,
+            "opened_by_name": obj.opened_by.get_full_name() if obj.opened_by_id else None,
+            "opened_at": _iso(obj.opened_at),
+            "opening_float": _dec(obj.opening_float),
+            "opening_mpesa": _dec(obj.opening_mpesa),
+            "opening_card": _dec(obj.opening_card),
+            "note": obj.note,
+            "closed_by_name": obj.closed_by.get_full_name() if obj.closed_by_id else None,
+            "closed_at": _iso(obj.closed_at),
+            "closing_count": _dec(obj.closing_count),
+            "closing_mpesa": _dec(obj.closing_mpesa),
+            "closing_card": _dec(obj.closing_card),
+            "closing_note": obj.closing_note,
+            "drawings": [_drawing_dict(d) for d in obj.drawings.all()],
+            "spend": [_spend_dict(r) for r in self._spend_rows(obj)],
+            "drawings_total": self.get_drawings_total(obj),
+            "drawings_cash": self.get_drawings_cash(obj),
+            "drawings_mpesa": self.get_drawings_mpesa(obj),
+            "drawings_card": self.get_drawings_card(obj),
+            "expenses_total": self.get_expenses_total(obj),
+            "expenses_cash": self.get_expenses_cash(obj),
+            "expenses_mpesa": self.get_expenses_mpesa(obj),
+            "expenses_card": self.get_expenses_card(obj),
+            "stock_out": self.get_stock_out(obj),
+            "cash_in": self.get_cash_in(obj),
+            "cash_in_count": self.get_cash_in_count(obj),
+            "mpesa_in": self.get_mpesa_in(obj),
+            "mpesa_in_count": self.get_mpesa_in_count(obj),
+            "card_in": self.get_card_in(obj),
+            "card_in_count": self.get_card_in_count(obj),
+            "expected": self.get_expected(obj),
+            "expected_mpesa": self.get_expected_mpesa(obj),
+            "expected_card": self.get_expected_card(obj),
+            "over_short": self.get_over_short(obj),
+            "over_short_mpesa": self.get_over_short_mpesa(obj),
+            "over_short_card": self.get_over_short_card(obj),
+        }
 
     def validate_opening_float(self, value):
         if value < 0:

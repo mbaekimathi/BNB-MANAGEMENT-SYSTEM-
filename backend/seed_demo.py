@@ -581,10 +581,18 @@ def seed_tickets(branch, staff, rooms):
         Ticket.objects.filter(pk=tk.pk).update(created_at=created, updated_at=created)
 
 
-def seed_hr(branch, staff):
+def seed_hr(branch, staff, hr_done=None):
     """Attendance for the last 60 days, task assignments, leave, payroll."""
     desk = staff[0]
+    # A shared employee (one manager covering several branches) already has
+    # their rows from the first branch — `one_attendance_per_day` and
+    # `one_payslip_per_month` are global employee-level uniques, so reseeding
+    # them would collide. `hr_done` tracks (kind, employee) already seeded.
+    hr_done = hr_done if hr_done is not None else set()
     for emp in staff:
+        if ("attendance", emp.pk) in hr_done:
+            continue
+        hr_done.add(("attendance", emp.pk))
         for day in DAYS:
             r = random.random()
             off = day.weekday() == 6 or r < 0.08
@@ -625,10 +633,15 @@ def seed_hr(branch, staff):
                 completed_at=(at(day, 16) if done else None))
             TaskAssignment.objects.filter(pk=ta.pk).update(created_at=at(day - timedelta(days=1), 18))
 
-    # Payroll — last month paid, this month drafted.
+    # Payroll — last month paid, this month drafted. `one_payslip_per_month`
+    # is a global (employee, period) unique, so a shared employee only gets
+    # payslips under the first branch that seeds them.
     first_this = TODAY.replace(day=1)
     first_last = (first_this - timedelta(days=1)).replace(day=1)
     for emp in staff:
+        if ("payroll", emp.pk) in hr_done:
+            continue
+        hr_done.add(("payroll", emp.pk))
         basic = Decimal(80000 if emp.role == "branch_manager"
                         else 45000 if emp.role == "branch_receptionist" else 34000)
         PayrollEntry.objects.create(
@@ -660,6 +673,7 @@ def main():
         staff_by_branch = {}
         for u in User.objects.filter(branch__isnull=False).select_related("branch"):
             staff_by_branch.setdefault(u.branch_id, []).append(u)
+        hr_done = set()
 
         for branch in Branch.objects.all().order_by("id"):
             staff = staff_by_branch.get(branch.id) or list(User.objects.filter(branch__isnull=False)[:1])
@@ -676,7 +690,7 @@ def main():
             seed_spend(branch, staff, sessions)
             seed_referrals_vouchers(branch, staff, bookings)
             seed_tickets(branch, staff, rooms)
-            seed_hr(branch, staff)
+            seed_hr(branch, staff, hr_done)
             print(f"  {len(bookings)} bookings · {sum(len(v) for v in day_payments.values())} payments")
 
     print("\nDone — seeded:", {

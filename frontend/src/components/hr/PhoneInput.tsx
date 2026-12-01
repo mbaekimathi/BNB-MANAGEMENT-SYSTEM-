@@ -27,6 +27,7 @@ interface Props {
   value: string
   onChange: (value: string) => void
   required?: boolean
+  disabled?: boolean
 }
 
 function matchCountry(value: string): Country {
@@ -47,7 +48,7 @@ function canonValue(fallbackDial: string, raw: string): string {
   return d ? `+${intl ? best : fallbackDial}${d}` : ''
 }
 
-export function PhoneInput({ t, label, error, value, onChange, required }: Props) {
+export function PhoneInput({ t, label, error, value, onChange, required, disabled }: Props) {
   const [country, setCountry] = useState<Country>(() => matchCountry(value))
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -122,15 +123,16 @@ export function PhoneInput({ t, label, error, value, onChange, required }: Props
       <div
         className={`relative flex h-10 w-full min-w-0 items-stretch transition focus-within:ring-2 ${t.radius} ${t.chip} ${t.ring} ${
           error ? 'ring-1 ring-rose-500/60' : ''
-        }`}
+        } ${disabled ? 'opacity-60' : ''}`}
       >
         <button
           type="button"
+          disabled={disabled}
           onClick={() => (open ? close() : setOpen(true))}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-label="Select country code"
-          className={`flex shrink-0 items-center gap-1 border-r border-inherit px-2 text-sm ${t.muted}`}
+          className={`flex shrink-0 items-center gap-1 border-r border-inherit px-2 text-sm disabled:cursor-not-allowed ${t.muted}`}
         >
           <Flag c={country} />
           <ChevronDown className={`size-3.5 opacity-60 transition ${open ? 'rotate-180' : ''}`} />
@@ -143,11 +145,12 @@ export function PhoneInput({ t, label, error, value, onChange, required }: Props
           inputMode="tel"
           autoComplete="tel-national"
           required={required}
+          disabled={disabled}
           value={local}
           placeholder="700 000 000"
           onChange={(e) => emit(e.target.value.replace(/[^\d\s-]/g, ''))}
           onBlur={done}
-          className="min-w-0 flex-1 bg-transparent pr-3 text-sm outline-none [color-scheme:light] dark:[color-scheme:dark]"
+          className="min-w-0 flex-1 bg-transparent pr-3 text-sm outline-none disabled:cursor-not-allowed [color-scheme:light] dark:[color-scheme:dark]"
         />
         <AnimatePresence>
           {open && (

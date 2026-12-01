@@ -37,6 +37,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "django.middleware.gzip.GZipMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -117,10 +118,10 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "auth": "20/min",
+        "auth": os.getenv("DRF_THROTTLE_AUTH", "20/min"),
         # Safety net — well above real UI traffic, stops runaway scripts from
         # hammering the API; per-user (per-IP for anonymous calls).
-        "user": "300/min",
+        "user": os.getenv("DRF_THROTTLE_USER", "300/min"),
     },
 }
 

@@ -20,10 +20,14 @@ const METHOD_HUE = { cash: 'amber', mpesa: 'green', visa: 'blue', other: 'slate'
 
 export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const [tab, setTab] = useState<KioskTab>('receipts')
+  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  // Receipts and movements are period-bounded server-side — the page filters
+  // the returned rows by the same window.
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
   const items = useApi(bnb.kioskItems)
-  const receipts = useApi(bnb.kioskReceipts)
-  const movements = useApi(() => bnb.kioskMovements({ limit: 500 }))
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const receipts = useApi(() => bnb.kioskReceipts({ from: fromISO, to: toISO }), [fromISO, toISO])
+  const movements = useApi(() => bnb.kioskMovements({ limit: 500, from: fromISO, to: toISO }), [fromISO, toISO])
 
   const ready = Boolean(items.data && receipts.data && movements.data)
   const error = items.error || receipts.error || movements.error

@@ -25,12 +25,17 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const expenses = useApi(() => bnb.expenses({ branch }), [branch])
-  const purchases = useApi(() => bnb.purchases({ branch }), [branch])
-  const tills = useApi(() => bnb.tills({ branch }), [branch])
-  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
+  // Every list is bounded server-side by the period — the page filters the
+  // returned rows by the same window, so results match at a fraction of the
+  // payload.
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
+  const expenses = useApi(() => bnb.expenses({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  const purchases = useApi(() => bnb.purchases({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  const tills = useApi(() => bnb.tills({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch, redeemed_from: fromISO, redeemed_to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')

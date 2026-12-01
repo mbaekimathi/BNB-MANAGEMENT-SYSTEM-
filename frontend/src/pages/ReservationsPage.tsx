@@ -809,7 +809,7 @@ const blank = {
   guest_name: '', guest_phone: '', guest_email: '',
   guest_id_type: 'national_id' as GuestIdType, guest_id_number: '',
   guest_nationality: 'Kenya', guest_notes: '',
-  ref_name: '', ref_phone: '', ref_commission: '',
+  ref_name: '', ref_phone: '', ref_commission: '', ref_note: '',
   ref_payout_status: '', ref_payout_method: 'cash', ref_payout_amount: '',
   guests: '1', room: '',
   start: localDT(new Date()), days: '1', hours: '3',
@@ -899,7 +899,7 @@ const emptyCompanion = (): Companion => ({
 
 /** One payment row's editable fields on the payment card — an untouched field
  *  falls back to the room-holder's full charge paid in cash. */
-type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; paid_at?: string; rate?: string }
+type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string }
 
 /** Wizard card transition — the card flips around its vertical axis, the direction
  *  following the navigation (next tips it left, back tips it right). */
@@ -1251,6 +1251,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     const e = payEdits[gi] ?? {}
     return {
       amount: e.amount ?? (due > 0 ? String(due) : ''), method: e.method ?? '', reference: e.reference ?? '',
+      note: e.note ?? '',
       // Time paid defaults to now (ticking until the receptionist overrides it).
       paid_at: e.paid_at ?? localDT(new Date(payNow.getTime())),
     }
@@ -1266,6 +1267,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
    *  Time paid defaults to now until the receptionist overrides it. */
   const preRow = {
     amount: pre.amount ?? '', method: pre.method ?? '', reference: pre.reference ?? '',
+    note: pre.note ?? '',
     paid_at: pre.paid_at ?? localDT(new Date(payNow.getTime())),
   }
   const setPreField = <K extends keyof PayEdit>(k: K, v: PayEdit[K]) => setPre((m) => ({ ...m, [k]: v }))
@@ -1413,6 +1415,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         }),
         referrer_name: refOta ? 'BOOKINGS.COM' : form.ref_name.trim(),
         referrer_phone: refOta ? '' : form.ref_phone.trim(),
+        referrer_note: form.ref_note.trim(),
         // Blank keeps the voucher on the room's automatic commission pricing;
         // a Bookings.com referral is fee-free — the voucher pays nothing.
         referrer_commission: refOta ? 0 : form.ref_commission.trim() === '' ? null : Number(form.ref_commission),
@@ -1443,6 +1446,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             ? [{
                 guest: 0, amount: Number(preRow.amount), method: preRow.method as PaymentMethod,
                 reference: preRow.reference.trim() || 'Reservation prepayment',
+                note: preRow.note.trim(),
                 paid_at: preRow.paid_at ? new Date(preRow.paid_at).toISOString() : null,
               }]
             : []
@@ -1456,6 +1460,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   return {
                     guest: p.gi, amount: later ? 0 : Number(r.amount), method: r.method as PaymentMethod,
                     reference: later ? '' : r.reference.trim(),
+                    note: r.note.trim(),
                     paid_at: later ? null : r.paid_at ? new Date(r.paid_at).toISOString() : null,
                   }
                 })
@@ -1902,7 +1907,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         sub="Not the guest — they earn a gift voucher once this client pays."
         onClose={() => setRefOpen(false)}
         foot={hasRef ? (
-          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); put('ref_payout_status', ''); put('ref_payout_method', 'cash'); put('ref_payout_amount', ''); setRefOta(false); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission'); clearErr('referrer_payout_status'); clearErr('referrer_payout_method'); clearErr('referrer_payout_amount') }}>
+          <Button t={t} variant="ghost" onClick={() => { put('ref_name', ''); put('ref_phone', ''); put('ref_commission', ''); put('ref_note', ''); put('ref_payout_status', ''); put('ref_payout_method', 'cash'); put('ref_payout_amount', ''); setRefOta(false); clearErr('referrer_name'); clearErr('referrer_phone'); clearErr('referrer_commission'); clearErr('referrer_payout_status'); clearErr('referrer_payout_method'); clearErr('referrer_payout_amount') }}>
             <X className="size-3.5" /> Clear
           </Button>
         ) : undefined}
@@ -1949,6 +1954,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             </div>
           </>
         )}
+        <Input
+          t={t} label="Note (optional)"
+          value={form.ref_note} onChange={(e) => put('ref_note', e.target.value)}
+          placeholder="e.g. voucher agreed at the desk" autoComplete="off" maxLength={200}
+        />
         {refFull > 0 && (
           <div className="space-y-3">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -2404,6 +2414,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   onChange={(e) => { setPreField('paid_at', e.target.value); clearErr('pre_paid_at') }}
                   error={errors.pre_paid_at}
                 />
+                <Input
+                  t={t} label="Note (optional)"
+                  value={preRow.note} onChange={(e) => setPreField('note', e.target.value)}
+                  placeholder="e.g. paid through a relative" autoComplete="off" maxLength={200}
+                />
               </div>
             </div>
           ) : (
@@ -2500,6 +2515,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                         />
                       </>
                     )}
+                    <Input
+                      t={t} label="Note (optional)"
+                      value={row.note} onChange={(e) => setPay(p.gi, 'note', e.target.value)}
+                      placeholder="e.g. paid through a relative" autoComplete="off" maxLength={200}
+                    />
                   </div>
                 </div>
               )

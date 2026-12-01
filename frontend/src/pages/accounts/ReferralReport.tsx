@@ -57,8 +57,11 @@ export default function ReferralReport(props: AccountPageProps) {
 }
 
 function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  // The report only reads rows created inside the period — bound server-side.
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  const referrals = useApi(() => bnb.referrals({ limit: 500, branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const [q, setQ] = useState('')
   const [qScope, setQScope] = useState<SearchScope>('all')
   const [status, setStatus] = useState('')

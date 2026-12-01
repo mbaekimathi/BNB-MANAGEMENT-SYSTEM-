@@ -64,8 +64,11 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  // Rows are bookings registered inside the period — bound server-side.
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch, created_from: fromISO, created_to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const all = bookings.data ?? []

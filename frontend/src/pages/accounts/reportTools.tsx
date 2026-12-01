@@ -106,7 +106,7 @@ const monthEnd = (m: string) => {
 
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -119,6 +119,9 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   me?: Employee
   /** Nav item — supplies the banner icon, label and blurb. */
   item?: NavItem
+  /** Reports look back — pages listing bookings also look ahead, so their
+   *  pickers don't cap at today and the year list runs two years forward. */
+  allowFuture?: boolean
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [mode, setMode] = useState<RangeMode>('day')
@@ -127,7 +130,10 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   const [perTo, setPerTo] = useState(todayISO)
   const [month, setMonth] = useState(() => todayISO().slice(0, 7))
   const [year, setYear] = useState(() => todayISO().slice(0, 4))
-  const years = useMemo(() => Array.from({ length: 12 }, (_, i) => Number(todayISO().slice(0, 4)) - i), [])
+  const years = useMemo(
+    () => Array.from({ length: allowFuture ? 14 : 12 }, (_, i) => Number(todayISO().slice(0, 4)) + (allowFuture ? 2 : 0) - i),
+    [allowFuture],
+  )
   const doc = { title, fromD, toD, me }
   const pdf = () => {
     setPdfBusy(true)
@@ -194,7 +200,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             <label className="flex items-center gap-1.5">
               <span className={lbl}>Date</span>
               <input
-                type="date" value={day} max={todayISO()} onChange={(e) => applyDay(e.target.value || day)}
+                type="date" value={day} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyDay(e.target.value || day)}
                 className={`${field} sm:w-40`}
               />
             </label>
@@ -211,7 +217,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
               <label className="flex items-center gap-1.5">
                 <span className={lbl}>To</span>
                 <input
-                  type="date" value={perTo} min={perFrom} max={todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
+                  type="date" value={perTo} min={perFrom} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
                   className={`${field} sm:w-40`}
                 />
               </label>
@@ -221,7 +227,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             <label className="flex items-center gap-1.5">
               <span className={lbl}>Month</span>
               <input
-                type="month" value={month} max={todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
+                type="month" value={month} max={allowFuture ? undefined : todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
                 className={`${field} sm:w-40`}
               />
             </label>

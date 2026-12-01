@@ -1,11 +1,12 @@
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import BooleanField, Case, CharField, Count, DecimalField, Exists, ExpressionWrapper, F, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When
-from django.db.models.functions import Ceil, Coalesce, Concat, Greatest, Lower, Now, Replace, Trim
+from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models.functions import Ceil, Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
@@ -54,6 +55,17 @@ def _parse_dt(raw):
     return timezone.make_aware(dt) if timezone.is_naive(dt) else dt
 
 
+def _range(request, qs, field):
+    """`?from`/`?to` bound `<field>` to a window — report pages pass their
+    period instead of pulling the whole table and filtering client-side."""
+    params = request.query_params
+    if frm := _parse_dt(params.get("from")):
+        qs = qs.filter(**{f"{field}__gte": frm})
+    if to := _parse_dt(params.get("to")):
+        qs = qs.filter(**{f"{field}__lte": to})
+    return qs
+
+
 def _booking_nights():
     """`max(1, ceil(seconds/86400))` — the serializer's `nights` as a SQL expression."""
     seconds = Func(
@@ -91,25 +103,6 @@ def _booking_late_nights():
         ),
         default=Value(0),
         output_field=IntegerField(),
-    )
-
-
-def _phone_digits():
-    """Phone stripped to digits — client keys normalise numbers the same way."""
-    return Func(F("guest_phone"), Value("[^0-9]"), Value(""), function="REGEXP_REPLACE", output_field=CharField())
-
-
-def _client_key():
-    """Groups a guest's bookings into one client — mirrors `clientKey` in the app:
-    ID number is strongest, then phone digits, email, name. '/' → '_' keeps keys URL-safe.
-    Needs a `_phone_digits` annotation in place first."""
-    esc = lambda f: Replace(Lower(Trim(f)), Value("/"), Value("_"))
-    return Case(
-        When(~Q(guest_id_number=""), then=Concat(Value("id:"), esc("guest_id_number"))),
-        When(~Q(_phone_digits=""), then=Concat(Value("ph:"), F("_phone_digits"))),
-        When(~Q(guest_email=""), then=Concat(Value("em:"), esc("guest_email"))),
-        default=Concat(Value("nm:"), esc("guest_name")),
-        output_field=CharField(),
     )
 
 
@@ -259,9 +252,9 @@ class BookingViewSet(
 
     def get_queryset(self):
         user = self.request.user
-        qs = Booking.objects.select_related("branch", "room", "created_by", "referral").prefetch_related(
+        qs = Booking.objects.select_related("branch", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
             "companions", "companions__room", "payments__companion", "vouchers",
-            "extra_packages__companion", "extra_packages__package",
+            "extra_packages__companion", "extra_packages__package", "referral__payouts",
         )
         params = self.request.query_params
         if user.role in BNB_ROLES:
@@ -280,12 +273,38 @@ class BookingViewSet(
             qs = qs.filter(kind=kind)
         if end_from := params.get("end_from"):
             qs = qs.filter(end__gte=end_from)
+        if created_from := _parse_dt(params.get("created_from")):
+            qs = qs.filter(created_at__gte=created_from)
+        if created_to := _parse_dt(params.get("created_to")):
+            qs = qs.filter(created_at__lte=created_to)
+        act_from = _parse_dt(params.get("activity_from"))
+        act_to = _parse_dt(params.get("activity_to"))
+        if act_from or act_to:
+            # Report pages fetch the stays "touched" inside their period —
+            # overlapping it, or with something dated inside it (the booking
+            # itself, a payment, a shop sale, a voucher).
+            def dt_window(field):
+                bounds = {}
+                if act_from:
+                    bounds[f"{field}__gte"] = act_from
+                if act_to:
+                    bounds[f"{field}__lte"] = act_to
+                return Q(**bounds)
+
+            touched = (
+                dt_window("created_at") | dt_window("payments__created_at")
+                | dt_window("extra_packages__created_at") | dt_window("vouchers__created_at")
+            )
+            overlap = Q(end__gt=act_from) if act_from else Q()
+            if act_to:
+                overlap &= Q(start__lt=act_to)
+            qs = qs.filter(touched | overlap).distinct()
         if room := params.get("room"):
             qs = qs.filter(room_id=room)
         if client := params.get("client"):
             # One client's bookings — the rollup key (e.g. "ph:2547…") the
-            # clients directory assigns, matched against the same expression.
-            qs = qs.annotate(_phone_digits=_phone_digits()).annotate(_key=_client_key()).filter(_key=client)
+            # clients directory assigns, stored on the row and indexed.
+            qs = qs.filter(client_key=client)
         return _limit(self.request, qs) if self.action == "list" else qs
 
     def get_serializer_context(self):
@@ -378,6 +397,7 @@ class BookingViewSet(
                     method=method,
                     reference=(vd.get("reference") or "").strip() or (
                         "Pays later" if method == "later" else "Check-in payment"),
+                    note=(vd.get("note") or "").strip(),
                     paid_at=vd.get("paid_at"),
                 )
             # A collected payment matures the referral's commission too.
@@ -799,6 +819,7 @@ class BookingViewSet(
                     method=method,
                     reference=(vd.get("reference") or "").strip() or (
                         "Pays later" if method == "later" else "Check-in top-up"),
+                    note=(vd.get("note") or "").strip(),
                     paid_at=vd.get("paid_at"),
                 )
             # A collected top-up matures the referral's commission too.
@@ -883,6 +904,7 @@ class BookingViewSet(
                     else "Balance settlement" if booking.status == Booking.Status.CREDIT
                     else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
                 ),
+                note=(vd.get("note") or "").strip(),
                 paid_at=vd.get("paid_at"),
                 prepayment=booking.status == Booking.Status.RESERVED and not marker,
             )
@@ -914,8 +936,8 @@ class BookingViewSet(
 
     @action(detail=True, methods=["post"], url_path="edit-payment")
     def edit_payment(self, request, pk=None):
-        """Correct a recorded payment — amount, channel, reference or the time
-        it was paid. Every edit writes a correction row carrying the reason and
+        """Correct a recorded payment — amount, channel, reference, note or the
+        time it was paid. Every edit writes a correction row carrying the reason and
         who made it, so the money ledger never changes without a note. A
         correction rewrites the record — no money moves, so no till is needed."""
         ser = PaymentEditSerializer(data=request.data)
@@ -934,12 +956,12 @@ class BookingViewSet(
                     {"payment": "A pay-later marker or house-credit row can't be corrected."}
                 )
             changes = {}
-            for field in ("amount", "method", "reference", "paid_at"):
+            for field in ("amount", "method", "reference", "note", "paid_at", "created_at"):
                 if field not in vd:
                     continue
                 old = getattr(payment, field)
                 new = vd[field]
-                if field == "reference":
+                if field in ("reference", "note"):
                     new = new.strip()
                 if field == "amount":
                     old, new = old or Decimal(0), new or Decimal(0)
@@ -950,6 +972,8 @@ class BookingViewSet(
                 setattr(payment, field, new)
             if not changes:
                 raise serializers.ValidationError({"detail": "Nothing changed — the payment already reads that."})
+            # created_at is auto_now_add — it only stamps on INSERT, so the
+            # corrected value persists through a normal save().
             payment.save()
             BookingPaymentCorrection.objects.create(
                 payment=payment, changes=changes,
@@ -1101,6 +1125,27 @@ class BookingViewSet(
             applied["commission_paid"] = str(payout.amount)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
+    @action(detail=True, methods=["post"], url_path="remove-package")
+    def remove_package(self, request, pk=None):
+        """Take a sold package off a booking — a mistaken pick at the desk. The
+        snapshot row drops off the bill; money already collected stays on
+        record and is corrected through the payment flow when it must move."""
+        row_id = request.data.get("package")
+        with transaction.atomic():
+            booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
+            self.check_object_permissions(request, booking)
+            if booking.status == Booking.Status.CANCELLED:
+                raise serializers.ValidationError(
+                    {"detail": "This booking is cancelled — its packages stay on record."}
+                )
+            row = booking.extra_packages.filter(pk=row_id).first()
+            if row is None:
+                raise serializers.ValidationError({"package": "That package isn't on this booking."})
+            name = row.name
+            row.delete()
+        _clear_prefetch(booking)
+        return Response({"booking": self.get_serializer(booking).data, "applied": {"name": name}})
+
     @action(detail=False, methods=["get"])
     def accounts(self, request):
         """Per-room money rollup — one grouped query instead of serialising the
@@ -1134,35 +1179,12 @@ class BookingViewSet(
         assigns, so the directory stays one grouped query at any table size.
         `?from=&to=` (ISO) also returns per-client range stats: a stay is
         "in range" when it overlaps the period at all."""
-        pay = (
-            BookingPayment.objects.filter(booking=OuterRef("pk"))
-            .values("booking")
-            .annotate(s=Sum("amount"))
-            .values("s")
-        )
-        pkg = (
-            BookingPackage.objects.filter(booking=OuterRef("pk"))
-            .values("booking").annotate(s=Sum("amount")).values("s")
-        )
         base = self.get_queryset()
         qs = (
-            base.annotate(_phone_digits=_phone_digits())
-            .annotate(n=_booking_nights(), late=_booking_late_nights())
-            .annotate(pay=Coalesce(Subquery(pay, output_field=_MONEY), Value(0), output_field=_MONEY))
-            .annotate(pkg=Coalesce(Subquery(pkg, output_field=_MONEY), Value(0), output_field=_MONEY))
-            .annotate(key=_client_key())
-            .annotate(susp=Exists(ClientSuspension.objects.filter(branch=OuterRef("branch"), key=OuterRef("key"))))
-            .annotate(susp_reason=Subquery(
-                ClientSuspension.objects.filter(branch=OuterRef("branch"), key=OuterRef("key")).values("reason")[:1],
-                output_field=CharField(),
-            ))
-            .annotate(credit=Coalesce(Subquery(
-                Voucher.objects.filter(
-                    branch=OuterRef("branch"), key=OuterRef("key"),
-                    redeemed_at__isnull=True,
-                ).values("key").annotate(s=Sum("amount")).values("s"),
-                output_field=_MONEY,
-            ), Value(0), output_field=_MONEY))
+            base.annotate(n=_booking_nights(), late=_booking_late_nights())
+            # The stored rollup key — grouping on the indexed column avoids a
+            # REGEXP_REPLACE + CASE over every booking row.
+            .annotate(key=F("client_key"))
         )
         frm, to = _parse_dt(request.query_params.get("from")), _parse_dt(request.query_params.get("to"))
         overlap = Q(pk__isnull=False)
@@ -1170,13 +1192,15 @@ class BookingViewSet(
             overlap = Q(start__lt=to) & Q(end__gt=frm)
         cancelled = Q(status=Booking.Status.CANCELLED)
         # Roomless reservations bill zero room charge — Coalesce keeps NULLs out of the sum.
-        charge = ExpressionWrapper(
-            (F("n") + F("late")) * Coalesce(F("room__price"), Value(0), output_field=_MONEY) + F("pkg"),
+        room_charge = ExpressionWrapper(
+            (F("n") + F("late")) * Coalesce(F("room__price"), Value(0), output_field=_MONEY),
             output_field=_MONEY,
         )
-        received = ExpressionWrapper(F("pay") + Coalesce(F("deposit"), Value(0), output_field=_MONEY), output_field=_MONEY)
         flag = lambda cond: Max(Case(When(cond, then=Value(1)), default=Value(0), output_field=IntegerField()))
-        rows = (
+        # Payment/package totals used to be two correlated subqueries per
+        # booking row — thousands of extra evaluations per rollup. They group
+        # per client key in one scan each instead, then merge into the rows.
+        rows = list(
             qs.values("key")
             .annotate(
                 name=Max("guest_name"),
@@ -1191,8 +1215,8 @@ class BookingViewSet(
                 nights=Sum(
                     Case(When(cancelled | Q(kind=Booking.Kind.DAY_REST), then=Value(0)), default=F("n") + F("late"), output_field=IntegerField())
                 ),
-                billed=Sum(Case(When(cancelled, then=Value(0)), default=charge, output_field=_MONEY)),
-                paid=Sum(Case(When(cancelled, then=Value(0)), default=received, output_field=_MONEY)),
+                billed=Sum(Case(When(cancelled, then=Value(0)), default=room_charge, output_field=_MONEY)),
+                deposits=Sum(Case(When(cancelled, then=Value(0)), default=Coalesce(F("deposit"), Value(0), output_field=_MONEY), output_field=_MONEY)),
                 last_visit=Max("start"),
                 since=Min("created_at"),
                 in_house=flag(Q(status=Booking.Status.OCCUPIED)),
@@ -1201,17 +1225,61 @@ class BookingViewSet(
                 has_day_rest=flag(~cancelled & Q(kind=Booking.Kind.DAY_REST)),
                 in_range=flag(overlap),
                 visits=Sum(Case(When(overlap & ~cancelled, then=Value(1)), default=Value(0), output_field=IntegerField())),
-                suspended=Max("susp", output_field=BooleanField()),
-                suspend_reason=Max("susp_reason"),
-                credit=Max("credit"),
             )
             .order_by("-last_visit")
         )
+        live = base.exclude(status=Booking.Status.CANCELLED)
+        pay_totals = dict(
+            BookingPayment.objects.filter(booking__in=live)
+            .values("booking__client_key").annotate(s=Sum("amount"))
+            .values_list("booking__client_key", "s")
+        )
+        pkg_totals = dict(
+            BookingPackage.objects.filter(booking__in=live)
+            .values("booking__client_key").annotate(s=Sum("amount"))
+            .values_list("booking__client_key", "s")
+        )
+        for r in rows:
+            r["paid"] = (r.pop("deposits") or Decimal(0)) + (pay_totals.get(r["key"]) or Decimal(0))
+            r["billed"] = (r["billed"] or Decimal(0)) + (pkg_totals.get(r["key"]) or Decimal(0))
+        # Suspension and outstanding credit used to be three correlated
+        # subqueries per booking row; they're per-(branch, key) lookups instead,
+        # merged like the payment totals. Only (branch, key) pairs a row in the
+        # rollup actually carries may contribute — a voucher or suspension on a
+        # branch the client never booked doesn't leak in.
+        keys = [r["key"] for r in rows]
+        susp_map, credit_map = {}, {}
+        pairs = None
+        if keys:
+            # Almost always a single branch in scope — then every key pairs
+            # with it and the distinct scan is unnecessary.
+            branch_ids = set(base.values_list("branch_id", flat=True).distinct())
+            if len(branch_ids) == 1:
+                pairs = {(next(iter(branch_ids)), k) for k in keys}
+            else:
+                pairs = set(base.values_list("branch_id", "client_key").distinct())
+        if pairs:
+            for br, key, reason in (
+                ClientSuspension.objects.filter(key__in=keys)
+                .values_list("branch_id", "key", "reason")
+            ):
+                if (br, key) in pairs:
+                    susp_map.setdefault(key, []).append(reason or "")
+            for br, key, s in (
+                Voucher.objects.filter(key__in=keys, redeemed_at__isnull=True)
+                .values("branch", "key").annotate(s=Sum("amount")).values_list("branch", "key", "s")
+            ):
+                if (br, key) in pairs and s is not None:
+                    credit_map[key] = max(credit_map.get(key) or Decimal(0), s)
+        for r in rows:
+            r["suspended"] = r["key"] in susp_map
+            r["suspend_reason"] = max(susp_map[r["key"]]) if r["key"] in susp_map else None
+            r["credit"] = credit_map.get(r["key"], Decimal(0))
         # Min/Max avoid CONVERT_TZ, which returns NULL on MySQL installs whose
         # timezone tables aren't loaded (that's what .dates()/`__year` rely on).
         span = base.aggregate(mn=Min("start"), mx=Max("end"))
         years = list(range(span["mx"].year, span["mn"].year - 1, -1)) if span["mn"] and span["mx"] else []
-        return Response({"clients": list(rows), "years": years})
+        return Response({"clients": rows, "years": years})
 
 
 class ClientPortalView(APIView):
@@ -1231,7 +1299,7 @@ class ClientPortalView(APIView):
         qs = Booking.objects.all()
         if request.user.role not in BNB_ROLES:
             qs = qs.filter(branch=request.user.branch)
-        return qs.annotate(_phone_digits=_phone_digits()).annotate(_key=_client_key()).filter(_key=key)
+        return qs.filter(client_key=key)
 
     def patch(self, request, key):
         ser = ClientProfileSerializer(data=request.data)
@@ -1244,7 +1312,18 @@ class ClientPortalView(APIView):
             branch = bookings[0].branch
             profile = {f: vd[f] for f in self.PROFILE_FIELDS if f in vd}
             if profile:
-                Booking.objects.filter(pk__in=[b.pk for b in bookings]).update(**profile, updated_at=timezone.now())
+                # Bulk updates skip save(), so refresh each row's stored rollup
+                # key here — rows under the same key can hold different values
+                # for the untouched fields, so the key is recomputed per row.
+                now = timezone.now()
+                for b in bookings:
+                    for f, v in profile.items():
+                        setattr(b, f, v)
+                    b.updated_at = now
+                    b.client_key = _client_key_of(
+                        b.guest_name, b.guest_phone, b.guest_email, b.guest_id_number
+                    )
+                Booking.objects.bulk_update(bookings, [*profile, "client_key", "updated_at"])
             # The rollup key is derived from the guest fields — an edit can move
             # the client to a new key, and their suspension and credit must
             # follow them.
@@ -1301,6 +1380,13 @@ class ReferralViewSet(
                 qs = qs.filter(branch_id=branch)
         else:
             qs = qs.filter(branch=user.branch)
+        qs = _range(self.request, qs, "created_at")
+        # `?redeemed_from`/`?redeemed_to` bound by the redemption date — the
+        # reports' "gifts handed over in the period" line.
+        if redeemed_from := _parse_dt(self.request.query_params.get("redeemed_from")):
+            qs = qs.filter(redeemed_at__gte=redeemed_from)
+        if redeemed_to := _parse_dt(self.request.query_params.get("redeemed_to")):
+            qs = qs.filter(redeemed_at__lte=redeemed_to)
         return _limit(self.request, qs) if self.action == "list" else qs
 
     @action(detail=True, methods=["post"])
@@ -1405,8 +1491,10 @@ class _BranchRecordViewSet(viewsets.ModelViewSet):
         if user.role in BNB_ROLES:
             if branch := self.request.query_params.get("branch"):
                 qs = qs.filter(branch_id=branch)
-            return qs
-        return qs.filter(branch=user.branch)
+        else:
+            qs = qs.filter(branch=user.branch)
+        qs = _range(self.request, qs, "created_at")
+        return _limit(self.request, qs) if self.action == "list" else qs
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -1482,47 +1570,74 @@ class TillViewSet(
 
     def get_queryset(self):
         user = self.request.user
-        # Payments-in totals annotated as correlated subqueries — without them the
-        # serializer runs ~4 payment queries per session per channel (an N+1 that
-        # made the tills list take ~1000 queries once sessions accumulated).
-        channel_sub = {}
-        for method, name in (
-            (BookingPayment.Method.CASH, "cash"),
-            (BookingPayment.Method.MPESA, "mpesa"),
-            (BookingPayment.Method.VISA, "card"),
-        ):
-            payments = (
-                BookingPayment.objects.filter(
-                    booking__branch=OuterRef("branch"),
-                    method=method,
-                    created_at__gte=OuterRef("opened_at"),
-                    created_at__lt=Coalesce(OuterRef("closed_at"), Now()),
-                )
-                .order_by()
-                .values("booking__branch")
-            )
-            channel_sub[f"_{name}_in"] = Coalesce(
-                Subquery(payments.annotate(s=Sum("amount")).values("s"), output_field=_MONEY),
-                Value(0), output_field=_MONEY,
-            )
-            channel_sub[f"_{name}_in_count"] = Coalesce(
-                Subquery(payments.annotate(n=Count("id")).values("n"), output_field=IntegerField()),
-                Value(0), output_field=IntegerField(),
-            )
         qs = (
             TillSession.objects.select_related("branch", "opened_by", "closed_by")
-            .prefetch_related("drawings__created_by", "expenses", "stock_purchases")
-            .annotate(**channel_sub)
+            .prefetch_related(
+                "drawings__created_by", "expenses__created_by", "stock_purchases__created_by"
+            )
         )
         if user.role in BNB_ROLES:
             if branch := self.request.query_params.get("branch"):
                 qs = qs.filter(branch_id=branch)
         else:
             qs = qs.filter(branch=user.branch)
+        # `?from`/`?to` keep only sessions overlapping the window — report pages
+        # pass their period instead of loading the full history. An open
+        # session's window runs to now, so `closed_at ?? opened_at` is checked.
+        params = self.request.query_params
+        if to := _parse_dt(params.get("to")):
+            qs = qs.filter(opened_at__lte=to)
+        if frm := _parse_dt(params.get("from")):
+            qs = qs.filter(Q(closed_at__gte=frm) | Q(closed_at__isnull=True, opened_at__gte=frm))
         # Popups only need the open session — `?open=1` skips the history.
-        if self.request.query_params.get("open"):
+        if params.get("open"):
             qs = qs.filter(closed_at__isnull=True)
         return _limit(self.request, qs)
+
+    _CHANNELS = (
+        (BookingPayment.Method.CASH, "cash"),
+        (BookingPayment.Method.MPESA, "mpesa"),
+        (BookingPayment.Method.VISA, "card"),
+    )
+
+    def list(self, request, *args, **kwargs):
+        """Sessions with their per-channel payment totals. The totals used to be
+        six correlated subqueries per session — that re-scanned the payments
+        table ~1500x per page once sessions accumulated. A branch's sessions
+        never overlap, so one pass over its payments buckets them instead."""
+        sessions = list(self.filter_queryset(self.get_queryset()))
+        self._bucket_channel_totals(sessions)
+        serializer = self.get_serializer(sessions, many=True)
+        return Response(serializer.data)
+
+    def _bucket_channel_totals(self, sessions):
+        """Attach `_cash_in`/`_mpesa_in`/`_card_in` (+ counts) onto each session —
+        the same attributes the serializer's channel getters look for."""
+        by_branch = {}
+        for s in sessions:
+            by_branch.setdefault(s.branch_id, []).append(s)
+        now = timezone.now()
+        for branch_id, group in by_branch.items():
+            group.sort(key=lambda s: s.opened_at)
+            first_open = group[0].opened_at
+            pays = sorted(
+                BookingPayment.objects.filter(
+                    booking__branch_id=branch_id,
+                    method__in=[m for m, _ in self._CHANNELS],
+                    created_at__gte=first_open,
+                ).values_list("method", "created_at", "amount"),
+                key=lambda p: p[1],
+            )
+            times = [p[1] for p in pays]
+            for s in group:
+                # Sessions don't overlap, so each window is one slice of the
+                # sorted payments — bisect it instead of scanning every row.
+                end = s.closed_at or now
+                window = pays[bisect_left(times, s.opened_at):bisect_left(times, end)]
+                for method, name in self._CHANNELS:
+                    sel = [p for p in window if p[0] == method]
+                    setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
+                    setattr(s, f"_{name}_in_count", len(sel))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -1687,7 +1802,7 @@ class KioskMovementViewSet(
             qs = qs.filter(kind=kind)
         if reason := params.get("reason"):
             qs = qs.filter(reason=reason)
-        return _limit(self.request, qs)
+        return _limit(self.request, _range(self.request, qs, "created_at"))
 
     def get_serializer_class(self):
         return KioskMoveSerializer if self.action == "create" else KioskMovementSerializer
@@ -1737,7 +1852,7 @@ class KioskReceiptViewSet(
                 qs = qs.filter(branch_id=branch)
         else:
             qs = qs.filter(branch=user.branch)
-        return _limit(self.request, qs)
+        return _limit(self.request, _range(self.request, qs, "created_at"))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -1776,7 +1891,7 @@ class KioskPurchaseViewSet(
                 qs = qs.filter(branch_id=branch)
         else:
             qs = qs.filter(branch=user.branch)
-        return _limit(self.request, qs)
+        return _limit(self.request, _range(self.request, qs, "created_at"))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

@@ -28,7 +28,7 @@ const commOut = (s: TillSession, method: PaymentMethod) =>
 
 
 export default function Counter({ t, me }: AccountPageProps) {
-  const { data, error, loading, reload } = useApi(() => bnb.tills())
+  const { data, error, loading, reload } = useApi(() => bnb.tills({ limit: 500 }))
   const [dialog, setDialog] = useState<'' | 'open' | 'drawing' | 'close'>('')
   const [params, setParams] = useSearchParams()
   const [flash, setFlash] = useState({ text: '', bad: false })

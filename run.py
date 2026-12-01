@@ -228,7 +228,17 @@ def start(npm):
     if backend:
         print("Backend already running on :8000 — leaving it as is.")
     else:
-        procs.append(spawn([str(VENV_PY), "manage.py", "runserver", "127.0.0.1:8000"], BACKEND))
+        # Debug on = runserver (auto-reloads on edits). Off = waitress, the
+        # production WSGI server — a threaded evented server that outperforms
+        # runserver under concurrent front-desk load.
+        if read_env().get("DJANGO_DEBUG", "true").strip().lower() in {"1", "true", "yes", "on"}:
+            procs.append(spawn([str(VENV_PY), "manage.py", "runserver", "127.0.0.1:8000"], BACKEND))
+        else:
+            procs.append(spawn(
+                [str(VENV_PY), "-m", "waitress",
+                 "--listen=127.0.0.1:8000", "--threads=8", "config.wsgi:application"],
+                BACKEND,
+            ))
     if frontend:
         print("Frontend already running on :5173 — leaving it as is.")
     else:

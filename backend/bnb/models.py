@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -12,6 +13,7 @@ from django.db import models
 from django.utils import timezone
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+from django.utils.functional import cached_property
 from PIL import Image, ImageOps
 
 from accounts.models import six_digit_code
@@ -23,6 +25,23 @@ def branch_photo_path(instance, filename):
 
 def room_photo_path(instance, filename):
     return f"room_photos/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+
+
+def _client_key_of(name="", phone="", email="", id_number=""):
+    """The rollup key a guest maps to — mirrors `clientKey` in the app and the
+    clients view's grouping: ID number, then phone digits, email, name.
+    Stored on each booking (`Booking.client_key`) so rollups and lookups group
+    on an indexed column instead of recomputing the expression per row."""
+    idn = (id_number or "").strip().lower().replace("/", "_")
+    if idn:
+        return f"id:{idn}"
+    ph = re.sub(r"\D", "", phone or "")
+    if ph:
+        return f"ph:{ph}"
+    em = (email or "").strip().lower().replace("/", "_")
+    if em:
+        return f"em:{em}"
+    return f"nm:{(name or '').strip().lower().replace('/', '_')}"
 
 
 class Branch(models.Model):
@@ -260,6 +279,10 @@ class Booking(models.Model):
     guest_nationality = models.CharField(max_length=60, blank=True)
     guests = models.PositiveSmallIntegerField("number of guests", default=1)
     guest_notes = models.TextField("special requests and notes", blank=True)
+    # The clients-rollup key derived from the guest fields — maintained on save
+    # so the directory and `?client=` filter group/filter on an indexed column
+    # instead of a per-row REGEXP_REPLACE + CASE expression.
+    client_key = models.CharField(max_length=180, db_index=True, editable=False)
     kind = models.CharField(max_length=20, choices=Kind.choices)
     status = models.CharField(max_length=20, choices=Status.choices)
     start = models.DateTimeField("move-in / check-in")
@@ -289,6 +312,21 @@ class Booking(models.Model):
             models.Index(fields=["room", "status", "start", "end"], name="booking_room_period"),
         ]
 
+    # Derived-value memos — the money/billing properties feed off each other, so
+    # one serialized booking used to recompute the same room/payment walks ~8x.
+    # They're cached per instance; `_clear_prefetch` drops these names alongside
+    # the prefetch cache whenever a write path mutates the booking.
+    DERIVED_MEMO = (
+        "billed_nights", "bill_total", "earned_total", "tax_vat",
+        "_money", "paid_total", "earned_paid", "due_total", "held_total",
+    )
+
+    def save(self, *args, **kwargs):
+        self.client_key = _client_key_of(
+            self.guest_name, self.guest_phone, self.guest_email, self.guest_id_number
+        )
+        super().save(*args, **kwargs)
+
     def __str__(self):
         where = self.room.name if self.room_id else "room not yet allocated"
         return f"{self.guest_name} · {where} ({self.get_status_display()})"
@@ -309,14 +347,14 @@ class Booking(models.Model):
             return 0
         return max(0, ceil((ref - end).total_seconds() / 86400))
 
-    @property
+    @cached_property
     def billed_nights(self):
         """Nights the stay bills for — the booked span plus any late-checkout overrun."""
         from math import ceil
         booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
         return booked + self._late_nights(self.end)
 
-    @property
+    @cached_property
     def bill_total(self):
         """Estimated charge — every distinct room × its billed nights; a companion's own
         period overrides the booking's, and a shared room bills for the longest stay.
@@ -354,7 +392,7 @@ class Booking(models.Model):
         # Extra packages bill on top of the rooms — the snapshot price on each row.
         return rooms_total + sum(p.amount for p in self.extra_packages.all())
 
-    @property
+    @cached_property
     def earned_total(self):
         """The bill accrued to date — while the stay is occupied each elapsed
         night earns that night's rate (nights past checkout at the listed
@@ -406,7 +444,7 @@ class Booking(models.Model):
             for rid, (n, late) in days.items())
         return rooms_total + sum(p.amount for p in self.extra_packages.all())
 
-    @property
+    @cached_property
     def tax_vat(self):
         """The 16% VAT inside this booking's bill — a bill carrying a tax
         reference (the eTIMS/invoice code) has its VAT share invoiced already,
@@ -416,32 +454,33 @@ class Booking(models.Model):
             return Decimal(0)
         return (self.bill_total * 16 / 116).quantize(Decimal("0.01"))
 
+    @cached_property
     def _money(self):
         """Deposit + every recorded payment — cash actually moved."""
         return (self.deposit or 0) + sum(p.amount for p in self.payments.all())
 
-    @property
+    @cached_property
     def paid_total(self):
         """Money settled — the reservation deposit, every recorded payment, and
         the VAT share of a referenced bill. The tax share tops up what's still
         owing, never past the bill itself — money already covering the bill
         holds the VAT inside itself."""
-        money = self._money()
+        money = self._money
         return money + min(self.tax_vat, max(self.bill_total - money, Decimal(0)))
 
-    @property
+    @cached_property
     def earned_paid(self):
         """Money settled against the earned bill — the same rule as
         `paid_total`, only the VAT top-up stops at what's earned so far."""
-        money = self._money()
+        money = self._money
         return money + min(self.tax_vat, max(self.earned_total - money, Decimal(0)))
 
-    @property
+    @cached_property
     def due_total(self):
         """Owed to date — the earned bill past what's settled."""
         return max(self.earned_total - self.earned_paid, Decimal(0))
 
-    @property
+    @cached_property
     def held_total(self):
         """Advance held — money settled past the earned bill, waiting on nights
         still to come. It matures into payment as each night passes; on an
@@ -467,9 +506,15 @@ class Booking(models.Model):
         needed = max(1, ceil((now - end).total_seconds() / 86400))
         try:
             self.end = end + timedelta(days=needed)
+            # The derived totals memoize — drop them so the check reprices
+            # under the extended stay, and again once `end` is restored.
+            for key in self.DERIVED_MEMO:
+                self.__dict__.pop(key, None)
             return needed if self.earned_total <= self.earned_paid else 0
         finally:
             self.end = end
+            for key in self.DERIVED_MEMO:
+                self.__dict__.pop(key, None)
 
 
 class BookingGuest(models.Model):
@@ -691,6 +736,8 @@ class BookingPayment(models.Model):
     method = models.CharField(max_length=20, choices=Method.choices)
     receipt_number = models.CharField("receipt number", max_length=12, unique=True, null=True, editable=False)
     reference = models.CharField("receipt or transaction reference", max_length=60, blank=True)
+    # A free-text desk note on the payment — e.g. who the money came through.
+    note = models.CharField(max_length=200, blank=True)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = models.DateTimeField("time the payment was made", null=True, blank=True)
     # Money collected while the booking is still `reserved` — the reservation's prepayment.
@@ -702,6 +749,10 @@ class BookingPayment(models.Model):
         indexes = [
             # Till reports sum a method's payments inside each session's window.
             models.Index(fields=["booking", "method", "created_at"], name="payment_booking_method_time"),
+            # The till's per-session subqueries correlate on method + the
+            # session's time window — without this they scan the whole table
+            # (joined through booking for the branch) once per session.
+            models.Index(fields=["method", "created_at"], name="payment_method_created"),
         ]
 
     def __str__(self):
@@ -769,6 +820,8 @@ class Referral(models.Model):
     # New payments on the client's booking settle the matured commission still
     # owed — a payout expenses the open till through `payout_method`.
     auto_payout = models.BooleanField("pay out commission as the client pays", default=False)
+    # A free-text desk note on the referral — e.g. how the payout was agreed.
+    note = models.CharField(max_length=200, blank=True)
     voucher_code = models.CharField("gift voucher code", max_length=12, unique=True, null=True, editable=False)
     redeemed_at = models.DateTimeField(null=True, blank=True)
     redeemed_by = models.ForeignKey(

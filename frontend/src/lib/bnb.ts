@@ -219,6 +219,8 @@ export interface BookingPayment {
   method_label: string
   receipt_number: string
   reference: string
+  /** A free-text desk note recorded on the payment. */
+  note: string
   /** When the money actually moved — null means it was paid as it was recorded. */
   paid_at: string | null
   /** Collected while the booking was still reserved — a reservation prepayment. */
@@ -232,6 +234,8 @@ export interface BookingPaymentRegister {
   amount: number
   method: PaymentMethod
   reference?: string
+  /** A free-text desk note on the payment — optional. */
+  note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
 }
@@ -270,6 +274,8 @@ export interface Referral {
   booking_status_label: string
   referrer_name: string
   referrer_phone: string
+  /** A free-text desk note recorded on the referral — optional. */
+  note: string
   voucher_code: string
   /** The channel commission payouts leave through — picked at check-in, cash by default. */
   payout_method: ExpenseMethod
@@ -430,6 +436,8 @@ export interface ConvertStayRequest {
   amount?: number
   method?: PaymentMethod
   reference?: string
+  /** A free-text desk note on the top-up payment — optional. */
+  note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
 }
@@ -505,6 +513,8 @@ export interface PayRequest {
   amount: number
   method: PaymentMethod
   reference?: string
+  /** A free-text desk note on the payment — optional. */
+  note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
   /** Push checkout out by this many nights — the room must stay free past checkout. */
@@ -525,16 +535,20 @@ export interface PayResult {
   }
 }
 
-/** Correcting a recorded payment — amount, channel, reference or time paid.
- *  The `reason` is required: it lands on the correction's audit row. */
+/** Correcting a recorded payment — amount, channel, reference, note or time
+ *  paid. The `reason` is required: it lands on the correction's audit row. */
 export interface PaymentEdit {
   /** The payment row being corrected. */
   payment: number
   amount?: number
   method?: PaymentMethod
   reference?: string
+  /** The payment's desk note — send an empty string to clear it. */
+  note?: string
   /** When the money actually moved — null clears a recorded time. */
   paid_at?: string | null
+  /** When the payment was recorded — a wrong stamp is corrected like the rest. */
+  created_at?: string
   /** Why the record is being corrected — kept on the audit row. */
   reason: string
 }
@@ -556,6 +570,8 @@ export interface CheckinRequest {
   amount?: number
   method?: PaymentMethod
   reference?: string
+  /** A free-text desk note on the payment — optional. */
+  note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
 }
@@ -573,11 +589,38 @@ export interface CheckinResult {
 }
 
 /** Direct field edits on a booking — the agreed `rate` behind the bill (null
- *  reverts the room to its listed price), and `room` to allocate one to a
- *  reservation that was booked ahead without it. */
+ *  reverts the room to its listed price), `room` to allocate or swap one, the
+ *  stay window and the guest's own details. Send only what changed — nested
+ *  companions/payments/packages keep their own flows (they replace whole
+ *  lists when sent). The `referrer_*` fields upsert the booking's referral —
+ *  name or phone has to be sent for it to apply; `referrer_note` and
+ *  `referrer_commission` only land alongside one of them. */
 export interface BookingEdit {
-  rate?: number | null
   room?: number | null
+  guest_name?: string
+  guest_phone?: string
+  guest_email?: string
+  guest_id_type?: GuestIdType | ''
+  guest_id_number?: string
+  guest_nationality?: string
+  guest_notes?: string
+  guests?: number
+  start?: string
+  end?: string
+  /** When the stay really ended — null clears a recorded check-out stamp. */
+  actual_end?: string | null
+  /** The registration stamp — backdate a booking entered late at the desk. */
+  created_at?: string
+  rate?: number | null
+  deposit?: number | null
+  tax_reference?: string
+  /** The referrer's name — paired with `referrer_phone`. */
+  referrer_name?: string
+  referrer_phone?: string
+  /** The agreed gift-voucher amount — null prices it off the room's commission. */
+  referrer_commission?: number | null
+  /** A desk note on the referral. */
+  referrer_note?: string
 }
 
 /** Sell an extra package on a live booking — `method` collects the price in the same call. */
@@ -601,7 +644,14 @@ export interface AddPackageResult {
     paid?: string
     /** Receipt number issued to that spot payment. */
     receipt?: string
+    /** Referral commission the sale's payment settled on the spot. */
+    commission_paid?: string
   }
+}
+
+export interface RemovePackageResult {
+  booking: Booking
+  applied: { name: string }
 }
 
 export interface BookingRegister {
@@ -631,6 +681,8 @@ export interface BookingRegister {
   referrer_payout_method?: ExpenseMethod
   /** `partial` only — how much of the matured commission pays out now. */
   referrer_payout_amount?: number | null
+  /** A desk note on the referral — saved when a referral is captured. */
+  referrer_note?: string
   guests: number
   kind: BookingKind
   start: string
@@ -642,6 +694,11 @@ export interface BookingRegister {
    *  null/omitted bills the room's listed price. */
   rate?: number | null
 }
+
+/** Whether the booking carries any desk notes — the guest's own notes, a note
+ *  on one of its payments, or the referral's note. */
+export const bookingHasNotes = (b: Booking) =>
+  !!b.guest_notes?.trim() || (b.payments ?? []).some((p) => !!p.note?.trim()) || !!b.referral?.note?.trim()
 
 /** Hours a day-rest booking occupies the room, derived from its start and end. */
 export const dayRestHours = (b: Booking) =>
@@ -817,10 +874,25 @@ export interface BookingQuery {
   room?: number
   /** One client's bookings — the rollup key the directory assigns, e.g. 'ph:2547…'. */
   client?: string
+  /** Only bookings registered on/after this ISO datetime. */
+  created_from?: string
+  /** Only bookings registered on/before this ISO datetime. */
+  created_to?: string
+  /** Bookings "touched" inside the window — overlapping it, or with something
+   *  dated inside it (the booking itself, a payment, a shop sale, a voucher). */
+  activity_from?: string
+  activity_to?: string
   /** Company roles only — scope the list to one branch. */
   branch?: number
   /** Newest N rows — the server caps this at 500. */
   limit?: number
+}
+
+/** `?from`/`?to` — an inclusive `created_at` window (ISO datetimes). Report
+ *  pages pass their period so the server returns only the rows they'd keep. */
+export interface RangeQuery {
+  from?: string
+  to?: string
 }
 
 /** Per-room money rollup — the accounts page's ledger rows. */
@@ -1452,11 +1524,16 @@ export const bnb = {
   /** Sell an extra package on a live stay — `method` collects the price on the spot. */
   addPackage: (id: number, data: AddPackageRequest) =>
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),
+  /** Take a sold package off a booking — the snapshot row drops off the bill. */
+  removePackage: (id: number, packageId: number) =>
+    api.post<RemovePackageResult>(`/bnb/bookings/${id}/remove-package/`, { package: packageId }).then((r) => r.data),
 
-  referrals: share((params: { limit?: number; branch?: number } = {}) => api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data)),
+  referrals: share((params: RangeQuery & { limit?: number; branch?: number; redeemed_from?: string; redeemed_to?: string } = {}) =>
+    api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data),
+  ),
   /** Correct the referrer's details or settle the voucher's agreed amount —
    *  `commission_override` null returns it to automatic room pricing. */
-  updateReferral: (id: number, data: { referrer_name?: string; referrer_phone?: string; commission_override?: number | null }) =>
+  updateReferral: (id: number, data: { referrer_name?: string; referrer_phone?: string; commission_override?: number | null; note?: string }) =>
     api.patch<Referral>(`/bnb/referrals/${id}/`, data).then((r) => r.data),
   /** Hand over the gift voucher — the referral must have matured (client paid). */
   redeemReferral: (id: number) => api.post<Referral>(`/bnb/referrals/${id}/redeem/`).then((r) => r.data),
@@ -1494,20 +1571,20 @@ export const bnb = {
   suppliers: share(() => api.get<Supplier[]>('/bnb/suppliers/').then((r) => r.data)),
 
   /** `branch` scopes the list — company roles only. */
-  expenses: share((params: { branch?: number } = {}) => api.get<Expense[]>('/bnb/expenses/', { params }).then((r) => r.data)),
+  expenses: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<Expense[]>('/bnb/expenses/', { params }).then((r) => r.data)),
   registerExpense: (data: ExpenseRegister) => api.post<Expense>('/bnb/expenses/', data).then((r) => r.data),
   updateExpense: (id: number, data: ExpenseEdit) => api.patch<Expense>(`/bnb/expenses/${id}/`, data).then((r) => r.data),
   deleteExpense: (id: number) => api.delete(`/bnb/expenses/${id}/`),
 
   /** `branch` scopes the list — company roles only. */
-  purchases: share((params: { branch?: number } = {}) => api.get<StockPurchase[]>('/bnb/stock-purchases/', { params }).then((r) => r.data)),
+  purchases: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<StockPurchase[]>('/bnb/stock-purchases/', { params }).then((r) => r.data)),
   registerPurchase: (data: StockPurchaseRegister) => api.post<StockPurchase>('/bnb/stock-purchases/', data).then((r) => r.data),
   updatePurchase: (id: number, data: StockPurchaseEdit) => api.patch<StockPurchase>(`/bnb/stock-purchases/${id}/`, data).then((r) => r.data),
   deletePurchase: (id: number) => api.delete(`/bnb/stock-purchases/${id}/`),
 
   /** `open: '1'` returns just the live session — the popups that only check
    *  the till gate skip the whole session history this way. */
-  tills: share((params: { open?: '1'; limit?: number; branch?: number } = {}) =>
+  tills: share((params: RangeQuery & { open?: '1'; limit?: number; branch?: number } = {}) =>
     api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data),
   ),
   /** Open the counter till with a starting float. */
@@ -1542,17 +1619,17 @@ export const bnb = {
   deleteKioskItem: (id: number) => api.delete(`/bnb/kiosk-items/${id}/`),
 
   /** The kiosk stock ledger — `item`, `kind` and `reason` filter server-side. */
-  kioskMovements: share((params: { item?: number; kind?: KioskMoveKind; reason?: string; limit?: number } = {}) =>
+  kioskMovements: share((params: RangeQuery & { item?: number; kind?: KioskMoveKind; reason?: string; limit?: number } = {}) =>
     api.get<KioskMovement[]>('/bnb/kiosk-movements/', { params }).then((r) => r.data),
   ),
   /** A manual stock adjustment — a restock or a non-sale stock out. */
   moveKioskStock: (data: KioskMoveRegister) => api.post<KioskMovement>('/bnb/kiosk-movements/', data).then((r) => r.data),
 
-  kioskReceipts: share(() => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/').then((r) => r.data)),
+  kioskReceipts: share((params: RangeQuery = {}) => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/', { params }).then((r) => r.data)),
   /** Record a kiosk sale — issues a receipt and stocks the lines out atomically. */
   sellKiosk: (data: KioskSaleRegister) => api.post<KioskReceipt>('/bnb/kiosk-receipts/', data).then((r) => r.data),
 
-  kioskPurchases: share(() => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/').then((r) => r.data)),
+  kioskPurchases: share((params: RangeQuery = {}) => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/', { params }).then((r) => r.data)),
   /** Record a supplier stock-in — writes restock ledger lines, lifts stock levels
    *  and remembers the supplier for autocomplete, all atomically. */
   buyKioskStock: (data: KioskPurchaseRegister) => api.post<KioskPurchase>('/bnb/kiosk-purchases/', data).then((r) => r.data),

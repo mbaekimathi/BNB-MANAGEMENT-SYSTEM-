@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, UserPlus } from 'lucide-react'
+import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, StickyNote, UserPlus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
 import { PhoneInput } from '../components/hr/PhoneInput'
@@ -27,11 +27,12 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
   const [eName, setEName] = useState('')
   const [ePhone, setEPhone] = useState('')
   const [eComm, setEComm] = useState('')
+  const [eNote, setENote] = useState('')
   const [eErr, setEErr] = useState('')
   const [eBusy, setEBusy] = useState(false)
 
   const match = (r: Referral) =>
-    !q || `${r.referrer_name} ${r.referrer_phone} ${r.guest_name} ${r.guest_phone} ${r.voucher_code}`.toLowerCase().includes(q.toLowerCase())
+    !q || `${r.referrer_name} ${r.referrer_phone} ${r.guest_name} ${r.guest_phone} ${r.voucher_code} ${r.note}`.toLowerCase().includes(q.toLowerCase())
   const list = (data ?? []).filter(match)
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
@@ -59,6 +60,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
     setEName(r.referrer_name)
     setEPhone(r.referrer_phone)
     setEComm(r.commission_override ?? '')
+    setENote(r.note)
     setEErr('')
   }
 
@@ -73,6 +75,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
         referrer_name: eName.trim(),
         referrer_phone: ePhone.trim(),
         commission_override: eComm.trim() === '' ? null : Number(eComm),
+        note: eNote.trim(),
       })
       setData((l) => l?.map((x) => (x.id === edit.id ? next : x)) ?? null)
       setEdit(null)
@@ -190,6 +193,11 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
                 Blank prices the voucher automatically — the room's commission × billed days.
                 {edit.commission_override == null && <> It currently pays <b>{formatMoney(edit.commission)}</b> that way.</>}
               </p>
+              <Input
+                t={t} label="Note (optional)"
+                value={eNote} onChange={(e) => setENote(e.target.value)}
+                placeholder="e.g. voucher agreed at the desk" autoComplete="off" maxLength={200}
+              />
             </div>
           </Dialog>
         )}
@@ -217,6 +225,11 @@ function ReferralRow({ t, r, i, busy, onRedeem, onEdit }: { t: WorkspaceTheme; r
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{r.referrer_name}</p>
             <p className={`truncate text-xs ${t.muted}`}><Phone className="mr-1 inline size-3" />{r.referrer_phone}</p>
+            {!!r.note?.trim() && (
+              <p className={`mt-0.5 truncate text-xs ${t.muted}`} title={r.note}>
+                <StickyNote className="mr-1 inline size-3" />{r.note}
+              </p>
+            )}
           </div>
         </div>
       </td>

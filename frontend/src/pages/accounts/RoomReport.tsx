@@ -20,10 +20,14 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
+  const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
+  // Bookings stay unbounded — the referral→room map covers payouts landing on
+  // stays outside the period. Expenses are period-bounded server-side.
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const rooms = useApi(() => bnb.rooms({ branch }), [branch])
-  const expenses = useApi(() => bnb.expenses({ branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange, overlaps } = useRange()
+  const expenses = useApi(() => bnb.expenses({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')

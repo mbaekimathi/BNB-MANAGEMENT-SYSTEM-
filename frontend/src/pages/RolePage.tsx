@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, Phone, Search, Sofa, Sparkles, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading } from '../components/hr/ui'
@@ -10,7 +10,7 @@ import type { Employee } from '../lib/api'
 import { clientPath, isBranchRole, rolePath } from '../lib/roles'
 import { greetingFor, useNow } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
-import { BNB_PAGE_SLUGS, bnb, clientKey, type Booking, type Room, type RoomType } from '../lib/bnb'
+import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, type Booking, type Room, type RoomType } from '../lib/bnb'
 import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
 
@@ -20,6 +20,7 @@ const AccountsPage = lazy(() => import('./AccountsPage'))
 const BranchSettingsPage = lazy(() => import('./BranchSettingsPage'))
 const BranchTillPage = lazy(() => import('./BranchTillPage'))
 const BranchSetupPage = lazy(() => import('./BranchSetupPage'))
+const BranchTransactionsPage = lazy(() => import('./BranchTransactionsPage'))
 const CheckInPage = lazy(() => import('./CheckInPage'))
 const ClientsPage = lazy(() => import('./ClientsPage'))
 const ExtraPackagesPage = lazy(() => import('./ExtraPackagesPage'))
@@ -99,6 +100,7 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
               {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
             </h2>
             <p className={`relative mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
+            <DeskRoomStats t={t} />
           </section>
           <FrontDeskRooms t={t} me={user} basePath={basePath} />
         </>
@@ -266,7 +268,7 @@ const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king'
 const vacantDest = (me: Employee, basePath: string, free: boolean) =>
   me.role === 'branch_manager'
     ? free
-      ? `${basePath}/branch-bookings/new`
+      ? `${basePath}/branch-transactions/new`
       : `${basePath}/room-management`
     : free
       ? `${basePath}/register-client/check-in`
@@ -287,6 +289,44 @@ function RoomTimer({ occ, next, now }: { occ?: Booking; next?: Booking; now: Dat
       <Timer className="size-3" />
       {label}
     </span>
+  )
+}
+
+/** Live room counts pinned inside the desk's greeting card — free, occupied,
+ *  reserved and suspended (out-of-service) rooms. Uses the same live state a
+ *  tile gets on the board below, so each number matches what the grid shows.
+ *  Shares the rooms + fortnight bookings fetch via in-flight dedupe. */
+function DeskRoomStats({ t }: { t: WorkspaceTheme }) {
+  const rooms = useApi(bnb.rooms)
+  const bookings = useApi(recentBookings)
+  const counts = useMemo(() => {
+    const live = (bookings.data ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved')
+    const occupied = new Set(live.filter((b) => b.status === 'occupied').map((b) => b.room))
+    const reserved = new Set(live.filter((b) => b.status === 'reserved').map((b) => b.room))
+    const c: Record<RoomState, number> = { occupied: 0, reserved: 0, free: 0, unavailable: 0 }
+    for (const r of rooms.data ?? [])
+      c[occupied.has(r.id) ? 'occupied' : r.status !== 'active' ? 'unavailable' : reserved.has(r.id) ? 'reserved' : 'free'] += 1
+    return c
+  }, [rooms.data, bookings.data])
+  const ready = !!rooms.data
+  const order: RoomState[] = ['free', 'occupied', 'reserved', 'unavailable']
+  return (
+    <div className="relative mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+      {order.map((s) => {
+        const look = ROOM_STATE_LOOKS[s]
+        return (
+          <div key={s} className={`flex items-center gap-3 bg-gradient-to-br p-3 ${t.radius} ${look.wash} ${look.edge} to-transparent`}>
+            <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${look.chip}`}>
+              <look.icon className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <p className={`text-lg leading-tight tabular-nums sm:text-xl ${t.heading}`}>{ready ? counts[s] : '—'}</p>
+              <p className={`text-[11px] ${t.muted}`}>{s === 'unavailable' ? 'Suspended' : look.label}</p>
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 
@@ -492,6 +532,9 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
             : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
+          {guest && bookingHasNotes(guest) && (
+            <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
+          )}
         </p>
         {guest && <RoomBalance b={guest} />}
       </Link>
@@ -557,6 +600,9 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
             : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
+          {guest && bookingHasNotes(guest) && (
+            <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
+          )}
         </p>
         {guest && <RoomBalance b={guest} />}
         <div className="ml-auto flex shrink-0 flex-col items-end gap-1 sm:ml-0">
@@ -781,12 +827,12 @@ export default function RolePage() {
       />
     )
   else if (mgr?.slug === 'branch-till') content = <BranchTillPage item={active} t={workspace.theme} me={user} />
-  else if (mgr?.slug === 'branch-bookings')
+  else if (mgr?.slug === 'branch-transactions')
     content =
       active.slug === 'new' ? (
-        <RegisterClientPage item={active} t={workspace.theme} me={user} mode="reserve" back={`${basePath}/branch-bookings`} />
+        <RegisterClientPage item={active} t={workspace.theme} me={user} mode="reserve" back={`${basePath}/branch-transactions`} />
       ) : (
-        <ReservationsPage item={active} t={workspace.theme} me={user} />
+        <BranchTransactionsPage item={active} t={workspace.theme} me={user} />
       )
   else if (user.role === 'admin' && module?.slug === 'staff-accounts')
     content = <StaffAccountsPage item={active} t={workspace.theme} me={user} />

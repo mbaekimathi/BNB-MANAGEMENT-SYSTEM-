@@ -597,9 +597,9 @@ export const WORKSPACES: Record<Role, Workspace> = {
       { ...overview('Your branch today: guests, rooms and team.'), label: 'Branch overview', short: 'Branch' },
       clockInOut,
       {
-        slug: 'branch-bookings', label: 'Branch bookings', short: 'Bookings', icon: CalendarDays, description: 'All reservations for this branch.',
+        slug: 'branch-transactions', label: 'Branch transactions', short: 'Transactions', icon: Receipt, description: 'Every transaction at this branch — pick a day, period, month or year to review and edit them.',
         children: [
-          { slug: '', label: 'Upcoming & history', short: 'Bookings', icon: CalendarDays, description: 'Upcoming arrivals and recent booking history.' },
+          { slug: '', label: 'All transactions', short: 'Transactions', icon: Receipt, description: 'Every transaction in the picked period — a day, a period, a month or a year.' },
           { slug: 'new', label: 'New reservation', short: 'New', icon: UserPlus, description: 'Hold a room for a client\'s future stay.' },
         ],
       },

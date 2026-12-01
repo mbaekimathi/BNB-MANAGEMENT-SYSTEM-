@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
   CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Equal, Globe, IdCard,
   LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
-  RefreshCw, Search, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
+  RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -14,15 +14,16 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, stayLength,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, stayLength,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
-  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type PayResult,
+  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentMethod, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
 import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
 import { AllocateRoomDialog } from './ReservationsPage'
+import { EditPayment, EditStay } from './EditStay'
 import { CheckinPayFields, blankCheckinPay, checkinPayRequest, type CheckinPayState } from './CheckinPay'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -360,7 +361,10 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
  *  This is the only place a guest can be checked out — the boards link here. */
 function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; onChanged?: () => void }) {
   const { data: bookings, loading, setData } = useApi(() => bnb.bookings({ client: c.key, limit: 500 }), [c.key])
+  const pkgs = useApi(bnb.packages)
   const [busy, setBusy] = useState(0)
+  /** The stay open in the full edit sheet — dates, billing, payments, packages, referral. */
+  const [editingStay, setEditingStay] = useState<Booking | null>(null)
   const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' | 'same' } | null>(null)
   const [paying, setPaying] = useState<{ b: Booking; extend?: boolean } | null>(null)
   const [editingPay, setEditingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
@@ -392,7 +396,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
       for (const p of b.payments ?? []) {
         // Only real money gets a receipt — pay-later markers carry no amount.
-        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 ? { b, p: receiptPayment(p) } : undefined, pay: { b, p } })
+        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 ? { b, p: receiptPayment(p) } : undefined, pay: { b, p } })
       }
     }
     return out.sort((a, b) => b.date.localeCompare(a.date))
@@ -595,6 +599,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                   </Button>
                   <StayActions
                     t={t} b={current} busy={busy === current.id} credit={Number(c.credit)}
+                    onEdit={() => setEditingStay(current)}
                     onCheckin={() => setCheckingIn(current)}
                     onConvert={() => setConverting(current)}
                     onAllocate={() => setAllocating(current)}
@@ -670,12 +675,45 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
             </AnimatePresence>
           </div>
         </div>
+
+        {/* Desk notes on the live stay — the guest's own notes, notes on its
+            payments and the referral's note. They only show while the stay is
+            live: once the client checks out `current` clears and they fold
+            back into the history and transaction rows. */}
+        {current && bookingHasNotes(current) && (
+          <div className={`relative mt-5 border-t pt-4 ${t.sidebarDivider}`}>
+            <p className={`mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>
+              <Star className="size-3.5 fill-amber-400 text-amber-400" /> Notes on this stay
+            </p>
+            <ul className="space-y-1.5 text-xs">
+              {!!current.guest_notes?.trim() && (
+                <li className="flex gap-2">
+                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>Guest</span>
+                  <span className="min-w-0">{current.guest_notes}</span>
+                </li>
+              )}
+              {(current.payments ?? []).filter((p) => !!p.note?.trim()).map((p) => (
+                <li key={p.id} className="flex gap-2">
+                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>{p.receipt_number || 'Payment'}</span>
+                  <span className="min-w-0">{p.note}</span>
+                </li>
+              ))}
+              {!!current.referral?.note?.trim() && (
+                <li className="flex gap-2">
+                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>Referral</span>
+                  <span className="min-w-0">{current.referral.note}</span>
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
       </section>
 
       <div id="cp-history" className="scroll-mt-24">
         <Panel t={t} title="Stay history" actions={<Pill tone="blue">{bookings?.length ?? c.bookings}</Pill>}>
           <HistoryBody
             t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy} credit={Number(c.credit)}
+            onEdit={setEditingStay}
             onEditBill={setBilling}
             onCheckin={setCheckingIn}
             onConvert={setConverting}
@@ -795,6 +833,18 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setPaying(null)
               setFlash({ text: payText(paying.b, applied, next), bad: false })
+              onChanged?.()
+            }}
+          />
+        )}
+        {editingStay && (
+          <EditStay
+            key={editingStay.id} t={t} b={editingStay} rooms={rooms} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')}
+            onClose={() => setEditingStay(null)}
+            onDone={(next, message) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setEditingStay(next)
+              if (message) setFlash({ text: message, bad: false })
               onChanged?.()
             }}
           />
@@ -1061,7 +1111,7 @@ function TxnsBody({ t, txns, loading, th, onEdit }: {
 
 /** Every booking the client has made at the branch, with per-stay actions.
  *  The same table fills the panel and the stay-history sheet. */
-function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEditBill, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
+function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, onEditBill, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
   t: WorkspaceTheme
   bookings: Booking[] | null
   loading: boolean
@@ -1070,6 +1120,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEditBil
   busy: number
   /** The client's outstanding house-held credit — feeds each row's redeem item. */
   credit: number
+  onEdit: (b: Booking) => void
   onEditBill: (b: Booking) => void
   onCheckin: (b: Booking) => void
   onConvert: (b: Booking) => void
@@ -1147,6 +1198,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEditBil
                 <td className="px-3 py-3 text-right">
                   <StayActions
                     t={t} b={b} busy={busy === b.id} credit={credit}
+                    onEdit={() => onEdit(b)}
                     onCheckin={() => onCheckin(b)}
                     onConvert={() => onConvert(b)}
                     onAllocate={() => onAllocate(b)}
@@ -1482,12 +1534,13 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
 /** A stay's action links collapsed into one dropdown — room change, extra
  *  packages, payment and checkout. `position: fixed` so the menu isn't clipped
  *  by the table's horizontal scroll container. */
-function StayActions({ t, b, busy, credit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
+function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
   t: WorkspaceTheme
   b: Booking
   busy: boolean
   /** The client's outstanding house-held credit — the redeem item shows past 0. */
   credit: number
+  onEdit: () => void
   onCheckin: () => void
   onConvert: () => void
   onAllocate: () => void
@@ -1531,8 +1584,6 @@ function StayActions({ t, b, busy, credit, onCheckin, onConvert, onAllocate, onM
 
   // Day rests bill by the hour — the nightly-rate change math doesn't apply.
   const active = b.status === 'occupied' || b.status === 'reserved'
-  // Checked out with a balance — the only thing left is collecting it.
-  const owing = b.status === 'credit'
   const item = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs font-semibold transition ${t.radius} ${t.navIdle}`
   const go = (fn: () => void) => () => { setOpen(false); fn() }
   return (
@@ -1554,6 +1605,9 @@ function StayActions({ t, b, busy, credit, onCheckin, onConvert, onAllocate, onM
             style={{ top: pos.top, right: pos.right }}
             className={`fixed z-[70] w-44 origin-top-right overflow-hidden p-1 ${t.radius} ${t.card} shadow-xl shadow-black/10 dark:shadow-black/40`}
           >
+            <button type="button" role="menuitem" onClick={go(onEdit)} className={item}>
+              <Pencil className="size-3.5" /> Edit stay
+            </button>
             {b.status === 'reserved' && (
               <button type="button" role="menuitem" onClick={go(onCheckin)} className={item}>
                 <LogIn className="size-3.5" /> Check in
@@ -1605,9 +1659,6 @@ function StayActions({ t, b, busy, credit, onCheckin, onConvert, onAllocate, onM
               <button type="button" role="menuitem" onClick={go(onCancel)} className={`${item} hover:!text-rose-500`}>
                 <Ban className="size-3.5" /> Cancel booking
               </button>
-            )}
-            {!active && !owing && (
-              <p className={`px-3 py-2.5 text-xs ${t.muted}`}>Stay {b.status_label.toLowerCase()} — nothing to do.</p>
             )}
           </motion.div>
         )}
@@ -2666,6 +2717,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   const [dirty, setDirty] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
   const [ref, setRef] = useState('')
+  const [note, setNote] = useState('')
   const [paidAt, setPaidAt] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -2712,6 +2764,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         amount: method === 'later' ? 0 : Number(shown),
         method,
         reference: method === 'cash' || method === 'later' ? undefined : ref.trim() || undefined,
+        note: note.trim() || undefined,
         paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
         extend_nights: extra > 0 ? extra : undefined,
       })
@@ -2820,6 +2873,11 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
             t={t} label="Time paid" type="datetime-local" disabled={method === 'later'}
             value={shownPaidAt} onChange={(e) => setPaidAt(e.target.value)}
           />
+          <Input
+            t={t} label="Note (optional)"
+            value={note} onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. paid through a relative" autoComplete="off" maxLength={200}
+          />
 
           {tillBlock && method !== 'later' && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
@@ -2840,127 +2898,6 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
  *  paid. The `reason` is required and lands on the correction's audit row, so
  *  the money ledger never changes without a note. Markers and house credit
  *  don't come through here — only desk money gets an edit button. */
-function EditPayment({ t, b, p, onClose, onDone }: {
-  t: WorkspaceTheme
-  b: Booking
-  p: BookingPayment
-  onClose: () => void
-  onDone: (next: Booking, applied: PaymentEditResult['applied']) => void
-}) {
-  const [amount, setAmount] = useState(String(Number(p.amount)))
-  const [method, setMethod] = useState<PaymentMethod>(p.method)
-  const [ref, setRef] = useState(p.reference)
-  const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
-  const [reason, setReason] = useState('')
-  const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [busy, onClose])
-
-  const needsRef = method === 'mpesa' || method === 'visa' || method === 'bank'
-  const amountChanged = Number(amount) !== Number(p.amount)
-  const methodChanged = method !== p.method
-  const refChanged = ref.trim() !== p.reference
-  const paidAtChanged = !!paidAt && new Date(paidAt).toISOString() !== new Date(p.paid_at ?? p.created_at).toISOString()
-  const changed = amountChanged || methodChanged || refChanged || paidAtChanged
-  const ok = Number(amount) > 0 && (!needsRef || !!ref.trim()) && !!reason.trim() && changed
-
-  async function confirm() {
-    if (!ok) return
-    setBusy(true)
-    setErr('')
-    try {
-      const r = await bnb.editPayment(b.id, {
-        payment: p.id,
-        amount: amountChanged ? Number(amount) : undefined,
-        method: methodChanged ? method : undefined,
-        reference: refChanged ? ref.trim() : undefined,
-        paid_at: paidAtChanged ? new Date(paidAt).toISOString() : undefined,
-        reason: reason.trim(),
-      })
-      onDone(r.booking, r.applied)
-    } catch (e) {
-      setErr(parseApiError(e).message)
-      setBusy(false)
-    }
-  }
-
-  return (
-    <motion.div
-      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
-      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    >
-      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-      <motion.div
-        role="dialog" aria-modal="true" aria-label={`Correct payment ${p.receipt_number}`}
-        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              <Pencil className="size-5" />
-            </span>
-            <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>Correct payment</h3>
-              <p className={`text-xs ${t.muted}`}>{p.payer} · {p.receipt_number} · booking #{b.id}</p>
-            </div>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
-            <X className="size-4" />
-          </button>
-        </header>
-
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-            <p className="flex justify-between"><span className={t.muted}>Recorded</span><b>{formatMoney(p.amount)} · {p.method_label}</b></p>
-            <p className="flex justify-between"><span className={t.muted}>Paid at</span><span>{fmtDT(p.paid_at ?? p.created_at)}</span></p>
-            {p.reference && <p className="flex justify-between"><span className={t.muted}>Reference</span><span>{p.reference}</span></p>}
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Select t={t} label="Method" value={method} required onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-            <Input
-              t={t} label="Amount" type="number" min={0} step="0.01" required
-              value={amount} onChange={(e) => setAmount(e.target.value)}
-            />
-          </div>
-          <Input
-            t={t} label={needsRef ? 'Reference' : 'Reference (optional)'} required={needsRef}
-            value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
-            placeholder="Transaction / M-Pesa code" autoComplete="off"
-          />
-          <Input
-            t={t} label="Time paid" type="datetime-local"
-            value={paidAt} onChange={(e) => setPaidAt(e.target.value)}
-          />
-          <Textarea
-            t={t} label="Reason for the correction" required
-            value={reason} onChange={(e) => setReason(e.target.value)}
-            placeholder="Why is this payment being corrected?"
-          />
-
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
-        </div>
-
-        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
-          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <Check className="size-4" /> Save correction
-          </Button>
-        </footer>
-      </motion.div>
-    </motion.div>
-  )
-}
-
 /** Sell an extra package on a live stay — pick from the branch catalogue, say
  *  who it's for, and collect the price on the spot (or leave it on the bill).
  *  Collecting needs the counter till open and, for a receptionist, their own

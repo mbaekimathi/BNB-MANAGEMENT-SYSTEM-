@@ -16,7 +16,7 @@ const METHOD_ICON: Record<DrawingMethod, typeof Wallet> = { cash: Wallet, mpesa:
 /** Drawings taken from the open till — the list lives here; the "Register
  *  drawing" link opens the register popup. */
 export default function Drawings({ t, me }: AccountPageProps) {
-  const { data, error, loading, reload } = useApi(() => bnb.tills())
+  const { data, error, loading, reload } = useApi(() => bnb.tills({ open: '1' }))
   /** The popup sits behind `?register` — the sidebar link and the button on
    *  this page both set it; removing it closes the popup. */
   const [params, setParams] = useSearchParams()
