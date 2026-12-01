@@ -857,6 +857,11 @@ class BookingSerializer(serializers.ModelSerializer):
     tax = serializers.SerializerMethodField()
     paid = serializers.SerializerMethodField()
     balance = serializers.SerializerMethodField()
+    earned = serializers.SerializerMethodField()
+    due = serializers.SerializerMethodField()
+    held = serializers.SerializerMethodField()
+    nightly = serializers.SerializerMethodField()
+    proceed_nights = serializers.SerializerMethodField()
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
     # Write-only referral capture — the person who sent this client, for new guests.
     referrer_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
@@ -890,13 +895,14 @@ class BookingSerializer(serializers.ModelSerializer):
             "guest_id_type", "guest_id_type_label", "guest_id_number",
             "guest_nationality", "guests", "guest_notes", "companions", "payments", "packages",
             "kind", "kind_label", "status", "status_label",
-            "start", "end", "nights", "deposit", "tax_reference", "rate", "bill", "tax", "paid", "balance",
+            "start", "end", "actual_end", "nights", "deposit", "tax_reference", "rate", "bill", "tax", "paid", "balance",
+            "earned", "due", "held", "nightly", "proceed_nights",
             "referrer_name", "referrer_phone", "referrer_commission",
             "referrer_payout_status", "referrer_payout_method", "referrer_payout_amount",
             "referral", "vouchers",
             "created_by_name", "created_at",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "actual_end", "created_at"]
 
     def get_nights(self, obj):
         return obj.billed_nights
@@ -922,8 +928,31 @@ class BookingSerializer(serializers.ModelSerializer):
         return str(obj.paid_total)
 
     def get_balance(self, obj):
-        """What the guest still owes — negative means they've overpaid."""
+        """What's left on the booked stay — negative means they've overpaid."""
         return str(Decimal(self.get_bill(obj)) - Decimal(self.get_paid(obj)))
+
+    def get_earned(self, obj):
+        """Bill accrued to date — each elapsed night earns its rate while the
+        stay is occupied; equals `bill` once the stay ends."""
+        return str(obj.earned_total)
+
+    def get_due(self, obj):
+        """Owed to date — `earned` past what's settled."""
+        return str(obj.due_total)
+
+    def get_held(self, obj):
+        """Advance held — settled past `earned`, waiting on nights still to come."""
+        return str(obj.held_total)
+
+    def get_nightly(self, obj):
+        """The stay's effective nightly rate — the agreed `rate`, else the
+        room's listed price; a day rest's flat charge."""
+        return str(obj.rate if obj.rate is not None else (obj.room.price if obj.room else Decimal(0)))
+
+    def get_proceed_nights(self, obj):
+        """Nights the held advance buys to reach the next checkout boundary —
+        0 when the stay can't proceed on its own money."""
+        return obj.proceed_nights
 
     def validate_guest_name(self, value):
         value = value.strip()
@@ -1317,6 +1346,17 @@ class CancelBookingSerializer(serializers.Serializer):
     future stay; 'keep' leaves it on record as a refund due."""
 
     settle = serializers.ChoiceField(choices=["keep", "refund", "voucher"], required=False, default="keep")
+    method = serializers.ChoiceField(choices=MONEY_METHODS, required=False)
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+
+
+class CheckoutBookingSerializer(serializers.Serializer):
+    """What happens to advance held when a guest leaves before their booked
+    checkout — 'refund' hands it back through a channel (the till must be open)
+    and the stay reprices to the nights slept; the default 'keep' lets the
+    house keep it — the stay bills its booked span."""
+
+    settle = serializers.ChoiceField(choices=["keep", "refund"], required=False, default="keep")
     method = serializers.ChoiceField(choices=MONEY_METHODS, required=False)
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
 

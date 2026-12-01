@@ -8,7 +8,7 @@
 
 Employees sign in with their **6-digit code** and password, and land on their role's page (e.g. `/branch-employee`).
 New sign-ups choose their own code, upload a profile picture, join as **Branch Employee** and stay
-**Pending activation** until an admin activates them in Django admin (`/admin/` → Users → "Activate selected employees").
+**Pending activation** until an admin activates them in Django admin (`/site-admin/` → Users → "Activate selected employees").
 
 Roles: Admin, Company Manager, IT Support, Company Store Manager, Branch Store Manager, Branch Manager,
 Branch Receptionist, Branch Employee. Admins change an employee's role in Django admin.
@@ -25,7 +25,7 @@ Both entries are installable progressive web apps — open them in Chrome/Edge a
 
 `frontend/public/manifest*.json` hold the per-app name/icon/scope, `frontend/public/sw.js` is the
 shared service worker (network-first for pages, cache-first for hashed assets, never caches
-`/api`, `/admin`, `/media` or dev modules). The apartment icons are generated — regenerate with
+`/api`, `/site-admin`, `/media` or dev modules). The apartment icons are generated — regenerate with
 `python frontend/scripts/generate_icons.py` after changing `frontend/public/favicon.svg` too.
 On iPhone/iPad install via Share → Add to Home Screen.
 
@@ -75,7 +75,7 @@ python manage.py test accounts                         # run the tests
 ```bash
 cd frontend
 npm install
-npm run dev        # proxies /api and /admin to http://127.0.0.1:8000
+npm run dev        # proxies /api and /site-admin to http://127.0.0.1:8000
 npm run build      # production build in frontend/dist
 ```
 

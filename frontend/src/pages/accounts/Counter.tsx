@@ -2,13 +2,13 @@ import axios from 'axios'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDownToLine, ArrowUpFromLine, Calculator, ChevronDown,
-  CreditCard, DoorClosed, DoorOpen, Lock, Scale, Smartphone, Wallet,
+  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Scale, Smartphone, Wallet,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Stat, Textarea } from '../../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
-import { bnb, DRAWING_LABEL, type DrawingMethod, type TillSession } from '../../lib/bnb'
+import { bnb, DRAWING_LABEL, EXPENSE_CATEGORIES, type DrawingMethod, type PaymentMethod, type TillSession } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import { Dialog, DialogFooter } from './Dialog'
@@ -16,6 +16,14 @@ import type { AccountPageProps } from './types'
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** The kind a commission payout lists under in a session's spend — the
+ *  'commission' expense category's display label. */
+const COMM_KIND = EXPENSE_CATEGORIES.find((c) => c.value === 'commission')?.label ?? 'Referral commission'
+
+/** Referral payouts that left through one channel of a session's spend. */
+const commOut = (s: TillSession, method: PaymentMethod) =>
+  s.spend.filter((e) => e.kind === COMM_KIND && e.method === method).reduce((a, e) => a + Number(e.amount), 0)
 
 
 
@@ -120,11 +128,12 @@ export default function Counter({ t, me }: AccountPageProps) {
         <>
           {current && (
             <>
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
                 <Stat t={t} i={0} icon={Wallet} label="Opening" value={formatMoney(Number(current.opening_float) + Number(current.opening_mpesa) + Number(current.opening_card))} hint="cash + M-Pesa + Visa" />
                 <Stat t={t} i={1} icon={ArrowUpFromLine} label="Received" value={formatMoney(Number(current.cash_in) + Number(current.mpesa_in) + Number(current.card_in))} hint={`${current.cash_in_count + current.mpesa_in_count + current.card_in_count} ${current.cash_in_count + current.mpesa_in_count + current.card_in_count === 1 ? 'payment' : 'payments'} on bookings`} />
                 <Stat t={t} i={2} icon={ArrowDownToLine} label="Money out" value={formatMoney(Number(current.drawings_total) + Number(current.expenses_total) + Number(current.stock_out))} hint={`${current.drawings.length} ${current.drawings.length === 1 ? 'drawing' : 'drawings'} + expenses & stock`} />
-                <Stat t={t} i={3} icon={Scale} label="Expected" value={formatMoney(Number(current.expected) + Number(current.expected_mpesa) + Number(current.expected_card))} hint="across all channels" />
+                <Stat t={t} i={3} icon={HandCoins} label="Commissions" value={formatMoney(commOut(current, 'cash') + commOut(current, 'mpesa') + commOut(current, 'visa'))} hint="referral payouts · within money out" />
+                <Stat t={t} i={4} icon={Scale} label="Expected" value={formatMoney(Number(current.expected) + Number(current.expected_mpesa) + Number(current.expected_card))} hint="across all channels" />
               </div>
               <TillReport t={t} s={current} title="Your current till" />
             </>
@@ -193,8 +202,13 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     },
     {
       label: 'Expenses & stock',
-      hint: 'paid spend & payouts out of the till',
-      mpesa: Number(s.expenses_mpesa), cash: Number(s.expenses_cash) + Number(s.stock_out), visa: Number(s.expenses_card), sign: 'out',
+      hint: 'paid spend out of the till',
+      mpesa: Number(s.expenses_mpesa) - commOut(s, 'mpesa'), cash: Number(s.expenses_cash) + Number(s.stock_out) - commOut(s, 'cash'), visa: Number(s.expenses_card) - commOut(s, 'visa'), sign: 'out',
+    },
+    {
+      label: 'Commissions',
+      hint: 'referral payouts out of the till',
+      mpesa: commOut(s, 'mpesa'), cash: commOut(s, 'cash'), visa: commOut(s, 'visa'), sign: 'out',
     },
     {
       label: 'Expected',

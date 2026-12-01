@@ -7,16 +7,16 @@
  *    deploy is picked up immediately (a stale shell once broke this app);
  *  - /assets/ and /icons/ are cache-first — Vite hashes asset filenames, so
  *    they're immutable;
- *  - /api, /admin, /media, /static and Vite's dev-module paths are never
+ *  - /api, /site-admin, /media, /static and Vite's dev-module paths are never
  *    cached — they're live, authed or unhashed dev responses.
  * Bump VERSION to force a clean cache on the next load. */
-const VERSION = 'v1'
+const VERSION = 'v2'
 const SHELL_CACHE = `haven-shell-${VERSION}`
 const ASSET_CACHE = `haven-assets-${VERSION}`
 const PAGE_CACHE = `haven-pages-${VERSION}`
 const CACHES = [SHELL_CACHE, ASSET_CACHE, PAGE_CACHE]
 const SHELL = ['/', '/index.html', '/chat.html', '/manifest.json', '/manifest-chat.json']
-const NEVER_CACHE = /^\/(api|admin|media|static|src|node_modules|@vite|@fs|@react-refresh|__vite)(\/|$)/
+const NEVER_CACHE = /^\/(api|site-admin|media|static|src|node_modules|@vite|@fs|@react-refresh|__vite)(\/|$)/
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))

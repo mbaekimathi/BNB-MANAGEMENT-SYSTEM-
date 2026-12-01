@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
@@ -12,6 +12,7 @@ import { useNow } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
 import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
+import { DepartureNags } from './DepartureNags'
 
 /** An in-page section the sidebar links to by anchor — the client portal's
  *  sections replace the nav links while a portal is open. */
@@ -161,17 +162,32 @@ function SideNav({ workspace, user, basePath, active, module, account, hideLinks
   return (
     <>
       {(module || account) && (
-        <Link
-          to={hideLinks && module ? base : basePath}
-          onClick={onNavigate}
-          aria-label={hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}
-          className={`group relative mb-4 flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
-            rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
-          }`}
-        >
-          <ArrowLeft className="size-4 shrink-0 transition-transform group-hover:-translate-x-0.5" />
-          <span className={rail ? 'md:max-lg:hidden' : ''}>{hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}</span>
-        </Link>
+        <div className="mb-4 flex flex-col gap-1">
+          <Link
+            to={hideLinks && module ? base : basePath}
+            onClick={onNavigate}
+            aria-label={hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}
+            className={`group relative flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
+              rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
+            }`}
+          >
+            <ArrowLeft className="size-4 shrink-0 transition-transform group-hover:-translate-x-0.5" />
+            <span className={rail ? 'md:max-lg:hidden' : ''}>{hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}</span>
+          </Link>
+          {hideLinks && module && (
+            <Link
+              to={basePath}
+              onClick={onNavigate}
+              aria-label="Dashboard"
+              className={`group relative flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
+                rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
+              }`}
+            >
+              <LayoutDashboard className="size-4 shrink-0" />
+              <span className={rail ? 'md:max-lg:hidden' : ''}>Dashboard</span>
+            </Link>
+          )}
+        </div>
       )}
       <p className={`mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] ${rail ? 'md:max-lg:hidden' : ''} ${t.sidebarMuted}`}>
         {module?.label ?? (account ? active.label : user.role_label)}
@@ -569,6 +585,27 @@ function NotificationBell({ workspace, basePath }: { workspace: Workspace; baseP
   )
 }
 
+/** Header refresh — reloads the whole app, so it picks up the latest deploy
+ *  and re-runs every data fetch. The icon spins while the reload kicks in. */
+function RefreshButton({ t }: { t: Workspace['theme'] }) {
+  const [spinning, setSpinning] = useState(false)
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (spinning) return
+        setSpinning(true)
+        window.location.reload()
+      }}
+      aria-label="Refresh app"
+      title="Refresh app"
+      className={`grid size-10 shrink-0 place-items-center rounded-xl transition ${t.iconButton}`}
+    >
+      <RefreshCw className={`size-5 ${spinning ? 'animate-spin' : ''}`} />
+    </button>
+  )
+}
+
 function HeaderClock({ className }: { className: string }) {
   const now = useNow()
   return (
@@ -591,8 +628,6 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
   const [drawerOpen, setDrawerOpen] = useState(false)
   const bottomItems = (module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)).slice(0, 4)
   const navBase = module ? `${basePath}/${module.slug}` : basePath
-  /** The role's landing page is the dashboard itself — no link back to it there. */
-  const isLanding = !module && !account && active.slug === ''
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -681,17 +716,8 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
               </p>
               <h1 className={`truncate text-lg leading-tight sm:text-xl ${t.heading}`}>{active.label}</h1>
             </div>
-            {!isLanding && (
-              <Link
-                to={basePath}
-                aria-label="Back to dashboard"
-                className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${t.iconButton}`}
-              >
-                <LayoutDashboard className="size-4" />
-                <span className="hidden sm:inline">Dashboard</span>
-              </Link>
-            )}
             <HeaderClock className={t.muted} />
+            <RefreshButton t={t} />
             {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} />}
             <ThemeToggle className={t.iconButton} />
             <UserMenu workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
@@ -702,6 +728,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
           <div className="mx-auto w-full max-w-7xl">
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} onLogout={onLogout} />
+            {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

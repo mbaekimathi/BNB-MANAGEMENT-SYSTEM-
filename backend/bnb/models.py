@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -263,6 +264,9 @@ class Booking(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices)
     start = models.DateTimeField("move-in / check-in")
     end = models.DateTimeField("check-out")
+    # When the guest really left — set at checkout. An early-departure refund
+    # shortens `end` to it; a late stay keeps billing past `end` after closing.
+    actual_end = models.DateTimeField("actual check-out", null=True, blank=True)
     deposit = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tax_reference = models.CharField("tax invoice / reference code", max_length=64, blank=True)
     rate = models.DecimalField(
@@ -290,13 +294,20 @@ class Booking(models.Model):
         return f"{self.guest_name} · {where} ({self.get_status_display()})"
 
     def _late_nights(self, end):
-        """Nights a still-occupied stay has run past checkout — each extra night
-        bills on at the room's listed price, so the guest's credit keeps
-        accumulating until they actually check out."""
+        """Nights the stay ran past checkout — while occupied they keep
+        accruing; once the guest leaves, `actual_end` freezes how far it
+        overran so the extra nights stay on the bill after closing. Each extra
+        night bills on at the room's listed price."""
         from math import ceil
-        if self.status != Booking.Status.OCCUPIED or self.kind == Booking.Kind.DAY_REST:
+        if self.kind == Booking.Kind.DAY_REST:
             return 0
-        return max(0, ceil((timezone.now() - end).total_seconds() / 86400))
+        if self.status == Booking.Status.OCCUPIED:
+            ref = timezone.now()
+        elif self.actual_end is not None:
+            ref = self.actual_end
+        else:
+            return 0
+        return max(0, ceil((ref - end).total_seconds() / 86400))
 
     @property
     def billed_nights(self):
@@ -344,6 +355,58 @@ class Booking(models.Model):
         return rooms_total + sum(p.amount for p in self.extra_packages.all())
 
     @property
+    def earned_total(self):
+        """The bill accrued to date — while the stay is occupied each elapsed
+        night earns that night's rate (nights past checkout at the listed
+        price), so paid-ahead money is an advance held until its night comes.
+        An ended stay earned its whole bill; a stay not yet started earned
+        only its sold packages; a cancelled stay earned nothing — money left
+        on it is all held."""
+        from math import ceil
+        if self.status == Booking.Status.CANCELLED:
+            return Decimal(0)
+        if self.status != Booking.Status.OCCUPIED:
+            # Reserved earns nothing yet — only packages already sold on it.
+            if self.status == Booking.Status.RESERVED:
+                return sum((p.amount for p in self.extra_packages.all()), Decimal(0))
+            return self.bill_total
+        if self.kind == Booking.Kind.DAY_REST:
+            return self.bill_total
+        now = timezone.now()
+
+        def listed(room):
+            return room.price
+
+        # Same per-room walk as `bill_total`, but each room's nights are the
+        # elapsed ones — capped at its booked span — plus overrun at listed.
+        days, prices, rooms = {}, {}, {}
+        if self.room_id:
+            booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
+            # In house = consuming tonight — the current night counts even if
+            # the booked start is still a moment ahead.
+            elapsed = max(1, ceil((now - self.start).total_seconds() / 86400))
+            days[self.room_id] = (min(elapsed, booked), max(0, elapsed - booked))
+            prices[self.room_id] = self.rate if self.rate is not None else listed(self.room)
+            rooms[self.room_id] = self.room
+        for c in self.companions.all():
+            if not c.room_id:
+                continue
+            s, e = c.start or self.start, c.end or self.end
+            booked = max(1, ceil((e - s).total_seconds() / 86400))
+            elapsed = max(0, ceil((now - s).total_seconds() / 86400))
+            earned, late = min(elapsed, booked), max(0, elapsed - booked)
+            prev = days.get(c.room_id, (0, 0))
+            days[c.room_id] = (max(prev[0], earned), max(prev[1], late))
+            prices[c.room_id] = c.rate if c.rate is not None else (
+                listed(c.room) if c.room else Decimal(0))
+            rooms[c.room_id] = c.room
+        rooms_total = sum(
+            prices.get(rid, Decimal(0)) * n
+            + (listed(rooms[rid]) if rooms[rid] else Decimal(0)) * late
+            for rid, (n, late) in days.items())
+        return rooms_total + sum(p.amount for p in self.extra_packages.all())
+
+    @property
     def tax_vat(self):
         """The 16% VAT inside this booking's bill — a bill carrying a tax
         reference (the eTIMS/invoice code) has its VAT share invoiced already,
@@ -353,14 +416,60 @@ class Booking(models.Model):
             return Decimal(0)
         return (self.bill_total * 16 / 116).quantize(Decimal("0.01"))
 
+    def _money(self):
+        """Deposit + every recorded payment — cash actually moved."""
+        return (self.deposit or 0) + sum(p.amount for p in self.payments.all())
+
     @property
     def paid_total(self):
         """Money settled — the reservation deposit, every recorded payment, and
         the VAT share of a referenced bill. The tax share tops up what's still
         owing, never past the bill itself — money already covering the bill
         holds the VAT inside itself."""
-        money = (self.deposit or 0) + sum(p.amount for p in self.payments.all())
+        money = self._money()
         return money + min(self.tax_vat, max(self.bill_total - money, Decimal(0)))
+
+    @property
+    def earned_paid(self):
+        """Money settled against the earned bill — the same rule as
+        `paid_total`, only the VAT top-up stops at what's earned so far."""
+        money = self._money()
+        return money + min(self.tax_vat, max(self.earned_total - money, Decimal(0)))
+
+    @property
+    def due_total(self):
+        """Owed to date — the earned bill past what's settled."""
+        return max(self.earned_total - self.earned_paid, Decimal(0))
+
+    @property
+    def held_total(self):
+        """Advance held — money settled past the earned bill, waiting on nights
+        still to come. It matures into payment as each night passes; on an
+        early checkout it releases back to the guest or stays with the house."""
+        return max(self.earned_paid - self.earned_total, Decimal(0))
+
+    @property
+    def proceed_nights(self):
+        """How many nights the held advance buys to reach the next checkout
+        boundary — 0 when the stay can't proceed on its own money. Each
+        elapsed overrun night reprices to the agreed rate once it moves
+        inside the booked span, so coverage is judged on the bill after the
+        extension, not the one showing now."""
+        from math import ceil
+        if (
+            self.status != Booking.Status.OCCUPIED
+            or self.kind == Booking.Kind.DAY_REST
+            or not self.room_id
+        ):
+            return 0
+        now = timezone.now()
+        end = self.end
+        needed = max(1, ceil((now - end).total_seconds() / 86400))
+        try:
+            self.end = end + timedelta(days=needed)
+            return needed if self.earned_total <= self.earned_paid else 0
+        finally:
+            self.end = end
 
 
 class BookingGuest(models.Model):

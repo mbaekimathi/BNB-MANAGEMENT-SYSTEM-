@@ -241,7 +241,7 @@ def start(npm):
 
     print(f"\n\033[1;32mBnB system is running:\033[0m")
     print(f"  Employee login : {FRONTEND_URL}/login")
-    print("  Admin (approve staff): http://127.0.0.1:8000/admin")
+    print("  Admin (approve staff): http://127.0.0.1:8000/site-admin")
     webbrowser.open(f"{FRONTEND_URL}/login")
     if not procs:
         return  # Both were already up — nothing here to babysit.

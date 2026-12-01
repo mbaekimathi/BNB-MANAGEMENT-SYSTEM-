@@ -1,10 +1,11 @@
 import posixpath
 
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
+from django.contrib.staticfiles.views import serve as serve_static
 from django.http import FileResponse, Http404, HttpResponse
 from django.urls import include, path, re_path
+from django.views.static import serve as serve_media
 
 admin.site.site_header = "BnB Management Admin"
 admin.site.site_title = "BnB Management"
@@ -43,9 +44,18 @@ def spa(request):
 
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    # Django admin lives at /site-admin/ — /admin/... belongs to the React
+    # app's admin workspace (role slug "admin"), and giving both the same
+    # prefix sent every SPA admin page straight to the Django login.
+    path("site-admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
     path("api/hr/", include("hr.urls")),
     path("api/bnb/", include("bnb.urls")),
-    re_path(r"^(?!api/|admin/).*$", spa),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Serve static & media through Django as well as from the docroot —
+    # hosts that never wire public/static -> staticfiles still get styled
+    # admin pages, and the finders locate app assets even before
+    # collectstatic has run. insecure=True lifts serve()'s DEBUG-only check.
+    re_path(r"^static/(?P<path>.*)$", serve_static, {"insecure": True}),
+    re_path(r"^media/(?P<path>.*)$", serve_media, {"document_root": settings.MEDIA_ROOT}),
+    re_path(r"^(?!api/|site-admin/|static/|media/).*$", spa),
+]

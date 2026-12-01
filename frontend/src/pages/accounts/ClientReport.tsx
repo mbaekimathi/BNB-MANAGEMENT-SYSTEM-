@@ -79,10 +79,10 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           nights: sum(stays.map((b) => b.nights)),
           billed,
           paid,
-          /** Paid ahead beyond the bill — money held for the client. */
-          advance: Math.max(0, paid - billed),
-          /** Still owed on the billed stays — credit extended to the client. */
-          credit: Math.max(0, billed - paid),
+          /** Paid ahead of the nights slept — money held for the client. */
+          advance: sum(stays.map((b) => Number(b.held))),
+          /** Still owed on the nights slept — credit extended to the client. */
+          credit: sum(stays.map((b) => Number(b.due))),
           referredBy,
           earned,
           creditV,

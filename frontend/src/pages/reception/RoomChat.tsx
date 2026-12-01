@@ -93,7 +93,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       {
         text: live
           ? live.status === 'occupied'
-            ? `${live.guest_name} is in house — out ${fmtDT(live.end)}. Balance ${formatMoney(live.balance)}.`
+            ? `${live.guest_name} is in house — out ${fmtDT(live.end)}. Balance ${formatMoney(live.balance)}${Number(live.held) > 0 ? ` · ${formatMoney(live.held)} held ahead` : ''}.`
             : `${live.guest_name} holds this room from ${fmtDT(live.start)}.`
           : `${room.name} is free${next ? ` — next up, ${next.guest_name} on ${fmtD(next.start)}` : ''}.`,
       },
@@ -130,6 +130,27 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     }
   }
 
+  /** Confirmation line after a checkout lands — credit means the guest left
+   *  still owing for the nights they slept. */
+  const doneText = (b: Booking, tail = '') => (next: Booking) =>
+    (next.status === 'credit'
+      ? `${b.guest_name} checked out on credit — ${room.name} is free, balance still due.`
+      : `${b.guest_name} checked out — ${room.name} is free.`) + tail
+
+  /** Checkout settles any advance held first — money paid ahead of the nights
+   *  slept refunds through a channel, or the house keeps it. */
+  const startCheckout = (b: Booking) => {
+    const held = Number(b.held)
+    if (!(held > 0)) return void act(() => bnb.checkoutBooking(b.id), doneText(b))
+    bot([{
+      text: `${b.guest_name} paid ahead — ${formatMoney(held)} is held for nights not slept. Refund it, or does the house keep it?`,
+      chips: [
+        { act: `cos:keep:${b.id}`, label: `House keeps ${formatMoney(held)}` },
+        { act: `cos:refund:${b.id}`, label: `Refund ${formatMoney(held)}` },
+      ],
+    }])
+  }
+
   const startPay = (b: Booking) => {
     if (foreign) return bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} holds the till — payments are view-only for now.` }])
     if (!open) return bot([{ text: 'The counter till is closed — open it before taking money.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
@@ -159,13 +180,36 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       }
       case 'checkout': {
         const b = history.find((x) => x.id === Number(val))
-        if (b) return void act(
-          () => bnb.checkoutBooking(b.id),
-          (next) => next.status === 'credit'
-            ? `${b.guest_name} checked out on credit — ${room.name} is free, balance still due.`
-            : `${b.guest_name} checked out — ${room.name} is free.`,
-        )
+        if (b) return startCheckout(b)
         return
+      }
+      case 'cos': {
+        const [choice, id] = (val ?? '').split(':')
+        const b = history.find((x) => x.id === Number(id))
+        if (!b) return
+        const held = Number(b.held)
+        if (choice === 'keep') {
+          return void act(
+            () => bnb.checkoutBooking(b.id, { settle: 'keep' }),
+            doneText(b, ` The house keeps the ${formatMoney(held)} held.`),
+          )
+        }
+        // A refund needs the till open — money leaves through a session.
+        if (foreign) return bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} holds the till — refunds are view-only for now.` }])
+        if (!open) return bot([{ text: 'The counter till is closed — open it before refunding.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
+        return bot([{
+          text: `Refunding ${formatMoney(held)} — which channel hands it back?`,
+          chips: CHECKIN_METHODS.filter((m) => m.value !== 'later').map((m) => ({ act: `cor:${m.value}:${b.id}`, label: m.label })),
+        }])
+      }
+      case 'cor': {
+        const [m, id] = (val ?? '').split(':')
+        const b = history.find((x) => x.id === Number(id))
+        if (!b) return
+        return void act(
+          () => bnb.checkoutBooking(b.id, { settle: 'refund', method: m as PaymentMethod }),
+          doneText(b, ` ${formatMoney(Number(b.held))} refunded via ${m}.`),
+        )
       }
       case 'cancel': {
         const b = history.find((x) => x.id === Number(val))
@@ -247,12 +291,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     }
     const q = v.toLowerCase()
     if (/check.?in/.test(q) && live?.status === 'reserved') return void act(() => bnb.checkinBooking(live.id), `${live.guest_name} checked into ${room.name}.`)
-    if (/check.?out/.test(q) && live?.status === 'occupied') return void act(
-      () => bnb.checkoutBooking(live.id),
-      (next) => next.status === 'credit'
-        ? `${live.guest_name} checked out on credit — ${room.name} is free, balance still due.`
-        : `${live.guest_name} checked out — ${room.name} is free.`,
-    )
+    if (/check.?out/.test(q) && live?.status === 'occupied') return startCheckout(live)
     if (/book|reserv|new/.test(q)) return onBook()
     bot([{ text: 'Use the buttons on a booking to check in, check out or take payment — or book this room.', actions: true }])
   }
@@ -274,6 +313,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         <div className={`mt-1.5 flex items-center justify-between border-t pt-1.5 text-[12px] ${wa.divider}`}>
           <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
           <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>
+          {Number(b.held) > 0 && <span className={wa.muted}>Held {formatMoney(b.held)}</span>}
           <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>{formatMoney(b.balance)}</span>
         </div>
         {(b.status === 'reserved' || b.status === 'occupied') && (

@@ -1,5 +1,5 @@
 import { AnimatePresence } from 'framer-motion'
-import { Banknote, CheckCircle2, Hourglass, Plus, Search, Trash2, Wallet } from 'lucide-react'
+import { Banknote, CheckCircle2, HandCoins, Hourglass, Plus, Search, Trash2, Wallet } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Select, Stat } from '../../components/hr/ui'
@@ -42,7 +42,10 @@ export default function Expenses({ t, me }: AccountPageProps) {
   const open = (tills.data ?? []).find((s) => s.status === 'open')
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const totals = {
-    paid: rows.filter((e) => e.payment_status === 'paid').reduce((s, e) => s + Number(e.amount), 0),
+    /** Commission payouts split off ordinary spending — they're expenses with
+     *  the 'commission' category, but the cards report them apart. */
+    paid: rows.filter((e) => e.payment_status === 'paid' && e.category !== 'commission').reduce((s, e) => s + Number(e.amount), 0),
+    commission: rows.filter((e) => e.payment_status === 'paid' && e.category === 'commission').reduce((s, e) => s + Number(e.amount), 0),
     pending: rows.filter((e) => e.payment_status === 'pending').reduce((s, e) => s + Number(e.amount), 0),
   }
   const list = rows.filter((e) => !q || `${e.name} ${e.category_label} ${e.supplier_name}`.toLowerCase().includes(q.toLowerCase()))
@@ -110,10 +113,11 @@ export default function Expenses({ t, me }: AccountPageProps) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-        <Stat t={t} i={0} icon={CheckCircle2} label="Expenses paid" value={data ? formatMoney(totals.paid) : '—'} />
-        <Stat t={t} i={1} icon={Hourglass} label="Pending payment" value={data ? formatMoney(totals.pending) : '—'} />
-        <Stat t={t} i={2} icon={Wallet} label="Expenses recorded" value={data ? rows.length : '—'} />
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Stat t={t} i={0} icon={CheckCircle2} label="Expenses paid" value={data ? formatMoney(totals.paid) : '—'} hint="excl. commissions" />
+        <Stat t={t} i={1} icon={HandCoins} label="Commissions paid" value={data ? formatMoney(totals.commission) : '—'} hint="referral payouts" />
+        <Stat t={t} i={2} icon={Hourglass} label="Pending payment" value={data ? formatMoney(totals.pending) : '—'} />
+        <Stat t={t} i={3} icon={Wallet} label="Expenses recorded" value={data ? rows.length : '—'} />
       </div>
 
       <Panel

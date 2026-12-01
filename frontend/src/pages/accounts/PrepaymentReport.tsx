@@ -26,7 +26,7 @@ interface Row {
   /** Raw status code — 'reserved' rows are bookings still holding the money. */
   status: string
   statusLabel: string
-  /** Outstanding balance on the booking — what the client still owes. */
+  /** Owed to date on the booking — the earned bill past what's settled. */
   balance: number
   /** True while the guest is in the room — the booking is 'occupied'. */
   inSession: boolean
@@ -63,7 +63,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
         key: `dep-${b.id}`, booking: b.id, when: b.created_at, guest: b.guest_name, payer: b.guest_name,
         room: b.room_name ?? 'Not allocated', method: 'Deposit', methodKey: 'deposit',
         receipt: '—', reference: '', status: b.status, statusLabel: b.status_label,
-        balance: Math.max(0, Number(b.balance)), inSession: b.status === 'occupied', amount: Number(b.deposit),
+        balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(b.deposit),
       })
     }
     for (const p of b.payments ?? []) {
@@ -72,7 +72,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
         key: `pay-${p.id}`, booking: b.id, when: p.paid_at ?? p.created_at, guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', method: p.method_label, methodKey: p.method,
         receipt: p.receipt_number || '—', reference: p.reference, status: b.status, statusLabel: b.status_label,
-        balance: Math.max(0, Number(b.balance)), inSession: b.status === 'occupied', amount: Number(p.amount),
+        balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(p.amount),
       })
     }
   }
@@ -117,13 +117,12 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
     const clients: ClientDue[] = [...byClient.entries()]
       .map(([key, c]) => ({ key, ...c, rooms: [...c.rooms].join(', '), status: [...c.status].join(', ') }))
       .sort((a, z) => z.balance - a.balance)
-    /** Overpayments per client — every booking paid past its bill, across all
-     *  bookings (not just those with advances in the period). A cancelled
-     *  booking paid over its notional bill is a refund due — still money held
-     *  for the guest, so it counts. */
+    /** Advance held per client — money settled past the earned bill on every
+     *  booking (not just those with advances in the period). A cancelled
+     *  booking's money is all held — a refund due — so it counts too. */
     const byOver = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; balance: number }>()
     for (const b of bookings.data ?? []) {
-      const over = -Number(b.balance)
+      const over = Number(b.held)
       if (over <= 0) continue
       const c = byOver.get(clientKey(b)) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, balance: 0 }
       c.stays += 1
@@ -173,8 +172,8 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
       lines.push([i + 1, c.name, c.phone, c.inSession ? 'In session' : 'Not in session', c.stays, c.rooms, c.status, c.balance.toFixed(2)].map(esc).join(',')))
     lines.push(['Total', '', '', '', report.clients.reduce((s, c) => s + c.stays, 0), '', '', report.overdue.toFixed(2)].map(esc).join(','))
     lines.push('')
-    lines.push('OVERPAYMENTS PER CLIENT')
-    lines.push('No,Client,Phone,Session,Bookings,Rooms,Booking status,Overpaid amount')
+    lines.push('ADVANCE HELD PER CLIENT')
+    lines.push('No,Client,Phone,Session,Bookings,Rooms,Booking status,Held amount')
     report.overpaid.forEach((c, i) =>
       lines.push([i + 1, c.name, c.phone, c.inSession ? 'In session' : 'Not in session', c.stays, c.rooms, c.status, c.balance.toFixed(2)].map(esc).join(',')))
     lines.push(['Total', '', '', '', report.overpaid.reduce((s, c) => s + c.stays, 0), '', '', report.overpaidTotal.toFixed(2)].map(esc).join(','))
@@ -204,7 +203,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
             <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="cancelled reservations" />
             <Stat t={t} i={3} icon={CalendarCheck} label="Holding now" value={report.liveHolds} hint="reservations still to arrive" />
             <Stat
-              t={t} i={4} icon={Undo2} label="Overpaid" value={formatMoney(report.overpaidTotal)}
+              t={t} i={4} icon={Undo2} label="Advance held" value={formatMoney(report.overpaidTotal)}
               hint={`${report.overpaid.length} ${report.overpaid.length === 1 ? 'client' : 'clients'} · ${report.overIn.length} in session`}
             />
             <Stat
@@ -217,7 +216,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
             <SheetHead
               icon={Wallet}
               title="Advances report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · advance payments, overpayments and balances still due`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · advance payments, money held and balances still due`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             <>
@@ -292,11 +291,11 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
               </>
             )}
 
-            {/* Overpayments per client — guests who paid past their bill,
-                split by whether they're in their room right now. */}
-            <p className={`border-t ${GRID} ${TXT.violet} bg-violet-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>Overpayments per client</p>
+            {/* Advance held per client — money paid ahead of the nights
+                slept, split by whether they're in their room right now. */}
+            <p className={`border-t ${GRID} ${TXT.violet} bg-violet-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>Advance held per client</p>
             {!report.overpaid.length ? (
-              <p className={`px-4 py-4 text-xs ${t.muted}`}>No overpayments — no booking is paid past its bill.</p>
+              <p className={`px-4 py-4 text-xs ${t.muted}`}>No advance held — every booking is paid only up to the nights slept.</p>
             ) : (
               ([
                 { id: 'in', label: 'In session — guests in their rooms now', rows: report.overIn, hue: 'sky' as Hue },
@@ -315,7 +314,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                           <th className={`${TH} text-right ${t.muted}`}>Bookings</th>
                           <th className={`${TH} ${t.muted}`}>Room</th>
                           <th className={`${TH} ${t.muted}`}>Status</th>
-                          <th className={`${TH} text-right ${TXT.violet}`}>Overpaid</th>
+                          <th className={`${TH} text-right ${TXT.violet}`}>Held</th>
                         </tr>
                       </thead>
                       <tbody>

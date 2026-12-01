@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Smartphone, Wallet } from 'lucide-react'
+import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, type PaymentMethod } from '../../lib/bnb'
@@ -76,6 +76,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       visaIn: byMethod('visa'),
       exp,
       expPaid: exp.filter((e) => e.payment_status === 'paid').reduce((s, e) => s + Number(e.amount), 0),
+      /** Referral commission payouts — the commission-category slice of `exp`,
+       *  reported on its own card out of `expPaid`. */
+      commPaid: exp.filter((e) => e.category === 'commission' && e.payment_status === 'paid').reduce((s, e) => s + Number(e.amount), 0),
       pur,
       purPaid: pur.filter((p) => p.payment_status === 'paid').reduce((s, p) => s + Number(p.total), 0),
       shop,
@@ -140,6 +143,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('CASH SUMMARY')
     lines.push(`Total cash collected,${report.cashIn.toFixed(2)}`)
     lines.push(`Gift vouchers redeemed (commission),${report.gifts.length},${report.giftTotal.toFixed(2)}`)
+    lines.push(`Commission payouts paid,${report.commPaid.toFixed(2)}`)
     lines.push(`PCV (total amount paid for),${paidOut.toFixed(2)}`)
     lines.push(`Cash - commission - PCV,${netCash.toFixed(2)}`)
     lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
@@ -173,12 +177,13 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <Stat t={t} i={0} icon={Banknote} label="Cash collected" value={formatMoney(report.cashIn)} />
             <Stat t={t} i={1} icon={Smartphone} label="M-Pesa collected" value={formatMoney(report.mpesaIn)} hint={`till ${formatMoney(mpesaNow)}`} />
             <Stat t={t} i={2} icon={CreditCard} label="Visa collected" value={formatMoney(report.visaIn)} hint={`card ${formatMoney(cardNow)}`} />
             <Stat t={t} i={3} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
-            <Stat t={t} i={4} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
+            <Stat t={t} i={4} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint="referral payouts · within paid out" />
+            <Stat t={t} i={5} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
           </div>
 
           <SheetFrame t={t}>

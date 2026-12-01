@@ -20,7 +20,7 @@ from hr.models import Attendance
 
 from .models import Booking, BookingPackage, BookingPayment, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -66,19 +66,28 @@ def _booking_nights():
 
 
 def _booking_late_nights():
-    """Nights an occupied stay has run past checkout — the serializer's late
-    accrual as a SQL expression, billed at the room's listed price."""
+    """Nights a stay ran past checkout — accruing while occupied, then frozen
+    by `actual_end` once the guest leaves, billed at the room's listed price."""
     now = timezone.now()
-    seconds = Func(
-        F("end"), Value(now),
-        function="TIMESTAMPDIFF",
-        template="%(function)s(SECOND, %(expressions)s)",
-        output_field=IntegerField(),
-    )
+    def seconds(ref):
+        return Func(
+            F("end"), ref,
+            function="TIMESTAMPDIFF",
+            template="%(function)s(SECOND, %(expressions)s)",
+            output_field=IntegerField(),
+        )
     return Case(
         When(
             Q(status=Booking.Status.OCCUPIED, end__lt=now) & ~Q(kind=Booking.Kind.DAY_REST),
-            then=Ceil(seconds / 86400),
+            then=Ceil(seconds(Value(now)) / 86400),
+        ),
+        When(
+            Q(status=Booking.Status.OCCUPIED) | Q(kind=Booking.Kind.DAY_REST),
+            then=Value(0),
+        ),
+        When(
+            Q(actual_end__isnull=False) & Q(actual_end__gt=F("end")),
+            then=Ceil(seconds(F("actual_end")) / 86400),
         ),
         default=Value(0),
         output_field=IntegerField(),
@@ -344,19 +353,98 @@ class BookingViewSet(
 
     @action(detail=True, methods=["post"])
     def checkout(self, request, pk=None):
-        """The guest left — the stay ends and the room frees up. A guest who
-        still owes checks out `credit` instead of `completed`, so clients who
-        left with a balance are easy to tell apart; a later payment against
-        the booking settles it back to completed."""
+        """The guest left — the stay ends and the room frees up. The bill
+        accrues night by night, so money paid ahead of the nights slept is an
+        advance held: `settle` decides what happens to it — 'refund' hands it
+        back through a channel (the till must be open) and the stay reprices
+        to the nights slept; the default 'keep' lets the house keep it — the
+        stay bills its booked span. A guest still owing for the nights they
+        slept checks out `credit` instead of `completed`, so clients who left
+        with a balance are easy to tell apart; a later payment settles it
+        back to completed."""
+        ser = CheckoutBookingSerializer(data=request.data or {})
+        ser.is_valid(raise_exception=True)
+        vd = ser.validated_data
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
-            if booking.status not in Booking.ACTIVE_STATUSES:
-                raise serializers.ValidationError({"detail": f"This booking is {booking.get_status_display().lower()}."})
-            ser = self.get_serializer(booking)
-            owing = Decimal(ser.get_bill(booking)) - Decimal(ser.get_paid(booking))
+            if booking.status != Booking.Status.OCCUPIED:
+                raise serializers.ValidationError(
+                    {"detail": f"This booking is {booking.get_status_display().lower()} — only a stay in house checks out."}
+                )
+            now = timezone.now()
+            earned, settled = booking.earned_total, booking.earned_paid
+            held = max(settled - earned, Decimal(0))
+            settle = vd.get("settle") or "keep"
+            refund = held > 0 and settle == "refund"
+            if refund:
+                method = vd.get("method")
+                if not method:
+                    raise serializers.ValidationError({"method": "Pick how the refund leaves."})
+                # Money leaving the till lands inside a session, like every other payment.
+                if not self._till_open(booking.branch):
+                    raise serializers.ValidationError(
+                        {"detail": "The till is closed — open it on the Counter page first."}
+                    )
+                BookingPayment.objects.create(
+                    booking=booking, amount=-held, method=method,
+                    reference=(vd.get("reference") or "").strip() or (
+                        "Early checkout refund" if now < booking.end else "Checkout refund"),
+                )
+            # Leaving early — the stay reprices to the nights actually slept,
+            # unless the house is keeping advance held for the booked span.
+            if (
+                booking.start < now < booking.end
+                and booking.kind != Booking.Kind.DAY_REST
+                and not (settle == "keep" and held > 0)
+            ):
+                booking.end = now
+            booking.actual_end = now
+            owing = max(earned - settled, Decimal(0))
             booking.status = Booking.Status.CREDIT if owing > 0 else Booking.Status.COMPLETED
-            booking.save(update_fields=["status", "updated_at"])
+            booking.save(update_fields=["status", "end", "actual_end", "updated_at"])
+        _clear_prefetch(booking)
+        return Response(self.get_serializer(booking).data)
+
+    @action(detail=True, methods=["post"])
+    def proceed(self, request, pk=None):
+        """The guest stayed on past checkout — the advance they're holding
+        pays for it. The stay's end pushes out enough nights to reach the
+        next checkout boundary past now, each elapsed overrun night repricing
+        to the agreed rate rather than the late-stay listed price — but only
+        when the settled money covers the repriced bill; a guest whose
+        advance can't reach that boundary must pay or check out instead."""
+        with transaction.atomic():
+            booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
+            self.check_object_permissions(request, booking)
+            if booking.status != Booking.Status.OCCUPIED:
+                raise serializers.ValidationError(
+                    {"detail": f"This booking is {booking.get_status_display().lower()} — only a stay in house can proceed."}
+                )
+            if booking.kind == Booking.Kind.DAY_REST:
+                raise serializers.ValidationError(
+                    {"detail": "Day rests run on hours — there's no nightly advance to spend."}
+                )
+            if booking.room_id is None:
+                raise serializers.ValidationError(
+                    {"detail": "This booking has no room yet — allocate one first."}
+                )
+            nights = booking.proceed_nights
+            if not nights:
+                raise serializers.ValidationError(
+                    {"detail": "The advance held doesn't cover the nights owed — take a payment or check the guest out."}
+                )
+            end = booking.end
+            # Lock the room, then confirm it stays free over the extension.
+            _lock_rooms({booking.room_id})
+            other = _room_clash(booking.room, end, end + timedelta(days=nights), booking.pk)
+            if other:
+                raise serializers.ValidationError(
+                    {"detail": f"{booking.room.name} is already {other.status} after the current checkout ({other.guest_name}) — move the guest or check them out."}
+                )
+            booking.end = end + timedelta(days=nights)
+            booking.save(update_fields=["end", "updated_at"])
+        _clear_prefetch(booking)
         return Response(self.get_serializer(booking).data)
 
     @action(detail=True, methods=["post"])

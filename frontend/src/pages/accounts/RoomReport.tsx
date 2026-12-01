@@ -49,6 +49,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const pays = stays.flatMap((b) => (b.payments ?? []).filter((p) => inRange(p.created_at)))
         const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
         const billed = sum(stays.map((b) => Number(b.bill)))
+        /** Bill accrued to date — each occupied stay's elapsed nights only. */
+        const earned = sum(stays.map((b) => Number(b.earned)))
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) + sum(pays.map((p) => Number(p.amount)))
         const commission = sum(payouts.filter((e) => e.referral != null && payoutRoom.get(e.referral) === room.id).map((e) => Number(e.amount)))
         const referrers = [...new Set(stays.map((b) => b.referral?.referrer_name).filter((n): n is string => Boolean(n)))]
@@ -68,8 +70,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           commissionDue: sum(stays.map((b) => (b.referral ? Math.max(0, Number(b.referral.matured) - Number(b.referral.paid_out)) : 0))),
           /** Collected − commission — what the room's takings keep. */
           revenue: paid - commission,
-          /** Billed − paid; negative means the room's stays are overpaid. */
-          balance: billed - paid,
+          /** Earned − paid; negative is money held ahead of the nights slept. */
+          balance: earned - paid,
           referrers,
         }
       })
@@ -94,7 +96,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Stays,Nights,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Balance (+ owed / - overpaid)')
+    lines.push('No,Room,Type,Status,Stays,Nights,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Balance (+ owed / - held)')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
@@ -198,7 +200,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           ) : r.balance < 0 ? (
                             <>
                               <span className={`font-semibold ${TXT.green}`}>{formatMoney(-r.balance)}</span>
-                              <span className={`block text-[10px] font-normal ${t.muted}`}>overpaid</span>
+                              <span className={`block text-[10px] font-normal ${t.muted}`}>held</span>
                             </>
                           ) : (
                             <span className="text-slate-300 dark:text-slate-600">—</span>
@@ -224,7 +226,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`px-2 py-2.5 text-right`}>
                         <span className={`block ${TXT.rose}`}>{formatMoney(sum(report.rows.map((r) => Math.max(0, r.balance))))}</span>
                         {sum(report.rows.map((r) => Math.max(0, -r.balance))) > 0 && (
-                          <span className={`block text-[10px] font-semibold ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => Math.max(0, -r.balance))))} overpaid</span>
+                          <span className={`block text-[10px] font-semibold ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => Math.max(0, -r.balance))))} held</span>
                         )}
                       </td>
                     </tr>

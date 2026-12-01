@@ -151,7 +151,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const advIn = report.prepaid + report.depIn
   const matrix: MatrixRow[] = [
     { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, credits: null, advances: null },
-    { label: 'Money in', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null, advances: advIn },
+    { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null, advances: advIn },
     { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null, advances: null },
     { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther, advances: null },
     { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, credits: report.commPending + commOther, advances: null },
@@ -183,12 +183,12 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     matrix.forEach((r) => lines.push([r.label, csvNum(r.cash), csvNum(r.mpesa), csvNum(r.visa), csvNum(r.credits), csvNum(r.advances), rowTotal(r).toFixed(2)].map(esc).join(',')))
     lines.push(['Net change', netCh.cash.toFixed(2), netCh.mpesa.toFixed(2), netCh.visa.toFixed(2), '', (netCh.cash + netCh.mpesa + netCh.visa).toFixed(2)].map(esc).join(','))
     lines.push('')
-    lines.push('MONEY IN')
+    lines.push('SALES')
     lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
     report.payments.forEach(({ b, p }) => lines.push([p.created_at, b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
     lines.push(`Booking deposits (unallocated),${report.deposits.toFixed(2)}`)
     lines.push('')
-    lines.push('MONEY OUT')
+    lines.push('EXPENSES')
     lines.push('Date,Type,Detail,Paid to,Status,Amount')
     report.out.forEach((r) => lines.push([r.at, r.kind, r.detail, r.payee, r.status, r.amount.toFixed(2)].map(esc).join(',')))
     lines.push(`of which referral commissions paid,${report.commPaid.toFixed(2)}`)
@@ -217,11 +217,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-            <Stat t={t} i={0} icon={TrendingUp} label="Money in" value={formatMoney(totalIn)} hint={`${report.payments.length} guest payments + deposits`} />
-            <Stat t={t} i={1} icon={ArrowDownToLine} label="Money out" value={formatMoney(totalOut)} hint="expenses, commissions, stock & drawings" />
-            <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint={report.commPending ? `${formatMoney(report.commPending)} still pending` : 'within money out'} />
-            <Stat t={t} i={3} icon={Scale} label="Net flow" value={formatMoney(net)} hint={net < 0 ? 'more went out than came in' : undefined} />
-            <Stat t={t} i={4} icon={Wallet} label="Still committed" value={formatMoney(committed)} hint="pending spend + guest balances" />
+            <Stat t={t} i={0} icon={TrendingUp} label="Sales" value={formatMoney(totalIn)} hint={`${report.payments.length} guest payments + deposits`} />
+            <Stat t={t} i={1} icon={ArrowDownToLine} label="Expenses" value={formatMoney(totalOut)} hint="spending, commissions, stock & drawings" />
+            <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint={report.commPending ? `${formatMoney(report.commPending)} still pending` : 'within expenses'} />
+            <Stat t={t} i={3} icon={Scale} label="Banking" value={formatMoney(net)} hint={net < 0 ? 'more went out than came in' : undefined} />
+            <Stat t={t} i={4} icon={Wallet} label="Credits" value={formatMoney(committed)} hint="pending spend + guest balances" />
           </div>
 
           <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card}`}>
@@ -286,8 +286,8 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               {report.otherIn ? ` Bank & other collections this period: ${formatMoney(report.otherIn)}.` : ''}
             </p>
 
-            {/* ---- Money out ledger ---- */}
-            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — expenses, commissions, stock &amp; drawings</p>
+            {/* ---- Expenses ledger ---- */}
+            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Expenses — spending, commissions, stock &amp; drawings</p>
             {!report.out.length ? (
               <div className="p-5">
                 <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases and till drawings in the selected dates appear here." />
@@ -324,7 +324,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total money out</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total expenses</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut)}</td>
                     </tr>
                   </tfoot>

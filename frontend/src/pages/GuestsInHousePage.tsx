@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, stayLength, type Booking } from '../lib/bnb'
+import { bnb, clientKey, PAYMENT_METHODS, stayLength, type Booking, type PaymentMethod } from '../lib/bnb'
 import { clientPath, rolePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { formatMoney, useApi } from '../lib/hr'
@@ -190,6 +190,7 @@ export function PayState({ t, b }: { t: WorkspaceTheme; b: Booking }) {
     <div className="flex flex-col items-start gap-1">
       <Pill tone={state.tone}><Wallet className="mr-1 inline size-3" />{state.text}</Pill>
       {balance > 0 && <span className={`text-[11px] font-semibold tabular-nums ${t.muted}`}>Balance {formatMoney(balance)}</span>}
+      {Number(b.held) > 0 && <span className="text-[11px] font-semibold tabular-nums text-violet-600 dark:text-violet-400">Held {formatMoney(b.held)}</span>}
     </div>
   )
 }
@@ -664,6 +665,10 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   const [picked, setPicked] = useState<ReadonlySet<number>>(new Set())
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
+  /** What happens to advance held on the selected departures — refund it
+   *  through a channel, or the house keeps it. */
+  const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
   const now = useNow(30_000).getTime()
   const base = rolePath(me.role)
 
@@ -680,6 +685,9 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   const allPicked = list.length > 0 && chosen.length === list.length
   const overdue = due.filter((b) => new Date(b.end).getTime() < now).length
   const unpaid = due.filter((b) => Number(b.balance) > 0).length
+  /** Selected guests' paid-ahead money — held for nights not yet slept. */
+  const heldPicked = chosen.filter((b) => Number(b.held) > 0)
+  const heldTotal = heldPicked.reduce((s, b) => s + Number(b.held), 0)
 
   function toggle(id: number) {
     setPicked((s) => {
@@ -706,9 +714,13 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
     setFlash({ text: '', bad: false })
     const done: Booking[] = []
     const failed: string[] = []
+    const refunding = settle === 'refund' && heldTotal > 0
     for (const b of chosen) {
       try {
-        done.push(await bnb.checkoutBooking(b.id))
+        done.push(await bnb.checkoutBooking(b.id, {
+          settle,
+          ...(settle === 'refund' ? { method: refundMethod } : {}),
+        }))
       } catch (err) {
         failed.push(`${b.guest_name}: ${parseApiError(err).message}`)
       }
@@ -726,6 +738,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
           ? `${done.length} ${done.length === 1 ? 'guest' : 'guests'} checked out — ${done.map((d) => d.room_name).join(', ')} ${done.length === 1 ? 'is' : 'are'} free.`
           : '',
         credit.length ? `${credit.map((d) => d.guest_name).join(', ')} left on credit — balance still due.` : '',
+        refunding && done.length ? `${formatMoney(heldTotal)} of held advance refunded via ${refundMethod}.` : '',
         ...failed,
       ]
         .filter(Boolean)
@@ -804,6 +817,33 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
                       {chosen.length ? `${chosen.length} of ${list.length} selected` : 'Tick the guests leaving now'}
                     </label>
                     {unpaid > 0 && <span className={`text-[11px] ${t.muted}`}>· {unpaid} still {unpaid === 1 ? 'owes' : 'owe'} a balance</span>}
+                    {heldPicked.length > 0 && (
+                      <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className={t.muted}>
+                          · {heldPicked.length} {heldPicked.length === 1 ? 'guest holds' : 'guests hold'}{' '}
+                          <span className="font-semibold text-violet-600 dark:text-violet-400">{formatMoney(heldTotal)}</span> in advance —
+                        </span>
+                        <select
+                          value={settle}
+                          onChange={(e) => setSettle(e.target.value as 'keep' | 'refund')}
+                          aria-label="What happens to the advance held"
+                          className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                        >
+                          <option value="keep">house keeps it</option>
+                          <option value="refund">refund it</option>
+                        </select>
+                        {settle === 'refund' && (
+                          <select
+                            value={refundMethod}
+                            onChange={(e) => setRefundMethod(e.target.value as PaymentMethod)}
+                            aria-label="Refund channel"
+                            className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                          >
+                            {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                          </select>
+                        )}
+                      </span>
+                    )}
                     <div className="ml-auto flex items-center gap-2">
                       {chosen.length > 0 && (
                         <Button t={t} variant="ghost" disabled={busy} onClick={() => setPicked(new Set())} className="h-8 px-2.5">

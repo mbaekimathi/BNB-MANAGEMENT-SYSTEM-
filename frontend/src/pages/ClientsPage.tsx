@@ -15,7 +15,7 @@ import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
   GUEST_ID_TYPES, PAYMENT_METHODS, bnb, stayLength,
-  type AddPackageResult, type Booking, type BookingStatus, type CancelSettle, type ClientProfileResult,
+  type AddPackageResult, type Booking, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
   type ClientRow, type ExtraPackage, type GuestIdType, type PaymentMethod, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
@@ -413,16 +413,22 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       .sort((a, b) => b.created_at.localeCompare(a.created_at)),
     [bookings])
 
-  async function doCheckout(b: Booking) {
+  async function doCheckout(b: Booking, req?: CheckoutRequest) {
     setBusy(b.id)
     setFlash({ text: '', bad: false })
     try {
-      const next = await bnb.checkoutBooking(b.id)
+      const next = await bnb.checkoutBooking(b.id, req)
+      const held = Number(b.held)
+      const settle = held > 0
+        ? req?.settle === 'refund'
+          ? ` ${formatMoney(held)} held refunded.`
+          : ` The house keeps the ${formatMoney(held)} held.`
+        : ''
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
       setFlash({
         text: next.status === 'credit'
           ? `${b.guest_name} checked out of ${b.room_name} on credit — ${formatMoney(next.balance)} still due.`
-          : `${b.guest_name} checked out of ${b.room_name}.`,
+          : `${b.guest_name} checked out of ${b.room_name}.${settle}`,
         bad: false,
       })
       onChanged?.()
@@ -434,9 +440,10 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
     }
   }
 
-  /** A balance still due asks first — checking out on credit is a choice. */
+  /** Anything to settle asks first — owed for the nights slept goes on
+   *  credit by choice; advance held refunds or stays with the house. */
   function checkout(b: Booking) {
-    if (Number(b.balance) > 0) setCheckingOut(b)
+    if (Number(b.due) > 0 || Number(b.held) > 0) setCheckingOut(b)
     else void doCheckout(b)
   }
 
@@ -666,13 +673,13 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
           />
         )}
         {checkingOut && (
-          <CreditCheckout
-            t={t} b={checkingOut} busy={busy === checkingOut.id}
+          <CheckoutSettle
+            t={t} b={checkingOut} me={me} busy={busy === checkingOut.id}
             onClose={() => setCheckingOut(null)}
-            onConfirm={() => {
+            onConfirm={(req) => {
               const b = checkingOut
               setCheckingOut(null)
-              void doCheckout(b)
+              void doCheckout(b, req)
             }}
           />
         )}
@@ -1217,21 +1224,37 @@ function SuspendClient({ t, c, onClose, onDone }: {
   )
 }
 
-/** Confirms checking a guest out while a balance is still due — the room frees
- *  and the stay is marked "Out on credit" so the debt stays visible and can be
- *  settled later from the same Actions menu. */
-function CreditCheckout({ t, b, busy, onClose, onConfirm }: {
+/** Confirms checking a guest out when there's money to settle — nights slept
+ *  still owed go "Out on credit" so the debt stays visible; advance held for
+ *  nights not slept refunds through a channel or stays with the house. */
+function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
   t: WorkspaceTheme
   b: Booking
+  me: Employee
   busy: boolean
   onClose: () => void
-  onConfirm: () => void
+  onConfirm: (req: CheckoutRequest) => void
 }) {
+  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const due = Number(b.due)
+  const held = Number(b.held)
+  const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
+  const [method, setMethod] = useState<PaymentMethod>('cash')
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
+
+  // Refunds leave through the open till — same gate collecting money has.
+  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
+  const tillBlock = tills.loading && !tills.data ? ''
+    : !open ? 'The till is closed — open it on the Counter page before handing money out.'
+    : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
+
+  const refundOff = settle === 'refund' && held > 0 && !!tillBlock
 
   return (
     <motion.div
@@ -1240,7 +1263,7 @@ function CreditCheckout({ t, b, busy, onClose, onConfirm }: {
     >
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
-        role="dialog" aria-modal="true" aria-label={`Check ${b.guest_name} out on credit`}
+        role="dialog" aria-modal="true" aria-label={`Check ${b.guest_name} out${due > 0 ? ' on credit' : ''}`}
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -1251,7 +1274,7 @@ function CreditCheckout({ t, b, busy, onClose, onConfirm }: {
               <LogOut className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>Check out on credit</h3>
+              <h3 className={`truncate text-base ${t.heading}`}>Check out{due > 0 ? ' on credit' : ''}</h3>
               <p className={`text-xs ${t.muted}`}>{b.guest_name} · {b.room_name}</p>
             </div>
           </div>
@@ -1261,17 +1284,56 @@ function CreditCheckout({ t, b, busy, onClose, onConfirm }: {
         </header>
 
         <div className="space-y-4 px-5 py-5">
-          <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-            {b.guest_name} still owes <b className="text-amber-600 dark:text-amber-400">{formatMoney(b.balance)}</b> on this stay.
-            Checking out frees {b.room_name} and marks the stay <b>Out on credit</b> — the balance stays
-            on their account and can be settled later, which flips the stay back to completed.
-          </p>
+          {due > 0 && (
+            <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              {b.guest_name} still owes <b className="text-amber-600 dark:text-amber-400">{formatMoney(due)}</b> for the nights slept.
+              Checking out frees {b.room_name} and marks the stay <b>Out on credit</b> — the balance stays
+              on their account and can be settled later, which flips the stay back to completed.
+            </p>
+          )}
+          {held > 0 && (
+            <section>
+              <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Settle the advance held</legend>
+              <p className={`mb-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> covers
+                nights not yet slept. Refund it, or the house keeps it and the stay bills its booked span.
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
+                {([
+                  { id: 'keep' as const, title: 'House keeps it', detail: `The stay bills its booked span — ${formatMoney(held)} stays with the house.`, off: '' },
+                  { id: 'refund' as const, title: 'Refund it', detail: `Hand ${formatMoney(held)} back to the guest — pick the channel below.`, off: tillBlock },
+                ]).map((o) => {
+                  const sel = settle === o.id
+                  return (
+                    <button
+                      key={o.id} type="button" role="radio" aria-checked={sel}
+                      disabled={!!o.off} title={o.off || undefined}
+                      onClick={() => setSettle(o.id)}
+                      className={`flex flex-col gap-1.5 p-3 text-left transition disabled:cursor-not-allowed ${t.radius} ${
+                        sel ? t.navActive : o.off ? `${t.chip} opacity-50` : `${t.chip} ${t.cardHover}`
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-semibold"><Banknote className="size-3.5" /> {o.title}</span>
+                      <span className={`text-[11px] ${sel ? 'opacity-80' : t.muted}`}>{o.off || o.detail}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {settle === 'refund' && !tillBlock && (
+                <div className="mt-3">
+                  <Select t={t} label="Refund through" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                    {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  </Select>
+                </div>
+              )}
+            </section>
+          )}
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Keep them in</Button>
-          <Button t={t} busy={busy} onClick={onConfirm}>
-            <LogOut className="size-4" /> Check out on credit
+          <Button t={t} busy={busy} disabled={refundOff} onClick={() => onConfirm({ settle, method: settle === 'refund' ? method : undefined })}>
+            <LogOut className="size-4" /> Check out{due > 0 ? ' on credit' : ''}
           </Button>
         </footer>
       </motion.div>

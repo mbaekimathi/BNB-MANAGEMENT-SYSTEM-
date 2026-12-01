@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, Flash, LinkButton, PageHeader, Panel, Pill } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, type Booking } from '../lib/bnb'
-import { useApi } from '../lib/hr'
+import { bnb, clientKey, PAYMENT_METHODS, type Booking, type CheckoutRequest, type PaymentMethod } from '../lib/bnb'
+import { formatMoney, useApi } from '../lib/hr'
 import { departCountdown, fmtTime, markAllNoticesRead, sameDay, useDeskNotices, type DeskNotice } from '../lib/notifications'
 import { clientPath } from '../lib/roles'
 import { useNow } from '../lib/time'
@@ -31,9 +31,12 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
   wasUnread: boolean
   i: number
   busy: boolean
-  onCheckOut: (b: Booking) => void
+  onCheckOut: (b: Booking, body: CheckoutRequest) => void
 }) {
+  const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
   const b = live.get(n.bookingId)
+  const held = Number(b?.held ?? 0)
   const end = b?.end ?? n.end
   const ms = new Date(end).getTime() - now
   const overdue = !!b && ms <= 0
@@ -98,8 +101,37 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
       {left && <Pill tone={left.tone}>{left.text}</Pill>}
 
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {b && held > 0 && (
+          <span className="flex items-center gap-1.5 text-[11px]">
+            <span className={`font-semibold tabular-nums text-violet-600 dark:text-violet-400`} title="Paid ahead for nights not yet slept">
+              Held {formatMoney(held)}
+            </span>
+            <select
+              value={settle}
+              onChange={(e) => setSettle(e.target.value as 'keep' | 'refund')}
+              aria-label="What happens to the advance held"
+              className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+            >
+              <option value="keep">house keeps it</option>
+              <option value="refund">refund it</option>
+            </select>
+            {settle === 'refund' && (
+              <select
+                value={refundMethod}
+                onChange={(e) => setRefundMethod(e.target.value as PaymentMethod)}
+                aria-label="Refund channel"
+                className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:text-slate-100`}
+              >
+                {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+              </select>
+            )}
+          </span>
+        )}
         {b && (
-          <Button t={t} busy={busy} onClick={() => onCheckOut(b)} className="h-8 px-2.5" title={`Check ${n.guest} out of ${b.room_name}`}>
+          <Button
+            t={t} busy={busy} className="h-8 px-2.5" title={`Check ${n.guest} out of ${b.room_name}`}
+            onClick={() => onCheckOut(b, { settle, ...(held > 0 && settle === 'refund' ? { method: refundMethod } : {}) })}
+          >
             <LogOut className="size-3.5" /> Check out
           </Button>
         )}
@@ -137,16 +169,17 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
   const live = useMemo(() => new Map((bookings.data ?? []).map((b) => [b.id, b])), [bookings.data])
 
   /** Check a guest straight off a live notice — same call the check-out board uses. */
-  async function checkOut(b: Booking) {
+  async function checkOut(b: Booking, body: CheckoutRequest) {
     setBusy(b.id)
     setFlash({ text: '', bad: false })
     try {
-      const next = await bnb.checkoutBooking(b.id)
+      const next = await bnb.checkoutBooking(b.id, body)
       bookings.setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
+      const refunded = body.settle === 'refund' && Number(b.held) > 0
       setFlash({
         text: next.status === 'credit'
           ? `${b.guest_name} checked out on credit — ${b.room_name} is free, balance still due.`
-          : `${b.guest_name} checked out — ${b.room_name} is free.`,
+          : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(b.held)} of held advance refunded via ${body.method}.` : ''}`,
         bad: false,
       })
       window.location.reload()
@@ -191,7 +224,7 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
                 <NoticeRow
                   key={n.key} t={t} me={me} notice={n} live={live} now={now}
                   wasUnread={fresh.has(n.key)} i={i} busy={busy === n.bookingId}
-                  onCheckOut={(b) => void checkOut(b)}
+                  onCheckOut={(b, body) => void checkOut(b, body)}
                 />
               ))}
             </AnimatePresence>

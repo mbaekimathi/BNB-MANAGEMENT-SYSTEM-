@@ -333,6 +333,22 @@ export interface Booking {
   paid: string
   /** `bill` − `paid`; negative means overpaid. */
   balance: string
+  /** When the guest really left — set at checkout; blank while the stay is live. */
+  actual_end: string | null
+  /** Bill accrued to date — each elapsed night earns its rate; equals `bill`
+   *  once the stay ends. */
+  earned: string
+  /** Owed to date — `earned` past what's settled. */
+  due: string
+  /** Advance held — settled past `earned`, waiting on nights still to come;
+   *  released to the guest or into the bill when the stay closes. */
+  held: string
+  /** The stay's effective nightly rate — the agreed `rate`, else the room's
+   *  listed price; a day rest's flat charge. */
+  nightly: string
+  /** Nights the held advance buys to reach the next checkout boundary —
+   *  0 when the stay can't proceed on its own money. */
+  proceed_nights: number
   referral: Referral | null
   /** Credit vouchers this booking issued through room changes — never expire. */
   vouchers: Voucher[]
@@ -397,6 +413,15 @@ export interface CancelRequest {
    *  money on record as a refund due. */
   settle?: CancelSettle
   /** The channel a refund leaves through. */
+  method?: PaymentMethod
+  reference?: string
+}
+
+/** What happens to advance held when a guest checks out before their booked
+ *  end — 'refund' hands it back through `method` (needs an open till) and
+ *  reprices the stay to the nights slept; 'keep' lets the house keep it. */
+export interface CheckoutRequest {
+  settle?: 'keep' | 'refund'
   method?: PaymentMethod
   reference?: string
 }
@@ -1257,7 +1282,15 @@ export const bnb = {
   updateBooking: (id: number, data: BookingEdit) =>
     api.patch<Booking>(`/bnb/bookings/${id}/`, data).then((r) => r.data),
   checkinBooking: (id: number) => api.post<Booking>(`/bnb/bookings/${id}/checkin/`).then((r) => r.data),
-  checkoutBooking: (id: number) => api.post<Booking>(`/bnb/bookings/${id}/checkout/`).then((r) => r.data),
+  /** Check a guest out — `settle` decides what happens to advance held:
+   *  'refund' hands it back through `method`, the default 'keep' lets the
+   *  house keep it (the stay bills its booked span). */
+  checkoutBooking: (id: number, data?: CheckoutRequest) =>
+    api.post<Booking>(`/bnb/bookings/${id}/checkout/`, data ?? {}).then((r) => r.data),
+  /** The guest stayed on past checkout — the advance held pays for it;
+   *  pushes `end` out to the next checkout boundary it can cover. */
+  proceedBooking: (id: number) =>
+    api.post<Booking>(`/bnb/bookings/${id}/proceed/`).then((r) => r.data),
   cancelBooking: (id: number, data?: CancelRequest) =>
     api.post<Booking>(`/bnb/bookings/${id}/cancel/`, data).then((r) => r.data),
   /** Move a live stay to another room — `option` settles the price difference on the unused nights. */

@@ -50,7 +50,7 @@ export default function CreditReport(props: AccountPageProps) {
 
 function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
   return bookings
-    .filter((b) => Number(b.balance) > 0 && inRange(b.end))
+    .filter((b) => Number(b.due) > 0 && inRange(b.end))
     .map((b) => ({
       key: b.id,
       booking: b.id,
@@ -61,7 +61,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
       kind: b.kind_label,
       billed: Number(b.bill),
       paid: Number(b.paid),
-      balance: Number(b.balance),
+      balance: Number(b.due),
     }))
     .sort((a, z) => z.when.localeCompare(a.when))
 }
@@ -82,7 +82,9 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  per client — several owing stays roll into one line of debt. */
     const byClient = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; billed: number; paid: number; balance: number }>()
     for (const b of all) {
-      const balance = Number(b.balance)
+      // Owed to date — the earned bill past what's settled; nights still
+      // ahead aren't debt yet.
+      const balance = Number(b.due)
       if (b.status === 'cancelled' || balance <= 0) continue
       const key = clientKey(b)
       const c = byClient.get(key) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, billed: 0, paid: 0, balance: 0 }
