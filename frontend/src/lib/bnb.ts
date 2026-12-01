@@ -182,7 +182,7 @@ export interface BookingGuest {
 
 /** `later` is not a money channel — a zero-amount marker meaning the guest
  *  pays the balance progressively after check-in. */
-export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other' | 'later'
+export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other' | 'later' | 'voucher'
 
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'mpesa', label: 'M-Pesa' },
@@ -197,6 +197,16 @@ export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
 export const CHECKIN_METHODS: { value: PaymentMethod; label: string }[] = [
   ...PAYMENT_METHODS,
   { value: 'later', label: 'Pay later' },
+]
+
+/** Method picks for collecting on a live booking — the desk takes pay-later
+ *  markers instead of bank transfers; a `later` row carries no amount. */
+export const COLLECT_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: 'mpesa', label: 'M-Pesa' },
+  { value: 'cash', label: 'Cash' },
+  { value: 'visa', label: 'Visa' },
+  { value: 'later', label: 'Pay later' },
+  { value: 'other', label: 'Other' },
 ]
 
 /** Money received for a booking — `companion` null means the main guest paid. */
@@ -356,12 +366,18 @@ export interface Booking {
   created_at: string
 }
 
-/** A downgrade balance the guest took as a voucher instead of a refund. */
+/** House-held client credit — an 'advance' voucher is a checkout's kept
+ *  advance redeemable on the next stay; a 'credit' voucher is a cancellation
+ *  or room-change balance. Never expires. */
 export interface Voucher {
   id: number
   code: string
+  kind: 'advance' | 'credit'
+  kind_label: string
   amount: string
   redeemed_at: string | null
+  /** The stay the credit was spent on — null while it's still held. */
+  redeemed_booking: number | null
   created_at: string
 }
 
@@ -403,6 +419,35 @@ export interface RoomChangeResult {
   }
 }
 
+/** Converting a live day rest into a checked-in stay — keep or swap `room`,
+ *  `nights` prices the stay as that many days from the booked start, `rate` is
+ *  the agreed nightly rate (omitted bills the room's listed price). `amount` +
+ *  `method` collect the top-up in the same call; 'later' leaves a marker. */
+export interface ConvertStayRequest {
+  room?: number
+  nights?: number
+  rate?: number | null
+  amount?: number
+  method?: PaymentMethod
+  reference?: string
+  /** When the money actually moved — optional, defaults to the record time. */
+  paid_at?: string | null
+}
+
+export interface ConvertStayResult {
+  booking: Booking
+  applied: {
+    nights: number
+    /** The nightly rate the stay repriced to. */
+    rate: string
+    method?: PaymentMethod
+    /** Money collected now — the shortfall the guest topped up. */
+    topup?: string
+    receipt?: string
+    commission_paid?: string
+  }
+}
+
 /** A top-up on a live stay — `extend_nights` also buys extra nights on the same room. */
 /** What happens to money already collected when a booking is cancelled. */
 export type CancelSettle = 'keep' | 'refund' | 'voucher'
@@ -418,12 +463,42 @@ export interface CancelRequest {
 }
 
 /** What happens to advance held when a guest checks out before their booked
- *  end — 'refund' hands it back through `method` (needs an open till) and
- *  reprices the stay to the nights slept; 'keep' lets the house keep it. */
+ *  end — 'refund' hands it back through `method` (needs an open till);
+ *  'keep' holds it as client credit — an advance voucher on their rollup key
+ *  they redeem at a future check-in. Either way the stay reprices to the
+ *  nights slept. */
 export interface CheckoutRequest {
   settle?: 'keep' | 'refund'
   method?: PaymentMethod
   reference?: string
+}
+
+/** A client's outstanding house-held credit, by rollup key. */
+export interface ClientCredit {
+  /** Sum of the unredeemed vouchers on the key. */
+  total: string
+  vouchers: {
+    id: number
+    code: string
+    kind: 'advance' | 'credit'
+    kind_label: string
+    amount: string
+    created_at: string
+    booking: number
+    branch: number
+  }[]
+}
+
+/** Outcome of spending a client's credit on a booking. */
+export interface RedeemCreditResult {
+  booking: Booking
+  applied: {
+    amount: string
+    method: 'voucher'
+    /** The voucher codes spent. */
+    vouchers: string[]
+    receipt?: string
+  }
 }
 
 export interface PayRequest {
@@ -440,11 +515,60 @@ export interface PayResult {
   booking: Booking
   applied: {
     amount: string
+    /** The recorded payment's channel — 'later' marks a zero-amount pay-later row. */
+    method?: PaymentMethod
     /** Receipt number issued to the recorded payment. */
     receipt?: string
     extra_nights?: number
     /** The extra nights' total at the room's nightly rate. */
     cost?: string
+  }
+}
+
+/** Correcting a recorded payment — amount, channel, reference or time paid.
+ *  The `reason` is required: it lands on the correction's audit row. */
+export interface PaymentEdit {
+  /** The payment row being corrected. */
+  payment: number
+  amount?: number
+  method?: PaymentMethod
+  reference?: string
+  /** When the money actually moved — null clears a recorded time. */
+  paid_at?: string | null
+  /** Why the record is being corrected — kept on the audit row. */
+  reason: string
+}
+
+export interface PaymentEditResult {
+  booking: Booking
+  applied: {
+    payment: number
+    /** {field: [old, new]} — old and new as display strings. */
+    changes: Record<string, [string | null, string | null]>
+    reason: string
+  }
+}
+
+/** Checking in a reservation — `amount`/`method` collect money on arrival in
+ *  the same call; 'later' leaves a pay-later marker. Send nothing and the
+ *  guest checks in with the whole bill still due. */
+export interface CheckinRequest {
+  amount?: number
+  method?: PaymentMethod
+  reference?: string
+  /** When the money actually moved — optional, defaults to the record time. */
+  paid_at?: string | null
+}
+
+export interface CheckinResult {
+  booking: Booking
+  applied: {
+    amount?: string
+    method?: PaymentMethod
+    /** Receipt number issued to the recorded payment. */
+    receipt?: string
+    /** Referral commission the payment settled on the spot. */
+    commission_paid?: string
   }
 }
 
@@ -530,16 +654,20 @@ export const stayLength = (b: Booking) =>
     : `${b.nights} ${b.nights === 1 ? 'night' : 'nights'}`
 
 /** Groups a guest's bookings into one client — ID number is the strongest key,
- *  then phone, email, name. The key feeds the client-portal URL. */
-export const clientKey = (b: Booking) => {
-  const id = b.guest_id_number.trim().toLowerCase()
+ *  then phone, email, name. The key feeds the client-portal URL and the
+ *  client-credit lookup. */
+export const clientKeyOf = (g: { name: string; phone: string; email: string; id_number: string }) => {
+  const id = g.id_number.trim().toLowerCase()
   if (id) return `id:${id.replace(/\//g, '_')}`
-  const ph = b.guest_phone.replace(/\D/g, '')
+  const ph = g.phone.replace(/\D/g, '')
   if (ph) return `ph:${ph}`
-  const em = b.guest_email.trim().toLowerCase()
+  const em = g.email.trim().toLowerCase()
   if (em) return `em:${em.replace(/\//g, '_')}`
-  return `nm:${b.guest_name.trim().toLowerCase().replace(/\//g, '_')}`
+  return `nm:${g.name.trim().toLowerCase().replace(/\//g, '_')}`
 }
+
+export const clientKey = (b: Booking) =>
+  clientKeyOf({ name: b.guest_name, phone: b.guest_phone, email: b.guest_email, id_number: b.guest_id_number })
 
 export type TicketCategory = 'maintenance' | 'housekeeping' | 'guest_request' | 'complaint' | 'it_system' | 'inventory' | 'other'
 export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent'
@@ -739,6 +867,9 @@ export interface ClientRow {
   suspend_reason: string
   /** Any stay checked out with a balance still due. */
   has_credit: boolean
+  /** House-held credit on the rollup key — unredeemed vouchers the client can
+   *  spend on a future stay. */
+  credit: string
 }
 
 /** Editable client profile fields — updates fan out to every booking under the
@@ -1281,12 +1412,24 @@ export const bnb = {
   /** Edit a booking's own fields — the agreed `rate` rebuilds its bill. */
   updateBooking: (id: number, data: BookingEdit) =>
     api.patch<Booking>(`/bnb/bookings/${id}/`, data).then((r) => r.data),
-  checkinBooking: (id: number) => api.post<Booking>(`/bnb/bookings/${id}/checkin/`).then((r) => r.data),
+  /** Check a reservation's guest in — `amount`/`method` collect money on
+   *  arrival in the same call, 'later' leaves a pay-later marker. */
+  checkinBooking: (id: number, data?: CheckinRequest) =>
+    api.post<CheckinResult>(`/bnb/bookings/${id}/checkin/`, data ?? {}).then((r) => r.data),
   /** Check a guest out — `settle` decides what happens to advance held:
-   *  'refund' hands it back through `method`, the default 'keep' lets the
-   *  house keep it (the stay bills its booked span). */
+   *  'refund' hands it back through `method`, the default 'keep' holds it as
+   *  client credit — an advance voucher they redeem on their next stay.
+   *  Either way the stay reprices to the nights slept. */
   checkoutBooking: (id: number, data?: CheckoutRequest) =>
     api.post<Booking>(`/bnb/bookings/${id}/checkout/`, data ?? {}).then((r) => r.data),
+  /** A client's outstanding house-held credit — by rollup key, so a check-in
+   *  can look it up before the client's booking exists. */
+  clientCredit: (key: string) =>
+    api.get<ClientCredit>('/bnb/bookings/client-credit/', { params: { key } }).then((r) => r.data),
+  /** Spend the client's outstanding credit on a booking — every unredeemed
+   *  voucher on their rollup key settles onto the bill. */
+  redeemCredit: (id: number) =>
+    api.post<RedeemCreditResult>(`/bnb/bookings/${id}/redeem-credit/`).then((r) => r.data),
   /** The guest stayed on past checkout — the advance held pays for it;
    *  pushes `end` out to the next checkout boundary it can cover. */
   proceedBooking: (id: number) =>
@@ -1296,9 +1439,16 @@ export const bnb = {
   /** Move a live stay to another room — `option` settles the price difference on the unused nights. */
   changeRoom: (id: number, data: RoomChangeRequest) =>
     api.post<RoomChangeResult>(`/bnb/bookings/${id}/change-room/`, data).then((r) => r.data),
+  /** Convert a live day rest into a checked-in stay — reprice to `nights` at
+   *  the agreed `rate` on the kept or swapped room; the top-up collects at once. */
+  convertStay: (id: number, data: ConvertStayRequest) =>
+    api.post<ConvertStayResult>(`/bnb/bookings/${id}/convert/`, data).then((r) => r.data),
   /** Top up a live stay — `extend_nights` also buys extra nights on the same room. */
   payBooking: (id: number, data: PayRequest) =>
     api.post<PayResult>(`/bnb/bookings/${id}/pay/`, data).then((r) => r.data),
+  /** Correct a recorded payment — `reason` is required and lands on the audit row. */
+  editPayment: (id: number, data: PaymentEdit) =>
+    api.post<PaymentEditResult>(`/bnb/bookings/${id}/edit-payment/`, data).then((r) => r.data),
   /** Sell an extra package on a live stay — `method` collects the price on the spot. */
   addPackage: (id: number, data: AddPackageRequest) =>
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),

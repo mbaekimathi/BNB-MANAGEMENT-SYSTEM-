@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, CalendarCheck, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, Minus, MoveHorizontal, Phone, Search, Sofa, Sparkles, Ticket, TrendingDown, TrendingUp, Users, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, Phone, Search, Sofa, Sparkles, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading } from '../components/hr/ui'
@@ -85,10 +85,13 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
   const t = workspace.theme
   const now = useNow(60_000)
   const modules = workspace.nav.slice(1)
-  const recep = user.role === 'branch_receptionist'
+  /** Receptionists and branch managers land on the live front-desk board —
+   *  a greeting plus every room as a live tile. Other roles get the profile
+   *  hero and a grid of their workspace's tools. */
+  const desk = user.role === 'branch_receptionist' || user.role === 'branch_manager'
   return (
     <div className="space-y-6">
-      {recep ? (
+      {desk ? (
         <>
           <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
             <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
@@ -134,11 +137,7 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
 
       {isBranchRole(user.role) && !user.branch_detail && <NoBranchNotice t={t} />}
 
-      {user.role === 'branch_manager' && (
-        <ClientTrends t={t} basePath={basePath} links={['guest-history', 'branch-bookings', 'branch-bookings']} />
-      )}
-
-      {!recep && <section>
+      {!desk && <section>
         <h3 className={`mb-3 text-base ${t.heading}`}>Your tools</h3>
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {modules.map((item, i) => (
@@ -172,7 +171,6 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
 }
 
 const TREND_DAYS = 14
-const DAY_MS = 86_400_000
 
 /** Live bookings plus the last fortnight — one request shared by every
  *  front-desk widget via the API's in-flight dedupe. */
@@ -181,197 +179,6 @@ function recentBookings() {
   from.setHours(0, 0, 0, 0)
   from.setDate(from.getDate() - (TREND_DAYS - 1))
   return bnb.bookings({ end_from: from.toISOString() })
-}
-
-interface TrendPoint {
-  label: string
-  value: number
-}
-
-interface TrendSeries {
-  inHouse: TrendPoint[]
-  dayRest: TrendPoint[]
-  reservations: TrendPoint[]
-}
-
-/** Daily counts over the last two weeks, one series per client category:
- *  in-house guests (stays covering each day), day-rest sessions, and reservations made. */
-function buildTrends(bookings: Booking[]): TrendSeries {
-  const startOfToday = new Date()
-  startOfToday.setHours(0, 0, 0, 0)
-  const live = bookings.filter((b) => b.status !== 'cancelled')
-  const days: { label: string; t0: number; t1: number }[] = []
-  for (let i = TREND_DAYS - 1; i >= 0; i--) {
-    const t0 = startOfToday.getTime() - i * DAY_MS
-    days.push({ t0, t1: t0 + DAY_MS, label: new Date(t0).toLocaleDateString([], { day: 'numeric', month: 'short' }) })
-  }
-  const within = (iso: string, t0: number, t1: number) => {
-    const t = new Date(iso).getTime()
-    return t >= t0 && t < t1
-  }
-  return {
-    inHouse: days.map(({ label, t0, t1 }) => ({
-      label,
-      value: live.filter(
-        (b) => b.kind !== 'day_rest' && b.status !== 'reserved' && new Date(b.start).getTime() < t1 && new Date(b.end).getTime() > t0,
-      ).length,
-    })),
-    dayRest: days.map(({ label, t0, t1 }) => ({
-      label,
-      value: live.filter((b) => b.kind === 'day_rest' && within(b.start, t0, t1)).length,
-    })),
-    reservations: days.map(({ label, t0, t1 }) => ({
-      label,
-      value: live.filter((b) => b.kind === 'reservation' && within(b.created_at, t0, t1)).length,
-    })),
-  }
-}
-
-/** Change chip comparing this week's total against the previous week. */
-function DeltaBadge({ diff }: { diff: number }) {
-  if (!diff)
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-slate-500/12 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-        <Minus className="size-3" /> level
-      </span>
-    )
-  const up = diff > 0
-  const Icon = up ? TrendingUp : TrendingDown
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-        up ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-300' : 'bg-rose-500/12 text-rose-600 dark:text-rose-300'
-      }`}
-    >
-      <Icon className="size-3" /> {up ? '+' : ''}
-      {diff} vs prior week
-    </span>
-  )
-}
-
-/** Smoothed SVG area chart for one trend series, with hover dots per day. */
-function TrendChart({ points, stroke, id }: { points: TrendPoint[]; stroke: string; id: string }) {
-  const max = Math.max(1, ...points.map((p) => p.value))
-  const n = points.length
-  const px = (i: number) => 2 + (i / (n - 1)) * 96
-  const py = (v: number) => 92 - (v / max) * 82
-  const pts = points.map((p, i) => [px(i), py(p.value)] as const)
-  let line = `M${pts[0][0]},${pts[0][1]}`
-  for (let i = 1; i < n; i++) {
-    const [x0, y0] = pts[i - 1]
-    const [x1, y1] = pts[i]
-    const mx = ((x0 + x1) / 2).toFixed(2)
-    line += ` C${mx},${y0} ${mx},${y1} ${x1},${y1}`
-  }
-  const area = `${line} L${pts[n - 1][0]},100 L${pts[0][0]},100 Z`
-  return (
-    <div className="relative h-24">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
-        <defs>
-          <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={stroke} stopOpacity={0.3} />
-            <stop offset="100%" stopColor={stroke} stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <path d={area} fill={`url(#${id})`} />
-        <path d={line} fill="none" stroke={stroke} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-      </svg>
-      {points.map((p, i) => (
-        <span
-          key={i}
-          title={`${p.label}: ${p.value}`}
-          className="absolute size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
-          style={{ left: `${px(i)}%`, top: `${py(p.value)}%`, backgroundColor: stroke }}
-        />
-      ))}
-    </div>
-  )
-}
-
-/** Front-desk client trends — a chart card per client category for the last two weeks.
- *  `links` are the section slugs each card opens — in-house, day rest, reservations. */
-function ClientTrends({ t, basePath, links = ['guests-in-house/in-house', 'guests-in-house/day-rest', 'guests-in-house/reservations'] }: { t: WorkspaceTheme; basePath: string; links?: [string, string, string] }) {
-  const bookings = useApi(recentBookings)
-  const series = useMemo(() => buildTrends(bookings.data ?? []), [bookings.data])
-
-  const cards: { label: string; hint: string; icon: LucideIcon; to: string; points: TrendPoint[]; stroke: string; look: string }[] = [
-    {
-      label: 'Guests in house',
-      hint: 'stays covering each day',
-      icon: Users,
-      to: `${basePath}/${links[0]}`,
-      points: series.inHouse,
-      stroke: '#0ea5e9',
-      look: 'bg-sky-500/12 text-sky-600 dark:text-sky-300',
-    },
-    {
-      label: 'Day rest',
-      hint: 'sessions each day',
-      icon: Hourglass,
-      to: `${basePath}/${links[1]}`,
-      points: series.dayRest,
-      stroke: '#8b5cf6',
-      look: 'bg-violet-500/12 text-violet-600 dark:text-violet-300',
-    },
-    {
-      label: 'Reservations',
-      hint: 'booked each day',
-      icon: CalendarCheck,
-      to: `${basePath}/${links[2]}`,
-      points: series.reservations,
-      stroke: '#f59e0b',
-      look: 'bg-amber-500/12 text-amber-600 dark:text-amber-300',
-    },
-  ]
-
-  return (
-    <section>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h3 className={`text-base ${t.heading}`}>Client trends</h3>
-          <p className={`mt-0.5 text-xs ${t.muted}`}>Daily client activity over the last {TREND_DAYS} days.</p>
-        </div>
-        {!bookings.data && <span className={`text-xs ${t.muted}`}>{bookings.error || 'Loading…'}</span>}
-      </div>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {cards.map((card, i) => {
-          const total = card.points.reduce((n, p) => n + p.value, 0)
-          const diff = card.points.slice(7).reduce((n, p) => n + p.value, 0) - card.points.slice(0, 7).reduce((n, p) => n + p.value, 0)
-          return (
-            <motion.div key={card.label} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 + i * 0.05, duration: 0.4 }}>
-              <Link
-                to={card.to}
-                className={`group flex h-full flex-col gap-4 p-5 transition-all duration-300 ${t.radius} ${t.card} ${t.cardHover}`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${card.look}`}>
-                      <card.icon className="size-4.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className={`truncate text-sm ${t.heading}`}>{card.label}</p>
-                      <p className={`truncate text-[11px] ${t.muted}`}>{card.hint}</p>
-                    </div>
-                  </div>
-                  <DeltaBadge diff={diff} />
-                </div>
-                <div className="flex items-end justify-between gap-2">
-                  <p className={`text-3xl leading-none ${t.heading}`}>{bookings.data ? total : '—'}</p>
-                  <p className={`text-[11px] ${t.muted}`}>last {TREND_DAYS} days</p>
-                </div>
-                <TrendChart points={card.points} stroke={card.stroke} id={`trend-fill-${i}`} />
-                <div className={`flex justify-between text-[10px] ${t.muted}`}>
-                  <span>{card.points[0]?.label}</span>
-                  <span>{card.points[Math.floor(TREND_DAYS / 2)]?.label}</span>
-                  <span>Today</span>
-                </div>
-              </Link>
-            </motion.div>
-          )
-        })}
-      </div>
-    </section>
-  )
 }
 
 type RoomState = 'occupied' | 'reserved' | 'free' | 'unavailable'
@@ -392,16 +199,52 @@ const ROOM_TYPE_LOOKS: Record<RoomType, { wash: string; chip: string; icon: Luci
   family:    { wash: 'from-teal-500/15',    chip: 'bg-teal-500/12 text-teal-600 dark:text-teal-300',          icon: UsersRound },
 }
 
-/** Occupation status — a colour, icon and live pulsing dot per state. */
-const ROOM_STATE_LOOKS: Record<RoomState, { label: string; icon: LucideIcon; dot: string; chip: string }> = {
-  occupied:    { label: 'Occupied',    icon: Lock,       dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300' },
-  reserved:    { label: 'Reserved',    icon: Bookmark,   dot: 'bg-amber-500',   chip: 'bg-amber-500/15 text-amber-700 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300' },
-  free:        { label: 'Free',        icon: DoorOpen,   dot: 'bg-emerald-500', chip: 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300' },
-  unavailable: { label: 'Unavailable', icon: Wrench,     dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300' },
+/** Occupation status — a colour, icon and live pulsing dot per state. The
+ *  wash and ring tint the whole tile so the state reads from across the
+ *  room, not just from the little chip. */
+const ROOM_STATE_LOOKS: Record<RoomState, { label: string; icon: LucideIcon; dot: string; chip: string; wash: string; edge: string }> = {
+  occupied:    { label: 'Occupied',    icon: Lock,       dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300',       wash: 'from-rose-500/25 via-rose-500/10',     edge: 'ring-1 ring-inset ring-rose-500/40' },
+  reserved:    { label: 'Reserved',    icon: Bookmark,   dot: 'bg-amber-500',   chip: 'bg-amber-500/15 text-amber-700 ring-1 ring-inset ring-amber-500/30 dark:text-amber-300',   wash: 'from-amber-500/25 via-amber-500/10',   edge: 'ring-1 ring-inset ring-amber-500/40' },
+  free:        { label: 'Free',        icon: DoorOpen,   dot: 'bg-emerald-500', chip: 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/30 dark:text-emerald-300', wash: 'from-emerald-500/20 via-emerald-500/[0.07]', edge: 'ring-1 ring-inset ring-emerald-500/40' },
+  unavailable: { label: 'Unavailable', icon: Wrench,     dot: 'bg-rose-500',    chip: 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300',       wash: 'from-rose-500/25 via-rose-500/10',     edge: 'ring-1 ring-inset ring-rose-500/40' },
+}
+
+/** A day-rest stay is occupied too, but it reads as its own colour — a
+ *  violet wash and hourglass so a same-day guest never blends into the
+ *  overnight stays. */
+const DAY_REST_LOOK = {
+  label: 'Day rest',
+  icon: Hourglass,
+  dot: 'bg-violet-500',
+  chip: 'bg-violet-500/15 text-violet-700 ring-1 ring-inset ring-violet-500/30 dark:text-violet-300',
+  wash: 'from-violet-500/25 via-violet-500/10',
+  edge: 'ring-1 ring-inset ring-violet-500/40',
 }
 
 /** Checkout moment on an occupied tile — compact date and time. */
 const outAt = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** Time until a booking's end — '2d 4h left', '5h 12m left', '38m left',
+ *  'overdue' once the moment has passed. */
+const leftUntil = (end: string, now: Date) => {
+  const mins = Math.floor((new Date(end).getTime() - now.getTime()) / 60000)
+  if (mins <= 0) return 'overdue'
+  const d = Math.floor(mins / 1440)
+  const h = Math.floor((mins % 1440) / 60)
+  const m = mins % 60
+  return d ? `${d}d ${h}h left` : h ? `${h}h ${m}m left` : `${m}m left`
+}
+
+/** Time until a booking's start — 'in 2d 4h', 'in 5h 12m', 'in 38m',
+ *  'due now' once the arrival moment has arrived. */
+const startsIn = (start: string, now: Date) => {
+  const mins = Math.floor((new Date(start).getTime() - now.getTime()) / 60000)
+  if (mins <= 0) return 'due now'
+  const d = Math.floor(mins / 1440)
+  const h = Math.floor((mins % 1440) / 60)
+  const m = mins % 60
+  return d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m}m`
+}
 
 /** The board's layouts — a card grid, a compact list, or a horizontal scroll
  *  strip. The receptionist's pick is remembered between visits. */
@@ -418,6 +261,31 @@ const ROOM_VIEW_KEY = 'frontdesk-room-view'
 /** Sections on the board follow this type order — singles first, family last. */
 const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family']
 
+/** Where a guest-free tile lands — the receptionist jumps to check-in or the
+ *  availability board; the manager to a new reservation or the room list. */
+const vacantDest = (me: Employee, basePath: string, free: boolean) =>
+  me.role === 'branch_manager'
+    ? free
+      ? `${basePath}/branch-bookings/new`
+      : `${basePath}/room-management`
+    : free
+      ? `${basePath}/register-client/check-in`
+      : `${basePath}/room-availability`
+
+/** The live countdown under a room's status chip — occupied rooms count down
+ *  to check-out, reserved rooms to the guest's arrival. Free and out-of-service
+ *  rooms have nothing to count, so they render nothing. */
+function RoomTimer({ occ, next, now, chip }: { occ?: Booking; next?: Booking; now: Date; chip: string }) {
+  const label = occ ? leftUntil(occ.end, now) : next ? startsIn(next.start, now) : null
+  if (!label) return null
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${chip}`}>
+      <Timer className="size-3" />
+      {label}
+    </span>
+  )
+}
+
 /** The receptionist's landing — every room as a live tile. The tile's tint is
  *  the room type; the pulsing chip is who's in it right now. Occupied and
  *  reserved rooms open that guest's client portal, the rest open the
@@ -425,6 +293,8 @@ const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king'
 function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
   const rooms = useApi(bnb.rooms)
   const bookings = useApi(recentBookings)
+  // Half-minute tick keeps the tiles' check-out countdowns current.
+  const now = useNow(30000)
   const [q, setQ] = useState('')
   const [view, setView] = useState<RoomView>(() => {
     const v = localStorage.getItem(ROOM_VIEW_KEY)
@@ -453,7 +323,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
         [
           room.name,
           room.type_label,
-          state === 'unavailable' ? room.status_label : ROOM_STATE_LOOKS[state].label,
+          occ?.kind === 'day_rest' ? DAY_REST_LOOK.label : state === 'unavailable' ? room.status_label : ROOM_STATE_LOOKS[state].label,
           occ?.guest_name,
           next?.guest_name,
         ].some((v) => v?.toLowerCase().includes(query)),
@@ -537,20 +407,20 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
             {view === 'card' ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
                 {g.rows.map((row, i) => (
-                  <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} i={i} {...row} />
+                  <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                 ))}
               </div>
             ) : view === 'list' ? (
               <ul className="grid gap-2">
                 {g.rows.map((row, i) => (
-                  <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} i={i} {...row} />
+                  <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                 ))}
               </ul>
             ) : (
               <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
                 {g.rows.map((row, i) => (
                   <div key={row.room.id} className="w-52 shrink-0 snap-start sm:w-60">
-                    <RoomTile t={t} me={me} basePath={basePath} i={i} {...row} />
+                    <RoomTile t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                   </div>
                 ))}
               </div>
@@ -565,7 +435,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
 /** One room on the front desk grid — occupied and reserved tiles land on the
  *  guest's client portal; free and out-of-service rooms land on the
  *  availability board. */
-function RoomTile({ t, me, basePath, room, occ, next, state, i }: {
+function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -573,44 +443,48 @@ function RoomTile({ t, me, basePath, room, occ, next, state, i }: {
   occ?: Booking
   next?: Booking
   state: RoomState
+  now: Date
   i: number
 }) {
   const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
-  const st = ROOM_STATE_LOOKS[state]
+  const dayRest = occ?.kind === 'day_rest'
+  const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
   const guest = occ ?? next
-  /** Free rooms jump straight into check-in with the room pre-picked —
-   *  carried as router state, still changeable in the form's room picker. */
+  /** Free rooms jump straight into check-in (a new reservation for the
+   *  manager) with the room pre-picked — carried as router state, still
+   *  changeable in the form's room picker. */
   const to = guest
     ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
-    : state === 'free'
-      ? `${basePath}/register-client/check-in`
-      : `${basePath}/room-availability`
+    : vacantDest(me, basePath, state === 'free')
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.35 }}>
       <Link
         to={to}
         state={state === 'free' ? { room: room.id } : undefined}
-        className={`group flex h-full flex-col gap-3 bg-gradient-to-br p-4 transition ${t.radius} ${t.card} ${t.cardHover} ${look.wash} to-transparent`}
+        className={`group flex h-full flex-col gap-3 bg-gradient-to-br p-4 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
       >
         <div className="flex items-start justify-between gap-2">
           <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
             <look.icon className="size-5" />
           </span>
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
-            <span className="relative flex size-1.5">
-              <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
-              <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+          <div className="flex flex-col items-end gap-1.5">
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
+              <span className="relative flex size-1.5">
+                <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
+                <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+              </span>
+              <st.icon className="size-3" />
+              {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
             </span>
-            <st.icon className="size-3" />
-            {state === 'unavailable' ? room.status_label : st.label}
-          </span>
+            <RoomTimer occ={occ} next={next} now={now} chip={st.chip} />
+          </div>
         </div>
         <div className="min-w-0">
           <p className={`truncate text-lg sm:text-xl ${t.heading}`}>{room.name}</p>
           <p className={`truncate text-xs sm:text-sm ${t.muted}`}>{room.type_label}</p>
         </div>
         <p className={`mt-auto flex items-center gap-1.5 truncate text-xs ${guest ? '' : t.muted}`}>
-          {occ ? <><Lock className="size-3 shrink-0 text-rose-500" />{occ.guest_name} · out {outAt(occ.end)}</>
+          {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
             : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
@@ -621,12 +495,17 @@ function RoomTile({ t, me, basePath, room, occ, next, state, i }: {
   )
 }
 
-/** What the room's guest still owes — 'Settled' once the bill is fully paid. */
+/** What the room's guest still owes — 'Settled' once the bill is fully paid,
+ *  the excess flagged when they've paid past it. */
 function RoomBalance({ b }: { b: Booking }) {
-  const owing = Math.max(0, Number(b.balance))
-  return owing > 0 ? (
-    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 dark:text-amber-300">
-      <Wallet className="size-3 shrink-0" />Bal {formatMoney(owing)}
+  const bal = Number(b.balance)
+  return bal > 0 ? (
+    <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-500/40 dark:text-amber-300">
+      <Wallet className="size-3.5 shrink-0" />Bal {formatMoney(bal)}
+    </span>
+  ) : bal < 0 ? (
+    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-300">
+      <Wallet className="size-3 shrink-0" />Excess {formatMoney(-bal)}
     </span>
   ) : (
     <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
@@ -637,7 +516,7 @@ function RoomBalance({ b }: { b: Booking }) {
 
 /** One room in list view — the same live state as a tile, packed into a row
  *  so more rooms fit on screen. */
-function RoomRow({ t, me, basePath, room, occ, next, state, i }: {
+function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -645,22 +524,22 @@ function RoomRow({ t, me, basePath, room, occ, next, state, i }: {
   occ?: Booking
   next?: Booking
   state: RoomState
+  now: Date
   i: number
 }) {
   const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
-  const st = ROOM_STATE_LOOKS[state]
+  const dayRest = occ?.kind === 'day_rest'
+  const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
   const guest = occ ?? next
   const to = guest
     ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
-    : state === 'free'
-      ? `${basePath}/register-client/check-in`
-      : `${basePath}/room-availability`
+    : vacantDest(me, basePath, state === 'free')
   return (
     <motion.li initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}>
       <Link
         to={to}
         state={state === 'free' ? { room: room.id } : undefined}
-        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${look.wash} to-transparent`}
+        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
       >
         <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
           <look.icon className="size-5" />
@@ -670,20 +549,23 @@ function RoomRow({ t, me, basePath, room, occ, next, state, i }: {
           <p className={`truncate text-[11px] ${t.muted}`}>{room.type_label}</p>
         </div>
         <p className={`hidden min-w-0 flex-1 items-center gap-1.5 truncate text-xs sm:flex ${guest ? '' : t.muted}`}>
-          {occ ? <><Lock className="size-3 shrink-0 text-rose-500" />{occ.guest_name} · out {outAt(occ.end)}</>
+          {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
             : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
             : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
             : 'Ready for the next guest'}
         </p>
         {guest && <RoomBalance b={guest} />}
-        <span className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold sm:ml-0 ${st.chip}`}>
-          <span className="relative flex size-1.5">
-            <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
-            <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+        <div className="ml-auto flex shrink-0 flex-col items-end gap-1 sm:ml-0">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
+            <span className="relative flex size-1.5">
+              <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
+              <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+            </span>
+            <st.icon className="size-3" />
+            {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
           </span>
-          <st.icon className="size-3" />
-          {state === 'unavailable' ? room.status_label : st.label}
-        </span>
+          <RoomTimer occ={occ} next={next} now={now} chip={st.chip} />
+        </div>
       </Link>
     </motion.li>
   )

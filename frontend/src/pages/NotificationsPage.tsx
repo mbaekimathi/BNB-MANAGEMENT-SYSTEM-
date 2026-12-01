@@ -112,7 +112,7 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
               aria-label="What happens to the advance held"
               className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
             >
-              <option value="keep">house keeps it</option>
+              <option value="keep">house holds it as credit</option>
               <option value="refund">refund it</option>
             </select>
             {settle === 'refund' && (
@@ -176,10 +176,11 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
       const next = await bnb.checkoutBooking(b.id, body)
       bookings.setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
       const refunded = body.settle === 'refund' && Number(b.held) > 0
+      const kept = body.settle !== 'refund' && Number(b.held) > 0
       setFlash({
         text: next.status === 'credit'
           ? `${b.guest_name} checked out on credit — ${b.room_name} is free, balance still due.`
-          : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(b.held)} of held advance refunded via ${body.method}.` : ''}`,
+          : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(b.held)} of held advance refunded via ${body.method}.` : ''}${kept ? ` ${formatMoney(b.held)} held as advance credit on their account.` : ''}`,
         bad: false,
       })
       window.location.reload()

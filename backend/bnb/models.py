@@ -679,6 +679,9 @@ class BookingPayment(models.Model):
         OTHER = "other", "Other"
         # Not a money channel — a zero-amount marker that the guest pays later.
         LATER = "later", "Pay later"
+        # Not a money channel either — house-held client credit redeeming onto
+        # the bill (a voucher the guest carried from an earlier stay).
+        VOUCHER = "voucher", "Advance credit"
 
     booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="payments")
     companion = models.ForeignKey(
@@ -711,6 +714,27 @@ class BookingPayment(models.Model):
             # Numbers come from the row id, so they only exist after the first save.
             self.receipt_number = f"RCP-{self.pk:04d}"
             super().save(update_fields=["receipt_number"])
+
+
+class BookingPaymentCorrection(models.Model):
+    """Every edit of a payment row — the field changes made, the reason they
+    were made, and who made them. A payment is a money record, so its ledger
+    row never changes silently."""
+
+    payment = models.ForeignKey(BookingPayment, on_delete=models.CASCADE, related_name="corrections")
+    # {field: [old, new]} — old and new as display strings (null allowed).
+    changes = models.JSONField("the fields changed as name → [old, new]", default=dict)
+    reason = models.CharField("why the payment was corrected", max_length=200)
+    corrected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.payment.receipt_number or self.payment_id} corrected ({self.reason})"
 
 
 class Referral(models.Model):
@@ -869,14 +893,28 @@ class Referral(models.Model):
 
 
 class Voucher(models.Model):
-    """Credit a guest carries away from a room change — the downgrade balance they
-    chose to take as a voucher instead of a refund or extra nights. Vouchers
-    never expire; only the unused balance is converted."""
+    """Client credit the house holds — money a guest left behind that they can
+    redeem on a future stay. An `advance` voucher is the checkout's held
+    advance (paid ahead for nights not slept, kept by the house); a `credit`
+    voucher comes from a cancellation or a room-change downgrade balance.
+    Vouchers never expire and are keyed like the clients rollup, so the
+    credit follows the guest to their next check-in."""
+
+    class Kind(models.TextChoices):
+        # Paid ahead for nights not slept — the house holds it as the
+        # client's advance payment, redeemable on their next stay.
+        ADVANCE = "advance", "Advance payment"
+        # Cancellation or room-change balance taken as credit.
+        CREDIT = "credit", "Credit voucher"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="vouchers")
-    # The booking whose room change issued this voucher.
+    # The booking that issued this voucher.
     booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="vouchers")
     code = models.CharField("voucher code", max_length=12, unique=True, null=True, editable=False)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.CREDIT)
+    # The clients rollup key (id:…/ph:…/em:…/nm:…) — how the next check-in
+    # finds this client's outstanding credit.
+    key = models.CharField("client rollup key", max_length=140, blank=True, db_index=True)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     guest_name = models.CharField(max_length=120)
     guest_phone = models.CharField(max_length=20, blank=True)
@@ -884,6 +922,11 @@ class Voucher(models.Model):
     redeemed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name="vouchers_collected",
+    )
+    # The stay the credit was spent on — null while it's still held.
+    redeemed_booking = models.ForeignKey(
+        Booking, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="credit_vouchers_applied",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1049,7 +1092,7 @@ class Expense(models.Model):
     # The channel the money left through — recorded on commission payouts;
     # ordinary expenses don't pick a method (they're drawn from the cash drawer).
     method = models.CharField(max_length=10, choices=Method.choices, null=True, blank=True)
-    supplier_name = models.CharField("supplier / paid to", max_length=120)
+    supplier_name = models.CharField("supplier / paid to", max_length=120, blank=True)
     supplier_phone = models.CharField("supplier phone", max_length=30, blank=True)
     payment_status = models.CharField(
         "payment status", max_length=10, choices=PaymentStatus.choices, default=PaymentStatus.PAID

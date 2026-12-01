@@ -54,7 +54,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   const [busy, setBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   /** Payment mini-flow: which booking is being paid, and which prompt we're on. */
-  const [pay, setPay] = useState<{ booking: Booking; method: PaymentMethod | ''; amount: string; ref: string; step: 'method' | 'ref' | 'amount' } | null>(null)
+  const [pay, setPay] = useState<{ booking: Booking; method: PaymentMethod | ''; amount: string; ref: string; step: 'method' | 'ref' | 'amount'; checkin?: boolean } | null>(null)
   const idRef = useRef(1)
   const seeded = useRef(false)
 
@@ -138,14 +138,14 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       : `${b.guest_name} checked out — ${room.name} is free.`) + tail
 
   /** Checkout settles any advance held first — money paid ahead of the nights
-   *  slept refunds through a channel, or the house keeps it. */
+   *  slept refunds through a channel, or the house holds it as client credit. */
   const startCheckout = (b: Booking) => {
     const held = Number(b.held)
     if (!(held > 0)) return void act(() => bnb.checkoutBooking(b.id), doneText(b))
     bot([{
-      text: `${b.guest_name} paid ahead — ${formatMoney(held)} is held for nights not slept. Refund it, or does the house keep it?`,
+      text: `${b.guest_name} paid ahead — ${formatMoney(held)} is held for nights not slept. Refund it, or does the house hold it as credit on their account?`,
       chips: [
-        { act: `cos:keep:${b.id}`, label: `House keeps ${formatMoney(held)}` },
+        { act: `cos:keep:${b.id}`, label: `Hold ${formatMoney(held)} as credit` },
         { act: `cos:refund:${b.id}`, label: `Refund ${formatMoney(held)}` },
       ],
     }])
@@ -162,6 +162,25 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     }])
   }
 
+  /** Checking in a reservation collects on arrival first — the desk picks a
+   *  channel, or the guest goes in pay-later when money can't move now. */
+  const startCheckin = (b: Booking) => {
+    const owing = Math.max(0, Number(b.balance))
+    // Fully settled ahead — nothing to collect, the guest just takes the room.
+    if (!(owing > 0)) return void act(() => bnb.checkinBooking(b.id).then((r) => r.booking), `${b.guest_name} checked into ${room.name}.`)
+    if (foreign || !open) {
+      return bot([{
+        text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation. ${foreign ? `${open?.opened_by_name ?? 'Another receptionist'} holds the till` : 'The counter till is closed'} — check them in to pay later?`,
+        chips: [{ act: `ci:later:${b.id}`, label: 'Check in — pays later' }, { act: 'menu', label: 'Wait' }],
+      }])
+    }
+    setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method', checkin: true })
+    bot([{
+      text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation — how are they settling it?`,
+      chips: CHECKIN_METHODS.map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+    }])
+  }
+
   const onChip = (msg: Msg, act_: string) => {
     consume(msg.id)
     const [kind, val] = act_.split(/:(.*)/) as [string, string?]
@@ -175,7 +194,17 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         return nav(`/branch-receptionist/${val}`)
       case 'checkin': {
         const b = history.find((x) => x.id === Number(val))
-        if (b) return void act(() => bnb.checkinBooking(b.id), `${b.guest_name} checked into ${room.name}.`)
+        if (b) return startCheckin(b)
+        return
+      }
+      case 'ci': {
+        // 'later' through a closed or foreign till — the guest settles in stay.
+        const [m, id] = (val ?? '').split(':')
+        const b = history.find((x) => x.id === Number(id))
+        if (b) return void act(
+          () => bnb.checkinBooking(b.id, { method: m as PaymentMethod }).then((r) => r.booking),
+          `${b.guest_name} checked into ${room.name} — ${formatMoney(Number(b.balance))} still due.`,
+        )
         return
       }
       case 'checkout': {
@@ -191,7 +220,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         if (choice === 'keep') {
           return void act(
             () => bnb.checkoutBooking(b.id, { settle: 'keep' }),
-            doneText(b, ` The house keeps the ${formatMoney(held)} held.`),
+            doneText(b, ` The house holds ${formatMoney(held)} as credit on their account — they redeem it on their next check-in.`),
           )
         }
         // A refund needs the till open — money leaves through a session.
@@ -234,6 +263,8 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       case 'pm': {
         if (!pay) return
         const m = val as PaymentMethod
+        // Pay later on a check-in — straight in, the balance stays due.
+        if (pay.checkin && m === 'later') return void saveCheckin(pay.booking, 'later', 0, '')
         setPay({ ...pay, method: m, step: needsRef(m) ? 'ref' : 'amount' })
         if (needsRef(m)) return bot([{ text: `Type the ${m === 'mpesa' ? 'M-Pesa' : 'transaction'} reference.` }])
         return bot([{
@@ -247,7 +278,9 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
           setPay({ ...pay, step: 'amount' })
           return bot([{ text: 'Type the amount received.' }])
         }
-        return void savePay(pay.booking, pay.method, Number(pay.amount), pay.ref)
+        return void (pay.checkin
+          ? saveCheckin(pay.booking, pay.method, Number(pay.amount), pay.ref)
+          : savePay(pay.booking, pay.method, Number(pay.amount), pay.ref))
       }
       case 'menu':
         setPay(null)
@@ -271,6 +304,36 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     }
   }
 
+  /** The check-in's collected payment lands in the same call — 'later' writes
+   *  a zero marker, money channels record what was received. */
+  async function saveCheckin(b: Booking, method: PaymentMethod | '', amount: number, ref: string) {
+    if (method !== 'later' && (!method || !(amount > 0))) {
+      return bot([{ text: 'That payment is incomplete — pick a method and amount.' }])
+    }
+    setBusy(true)
+    try {
+      await bnb.checkinBooking(
+        b.id,
+        method === 'later' ? { method: 'later' } : { amount, method: method as PaymentMethod, reference: ref.trim() },
+      )
+      setPay(null)
+      onChanged()
+      bot([
+        {
+          text: method === 'later'
+            ? `${b.guest_name} checked into ${room.name} — ${formatMoney(Number(b.balance))} still due.`
+            : `${b.guest_name} checked into ${room.name} — ${formatMoney(amount)} received (${method}).`,
+        },
+        { text: 'Anything else?', actions: true },
+      ])
+      window.location.reload()
+    } catch (err) {
+      bot([{ text: `Couldn't — ${parseApiError(err).message}` }, { text: 'Try again?', actions: true }])
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const onSend = () => {
     const v = text.trim()
     if (!v) return
@@ -287,10 +350,10 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     if (pay?.step === 'amount') {
       const n = Number(v.replace(/[^\d.]/g, ''))
       if (!(n > 0)) return bot([{ text: 'Type the amount received — numbers only.' }])
-      return void savePay(pay.booking, pay.method, n, pay.ref)
+      return void (pay.checkin ? saveCheckin(pay.booking, pay.method, n, pay.ref) : savePay(pay.booking, pay.method, n, pay.ref))
     }
     const q = v.toLowerCase()
-    if (/check.?in/.test(q) && live?.status === 'reserved') return void act(() => bnb.checkinBooking(live.id), `${live.guest_name} checked into ${room.name}.`)
+    if (/check.?in/.test(q) && live?.status === 'reserved') return startCheckin(live)
     if (/check.?out/.test(q) && live?.status === 'occupied') return startCheckout(live)
     if (/book|reserv|new/.test(q)) return onBook()
     bot([{ text: 'Use the buttons on a booking to check in, check out or take payment — or book this room.', actions: true }])

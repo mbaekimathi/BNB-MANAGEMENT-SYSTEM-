@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
-  CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Globe, IdCard,
-  LogOut, Mail, MessageSquare, Minus, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
+  CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Equal, Globe, IdCard,
+  LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
@@ -14,14 +14,16 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  GUEST_ID_TYPES, PAYMENT_METHODS, bnb, stayLength,
-  type AddPackageResult, type Booking, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
-  type ClientRow, type ExtraPackage, type GuestIdType, type PaymentMethod, type PayResult,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, stayLength,
+  type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
+  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
 import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
+import { AllocateRoomDialog } from './ReservationsPage'
+import { CheckinPayFields, blankCheckinPay, checkinPayRequest, type CheckinPayState } from './CheckinPay'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
@@ -36,6 +38,12 @@ const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2
 
 const idLabel = (t: GuestIdType | '') => GUEST_ID_TYPES.find((x) => x.value === t)?.label ?? 'ID'
 
+/** Balance display — amber while the guest still owes, blue flagging an
+ *  overpayment's excess, 'Settled' only when the bill squares to zero. */
+const balClass = (n: number) =>
+  n > 0 ? 'text-amber-600 dark:text-amber-400' : n < 0 ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'
+const balText = (n: number) => (n > 0 ? formatMoney(n) : n < 0 ? `Excess ${formatMoney(-n)}` : 'Settled')
+
 interface Txn {
   id: string
   date: string
@@ -46,6 +54,9 @@ interface Txn {
   amount: number
   /** The receipt's source — a reprint renders the booking plus this transaction. */
   src?: { b: Booking; p: ReceiptPayment }
+  /** The raw payment row — desk money can be corrected; markers and house
+   *  credit can't, and deposits live on the booking, not the payments table. */
+  pay?: { b: Booking; p: BookingPayment }
 }
 
 /** Stay-type filters living as sidebar links under the manager's Guest
@@ -308,10 +319,11 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
                             >
                               {c.name}
                             </Link>
-                            {(c.in_house || c.stays > 1 || c.suspended || c.has_credit) && (
+                            {(c.in_house || c.stays > 1 || c.suspended || c.has_credit || Number(c.credit) > 0) && (
                               <p className="mt-1 flex flex-wrap gap-1">
                                 {c.in_house && <Pill tone="blue">In house</Pill>}
                                 {c.has_credit && <Pill tone="amber">Credit</Pill>}
+                                {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
                                 {c.suspended && <Pill tone="red">Suspended</Pill>}
                                 {!c.in_house && c.stays > 1 && <Pill tone="green">Repeat</Pill>}
                               </p>
@@ -349,11 +361,15 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
 function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; onChanged?: () => void }) {
   const { data: bookings, loading, setData } = useApi(() => bnb.bookings({ client: c.key, limit: 500 }), [c.key])
   const [busy, setBusy] = useState(0)
-  const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' } | null>(null)
+  const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' | 'same' } | null>(null)
   const [paying, setPaying] = useState<{ b: Booking; extend?: boolean } | null>(null)
+  const [editingPay, setEditingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
   const [billing, setBilling] = useState<Booking | null>(null)
   const [adding, setAdding] = useState<Booking | null>(null)
   const [cancelling, setCancelling] = useState<Booking | null>(null)
+  const [checkingIn, setCheckingIn] = useState<Booking | null>(null)
+  const [converting, setConverting] = useState<Booking | null>(null)
+  const [allocating, setAllocating] = useState<Booking | null>(null)
   const [checkingOut, setCheckingOut] = useState<Booking | null>(null)
   const [editing, setEditing] = useState(false)
   const [suspending, setSuspending] = useState(false)
@@ -376,7 +392,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
       for (const p of b.payments ?? []) {
         // Only real money gets a receipt — pay-later markers carry no amount.
-        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 ? { b, p: receiptPayment(p) } : undefined })
+        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 ? { b, p: receiptPayment(p) } : undefined, pay: { b, p } })
       }
     }
     return out.sort((a, b) => b.date.localeCompare(a.date))
@@ -422,7 +438,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       const settle = held > 0
         ? req?.settle === 'refund'
           ? ` ${formatMoney(held)} held refunded.`
-          : ` The house keeps the ${formatMoney(held)} held.`
+          : ` The house holds ${formatMoney(held)} as advance credit on their account.`
         : ''
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
       setFlash({
@@ -431,6 +447,24 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
           : `${b.guest_name} checked out of ${b.room_name}.${settle}`,
         bad: false,
       })
+      onChanged?.()
+      window.location.reload()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+    } finally {
+      setBusy(0)
+    }
+  }
+
+  /** Spend the client's outstanding house-held credit on a booking — every
+   *  unredeemed voucher on their rollup key settles onto the bill. */
+  async function redeem(b: Booking) {
+    setBusy(b.id)
+    setFlash({ text: '', bad: false })
+    try {
+      const r = await bnb.redeemCredit(b.id)
+      setData((l) => l?.map((x) => (x.id === b.id ? r.booking : x)) ?? null)
+      setFlash({ text: `${formatMoney(r.applied.amount)} advance credit applied to ${b.guest_name}'s bill.`, bad: false })
       onChanged?.()
       window.location.reload()
     } catch (err) {
@@ -545,21 +579,30 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                   </div>
                   <div className="text-xs">
                     <p className={t.muted}>Balance</p>
-                    <p className={`mt-0.5 text-base font-bold tabular-nums ${Number(current.balance) > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                      {Number(current.balance) > 0 ? formatMoney(current.balance) : 'Settled'}
+                    <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(Number(current.balance))}`}>
+                      {balText(Number(current.balance))}
                     </p>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {current.status === 'reserved' && (
+                    <Button t={t} onClick={() => setCheckingIn(current)}>
+                      <LogIn className="size-3.5" /> Check in
+                    </Button>
+                  )}
                   <Button t={t} variant="ghost" onClick={() => setAdding(current)}>
                     <PackagePlus className="size-3.5" /> Pay for package
                   </Button>
                   <StayActions
-                    t={t} b={current} busy={busy === current.id}
+                    t={t} b={current} busy={busy === current.id} credit={Number(c.credit)}
+                    onCheckin={() => setCheckingIn(current)}
+                    onConvert={() => setConverting(current)}
+                    onAllocate={() => setAllocating(current)}
                     onMove={() => setMoving({ b: current })}
                     onAdd={() => setAdding(current)}
                     onPay={() => setPaying({ b: current })}
                     onExtend={() => setPaying({ b: current, extend: true })}
+                    onRedeem={() => void redeem(current)}
                     onCheckout={() => void checkout(current)}
                     onCancel={() => setCancelling(current)}
                   />
@@ -577,8 +620,8 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                 </div>
                 <div className="text-xs">
                   <p className={t.muted}>Balance</p>
-                  <p className={`mt-0.5 text-base font-bold tabular-nums ${live.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    {live.balance > 0 ? formatMoney(live.balance) : 'Settled'}
+                  <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(live.balance)}`}>
+                    {balText(live.balance)}
                   </p>
                 </div>
               </div>
@@ -632,12 +675,16 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       <div id="cp-history" className="scroll-mt-24">
         <Panel t={t} title="Stay history" actions={<Pill tone="blue">{bookings?.length ?? c.bookings}</Pill>}>
           <HistoryBody
-            t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy}
+            t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy} credit={Number(c.credit)}
             onEditBill={setBilling}
+            onCheckin={setCheckingIn}
+            onConvert={setConverting}
+            onAllocate={setAllocating}
             onMove={(b) => setMoving({ b })}
             onAdd={setAdding}
             onPay={(b) => setPaying({ b })}
             onExtend={(b) => setPaying({ b, extend: true })}
+            onRedeem={redeem}
             onCheckout={checkout}
             onCancel={setCancelling}
           />
@@ -646,7 +693,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
 
       <div id="cp-transactions" className="scroll-mt-24">
         <Panel t={t} title="Transactions" actions={<Pill tone="blue">{txns.length}</Pill>}>
-          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} />
+          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} onEdit={(x) => x.pay && setEditingPay(x.pay)} />
         </Panel>
       </div>
 
@@ -660,6 +707,51 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       )}
 
       <AnimatePresence>
+        {checkingIn && (
+          <CheckInStay
+            t={t} b={checkingIn} rooms={rooms} credit={Number(c.credit)}
+            onClose={() => setCheckingIn(null)}
+            onDone={(next) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setCheckingIn(null)
+              setFlash({ text: `${next.guest_name} checked into ${next.room_name}.`, bad: false })
+              onChanged?.()
+            }}
+          />
+        )}
+        {converting && (
+          <ConvertStay
+            t={t} b={converting} rooms={rooms} credit={Number(c.credit)}
+            onClose={() => setConverting(null)}
+            onDone={(next, applied) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setConverting(null)
+              setFlash({
+                text: `${next.guest_name}'s day rest became a ${next.nights}-night stay in ${next.room_name} — out ${fmtDT(next.end)}${applied.topup ? ` · collected ${formatMoney(applied.topup)}` : ''}.`,
+                bad: false,
+              })
+              onChanged?.()
+            }}
+          />
+        )}
+        {allocating && (
+          <AllocateReserved
+            t={t} b={allocating}
+            onClose={() => setAllocating(null)}
+            onDone={(saved) => {
+              setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
+              setAllocating(null)
+              setFlash({ text: `${saved.guest_name} allocated ${saved.room_name} — they're ready to check in.`, bad: false })
+              onChanged?.()
+            }}
+            onCheckin={(saved) => {
+              setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
+              setAllocating(null)
+              // The room's held — run them straight through the check-in pay form.
+              setCheckingIn(saved)
+            }}
+          />
+        )}
         {moving && (
           <ChangeRoom
             t={t} b={moving.b} dir={moving.dir} rooms={rooms}
@@ -703,6 +795,18 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setPaying(null)
               setFlash({ text: payText(paying.b, applied, next), bad: false })
+              onChanged?.()
+            }}
+          />
+        )}
+        {editingPay && (
+          <EditPayment
+            t={t} b={editingPay.b} p={editingPay.p}
+            onClose={() => setEditingPay(null)}
+            onDone={(next, applied) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setEditingPay(null)
+              setFlash({ text: `Payment ${editingPay.p.receipt_number} corrected — ${applied.reason}.`, bad: false })
               onChanged?.()
             }}
           />
@@ -792,6 +896,7 @@ function ProfileHead({ t, c, live, current, hasCredit, bookingCount }: {
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {c.suspended && <Pill tone="red">Suspended</Pill>}
         {hasCredit && <Pill tone="amber">Out on credit</Pill>}
+        {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
         {live.balance > 0 && Number(current?.balance ?? 0) !== live.balance && (
           <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
         )}
@@ -850,13 +955,14 @@ function VouchersBody({ t, vouchers, loading, th }: {
 }) {
   if (loading) return <Loading t={t} />
   if (!vouchers.length)
-    return <Empty t={t} icon={Ticket} title="No vouchers yet" text="Credit vouchers this client earns from room changes and downgrades appear here — they never expire." />
+    return <Empty t={t} icon={Ticket} title="No vouchers yet" text="Advance payments kept at checkout and credit from room changes appear here — they never expire and redeem on a future stay." />
   return (
     <div className="overflow-x-auto">
-      <table className="rtable w-full min-w-[36rem] border-collapse">
+      <table className="rtable w-full min-w-[40rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
             <th className={th}>Code</th>
+            <th className={th}>Kind</th>
             <th className={th}>Issued</th>
             <th className={th}>From</th>
             <th className={th}>Status</th>
@@ -867,10 +973,13 @@ function VouchersBody({ t, vouchers, loading, th }: {
           {vouchers.map((v) => (
             <tr key={v.id} className={`border-b last:border-b-0 ${t.sidebarDivider}`}>
               <td className="px-3 py-2.5 text-xs font-semibold"><Ticket className="mr-1 inline size-3" />{v.code}</td>
+              <td className="px-3 py-2.5 text-xs"><Pill tone={v.kind === 'advance' ? 'blue' : 'slate'}>{v.kind_label}</Pill></td>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">{fmtDT(v.created_at)}</td>
               <td className={`px-3 py-2.5 text-xs ${t.muted}`}>Booking #{v.booking} · {v.room}</td>
               <td className="px-3 py-2.5 text-xs">
-                {v.redeemed_at ? <Pill tone="slate">Redeemed {fmtD(v.redeemed_at)}</Pill> : <Pill tone="green">Active</Pill>}
+                {v.redeemed_at
+                  ? <Pill tone="slate">Redeemed {v.redeemed_booking ? `on #${v.redeemed_booking} · ` : ''}{fmtD(v.redeemed_at)}</Pill>
+                  : <Pill tone="green">Active</Pill>}
               </td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold">{formatMoney(v.amount)}</td>
             </tr>
@@ -883,11 +992,13 @@ function VouchersBody({ t, vouchers, loading, th }: {
 
 /** The client's money ledger — deposits and payments across their bookings.
  *  The same table fills the panel and the transactions sheet. */
-function TxnsBody({ t, txns, loading, th }: {
+function TxnsBody({ t, txns, loading, th, onEdit }: {
   t: WorkspaceTheme
   txns: Txn[]
   loading: boolean
   th: string
+  /** Opens the correction sheet — only desk-money payments can be edited. */
+  onEdit?: (x: Txn) => void
 }) {
   if (loading) return <Loading t={t} />
   if (!txns.length)
@@ -903,7 +1014,7 @@ function TxnsBody({ t, txns, loading, th }: {
             <th className={th}>Reference</th>
             <th className={th}>Paid by</th>
             <th className={`${th} text-right`}>Amount</th>
-            <th className={`w-10 ${th}`}><span className="sr-only">Receipt</span></th>
+            <th className={`${onEdit ? 'w-20' : 'w-10'} ${th}`}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -918,15 +1029,26 @@ function TxnsBody({ t, txns, loading, th }: {
               <td className="px-3 py-2.5 text-xs">{x.payer}</td>
               <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold">{formatMoney(x.amount)}</td>
               <td className="px-1 py-2 text-right">
-                {src && (
-                  <button
-                    type="button" onClick={() => void printPaymentReceipt(src.b, src.p, { reprint: true })}
-                    title="Reprint receipt" aria-label={`Reprint the receipt for ${formatMoney(x.amount)}`}
-                    className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
-                  >
-                    <Printer className="size-3.5" />
-                  </button>
-                )}
+                <span className="flex justify-end gap-1">
+                  {onEdit && x.pay && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && (
+                    <button
+                      type="button" onClick={() => onEdit(x)}
+                      title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
+                      className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
+                    >
+                      <Pencil className="size-3.5" />
+                    </button>
+                  )}
+                  {src && (
+                    <button
+                      type="button" onClick={() => void printPaymentReceipt(src.b, src.p, { reprint: true })}
+                      title="Reprint receipt" aria-label={`Reprint the receipt for ${formatMoney(x.amount)}`}
+                      className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
+                    >
+                      <Printer className="size-3.5" />
+                    </button>
+                  )}
+                </span>
               </td>
             </tr>
             )
@@ -939,18 +1061,24 @@ function TxnsBody({ t, txns, loading, th }: {
 
 /** Every booking the client has made at the branch, with per-stay actions.
  *  The same table fills the panel and the stay-history sheet. */
-function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMove, onAdd, onPay, onExtend, onCheckout, onCancel }: {
+function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEditBill, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
   t: WorkspaceTheme
   bookings: Booking[] | null
   loading: boolean
   th: string
   charge: (b: Booking) => number
   busy: number
+  /** The client's outstanding house-held credit — feeds each row's redeem item. */
+  credit: number
   onEditBill: (b: Booking) => void
+  onCheckin: (b: Booking) => void
+  onConvert: (b: Booking) => void
+  onAllocate: (b: Booking) => void
   onMove: (b: Booking) => void
   onAdd: (b: Booking) => void
   onPay: (b: Booking) => void
   onExtend: (b: Booking) => void
+  onRedeem: (b: Booking) => void
   onCheckout: (b: Booking) => void
   onCancel: (b: Booking) => void
 }) {
@@ -1018,11 +1146,15 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, onEditBill, onMov
                 </td>
                 <td className="px-3 py-3 text-right">
                   <StayActions
-                    t={t} b={b} busy={busy === b.id}
+                    t={t} b={b} busy={busy === b.id} credit={credit}
+                    onCheckin={() => onCheckin(b)}
+                    onConvert={() => onConvert(b)}
+                    onAllocate={() => onAllocate(b)}
                     onMove={() => onMove(b)}
                     onAdd={() => onAdd(b)}
                     onPay={() => onPay(b)}
                     onExtend={() => onExtend(b)}
+                    onRedeem={() => onRedeem(b)}
                     onCheckout={() => void onCheckout(b)}
                     onCancel={() => onCancel(b)}
                   />
@@ -1296,11 +1428,11 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Settle the advance held</legend>
               <p className={`mb-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                 {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> covers
-                nights not yet slept. Refund it, or the house keeps it and the stay bills its booked span.
+                nights not yet slept. Refund it, or the house holds it as advance credit on their account.
               </p>
               <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
                 {([
-                  { id: 'keep' as const, title: 'House keeps it', detail: `The stay bills its booked span — ${formatMoney(held)} stays with the house.`, off: '' },
+                  { id: 'keep' as const, title: 'House keeps it', detail: `${formatMoney(held)} stays with the house as advance credit — ${b.guest_name.split(' ')[0]} redeems it on their next check-in.`, off: '' },
                   { id: 'refund' as const, title: 'Refund it', detail: `Hand ${formatMoney(held)} back to the guest — pick the channel below.`, off: tillBlock },
                 ]).map((o) => {
                   const sel = settle === o.id
@@ -1350,14 +1482,20 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
 /** A stay's action links collapsed into one dropdown — room change, extra
  *  packages, payment and checkout. `position: fixed` so the menu isn't clipped
  *  by the table's horizontal scroll container. */
-function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, onCancel }: {
+function StayActions({ t, b, busy, credit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
   t: WorkspaceTheme
   b: Booking
   busy: boolean
+  /** The client's outstanding house-held credit — the redeem item shows past 0. */
+  credit: number
+  onCheckin: () => void
+  onConvert: () => void
+  onAllocate: () => void
   onMove: () => void
   onAdd: () => void
   onPay: () => void
   onExtend: () => void
+  onRedeem: () => void
   onCheckout: () => void
   onCancel: () => void
 }) {
@@ -1394,7 +1532,7 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, o
   // Day rests bill by the hour — the nightly-rate change math doesn't apply.
   const active = b.status === 'occupied' || b.status === 'reserved'
   // Checked out with a balance — the only thing left is collecting it.
-  const credit = b.status === 'credit'
+  const owing = b.status === 'credit'
   const item = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs font-semibold transition ${t.radius} ${t.navIdle}`
   const go = (fn: () => void) => () => { setOpen(false); fn() }
   return (
@@ -1416,9 +1554,21 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, o
             style={{ top: pos.top, right: pos.right }}
             className={`fixed z-[70] w-44 origin-top-right overflow-hidden p-1 ${t.radius} ${t.card} shadow-xl shadow-black/10 dark:shadow-black/40`}
           >
+            {b.status === 'reserved' && (
+              <button type="button" role="menuitem" onClick={go(onCheckin)} className={item}>
+                <LogIn className="size-3.5" /> Check in
+              </button>
+            )}
+            {active && b.kind === 'day_rest' && (
+              <button type="button" role="menuitem" onClick={go(onConvert)} className={item}>
+                <MoonStar className="size-3.5" /> Convert to check-in
+              </button>
+            )}
             {active && b.kind !== 'day_rest' && (
-              <button type="button" role="menuitem" onClick={go(onMove)} className={item}>
-                <ArrowLeftRight className="size-3.5" /> Change room
+              <button type="button" role="menuitem" onClick={go(b.room == null ? onAllocate : onMove)} className={item}>
+                {b.room == null
+                  ? <><BedDouble className="size-3.5" /> Allocate room</>
+                  : <><ArrowLeftRight className="size-3.5" /> Change room</>}
               </button>
             )}
             {active && b.kind !== 'day_rest' && b.room != null && (
@@ -1436,7 +1586,12 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, o
                 <Banknote className="size-3.5" /> Pay
               </button>
             )}
-            {credit && (
+            {credit > 0 && (active || b.status === 'credit') && (
+              <button type="button" role="menuitem" onClick={go(onRedeem)} className={item}>
+                <Ticket className="size-3.5" /> Apply advance {formatMoney(credit)}
+              </button>
+            )}
+            {b.status === 'credit' && (
               <button type="button" role="menuitem" onClick={go(onPay)} className={item}>
                 <Banknote className="size-3.5" /> Settle balance
               </button>
@@ -1451,13 +1606,530 @@ function StayActions({ t, b, busy, onMove, onAdd, onPay, onExtend, onCheckout, o
                 <Ban className="size-3.5" /> Cancel booking
               </button>
             )}
-            {!active && !credit && (
+            {!active && !owing && (
               <p className={`px-3 py-2.5 text-xs ${t.muted}`}>Stay {b.status_label.toLowerCase()} — nothing to do.</p>
             )}
           </motion.div>
         )}
       </AnimatePresence>
     </span>
+  )
+}
+
+/** Check a reserved guest in — they take the room the reservation holds, or
+ *  the desk swaps it for another free one on the spot. A reservation booked
+ *  ahead without a room must pick one here before the check-in goes through. */
+function CheckInStay({ t, b, rooms, credit, onClose, onDone }: {
+  t: WorkspaceTheme
+  b: Booking
+  rooms: Room[]
+  /** The client's outstanding house-held credit — offered to apply on check-in. */
+  credit: number
+  onClose: () => void
+  onDone: (next: Booking) => void
+}) {
+  const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
+  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const [room, setRoom] = useState<Room | null>(() => rooms.find((r) => r.id === b.room) ?? null)
+  const [roomQ, setRoomQ] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [applyCredit, setApplyCredit] = useState(true)
+  const due = Math.max(0, Number(b.balance))
+  const [pay, setPay] = useState<CheckinPayState>(() => blankCheckinPay(due))
+  const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
+  // A settled bill skips the pay form — there's simply nothing to collect.
+  const collectable = due > 0
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const startMs = new Date(b.start).getTime()
+  const endMs = new Date(b.end).getTime()
+  /** Rooms another live booking holds over this stay's window. */
+  const taken = new Set(
+    (live.data ?? [])
+      .filter((x) => x.id !== b.id && x.room != null && new Date(x.start).getTime() < endMs && new Date(x.end).getTime() > startMs)
+      .map((x) => x.room as number),
+  )
+  const companions = new Set((b.companions ?? []).map((c) => c.room).filter((r): r is number => r != null))
+  const freeNow = (r: Room) => r.status === 'active' && !taken.has(r.id) && !companions.has(r.id)
+  // Their reserved room pins first, then free rooms, then the ones they can't take.
+  const sorted = useMemo(() => {
+    const rank = (r: Room) => (r.id === b.room ? 0 : freeNow(r) ? 1 : 2)
+    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rooms, live.data, b.room])
+  const q = roomQ.trim().toLowerCase()
+  const shown = sorted.filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q))
+
+  async function confirm() {
+    if (!room) return
+    if (collectable && tillOpen && !checkinPayRequest(pay)) {
+      return setErr('Pick how the guest settles — a payment method or Pay later.')
+    }
+    setBusy(true)
+    setErr('')
+    try {
+      // A different pick reallocates first — the reservation holds the new
+      // room, then the same check-in lands the guest in it.
+      if (room.id !== b.room) await bnb.updateBooking(b.id, { room: room.id })
+      // A closed till can't take money — the check-in goes through pay-later.
+      const req = collectable ? (tillOpen ? checkinPayRequest(pay) ?? undefined : { method: 'later' as PaymentMethod }) : undefined
+      let next = (await bnb.checkinBooking(b.id, req)).booking
+      // Their house-held credit settles onto the bill when the desk opted it in.
+      if (applyCredit && credit > 0) {
+        try {
+          next = (await bnb.redeemCredit(b.id)).booking
+        } catch { /* The check-in stands — the credit stays redeemable. */ }
+      }
+      onDone(next)
+      window.location.reload()
+    } catch (e) {
+      setErr(parseApiError(e).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Check ${b.guest_name} in`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-2xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <LogIn className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Check in</h3>
+              <p className={`text-xs ${t.muted}`}>{b.guest_name} · booking #{b.id}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {/* The stay as reserved — the room picked below is what they take. */}
+          <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <span className="font-semibold">{b.room_name ?? 'No room reserved'}</span>
+            <span className={t.muted}>{fmtD(b.start)} → {fmtD(b.end)}</span>
+            <span className={t.muted}>{stayLength(b)}</span>
+            <span className={t.muted}>{b.guests} {b.guests === 1 ? 'guest' : 'guests'}</span>
+            {Number(b.paid) > 0 && <span className={t.muted}>prepaid {formatMoney(b.paid)}</span>}
+          </div>
+
+          {credit > 0 && (
+            <label className={`flex cursor-pointer items-start gap-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <input
+                type="checkbox" checked={applyCredit} onChange={(e) => setApplyCredit(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 accent-sky-600"
+              />
+              <span>
+                <span className="block font-semibold text-sky-700 dark:text-sky-300">
+                  <Ticket className="mr-1 inline size-3.5" /> {formatMoney(credit)} advance credit on their account
+                </span>
+                <span className={`mt-0.5 block ${t.muted}`}>
+                  Money the house held from an earlier stay — it settles onto this bill as a voucher payment, no money moves.
+                </span>
+              </span>
+            </label>
+          )}
+
+          <section>
+            <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
+              {b.room == null ? 'Allocate a room' : 'Room for the stay'}
+            </legend>
+            <div className="relative mb-2">
+              <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+              <input
+                value={roomQ}
+                onChange={(e) => setRoomQ(e.target.value)}
+                placeholder="Search rooms…"
+                className={`h-9 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+              />
+            </div>
+            {live.loading && !live.data ? (
+              <Loading t={t} rows={2} />
+            ) : !shown.length ? (
+              <Empty
+                t={t} icon={BedDouble}
+                title={q ? 'No rooms match your search' : 'No rooms in this branch'}
+                text={q ? 'Try a different search.' : 'Register a room on the Rooms page first.'}
+              />
+            ) : (
+              <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
+                {shown.map((r) => {
+                  const sel = room?.id === r.id
+                  const free = freeNow(r)
+                  const status = r.id === b.room ? 'Reserved for them'
+                    : companions.has(r.id) ? 'Held by a guest on this booking'
+                    : r.status !== 'active' ? r.status_label
+                    : taken.has(r.id) ? 'Booked for that period'
+                    : 'Available'
+                  return (
+                    <button
+                      key={r.id} type="button" role="radio" aria-checked={sel}
+                      disabled={!free && r.id !== b.room}
+                      onClick={() => setRoom(r)}
+                      className={`flex items-center gap-3 p-2.5 text-left transition disabled:cursor-not-allowed ${t.radius} ${
+                        sel ? t.navActive : free || r.id === b.room ? `${t.chip} ${t.cardHover}` : `${t.chip} opacity-50`
+                      }`}
+                    >
+                      <span className={`grid size-12 shrink-0 place-items-center overflow-hidden ${t.radius} ${sel ? 'bg-white/15' : t.iconBox}`}>
+                        {r.photo ? <img src={r.photo} alt="" loading="lazy" className="size-full object-cover" /> : <BedDouble className="size-5" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{r.name}</span>
+                        <span className={`block truncate text-[11px] ${sel ? 'opacity-75' : t.muted}`}>
+                          {r.type_label} · {formatMoney(r.price)}/night · sleeps {r.capacity}
+                        </span>
+                        <span className={`mt-0.5 block truncate text-[10px] font-medium uppercase tracking-wide ${
+                          free || r.id === b.room ? (sel ? 'opacity-80' : 'text-emerald-600 dark:text-emerald-400') : 'opacity-60'
+                        }`}>
+                          {status}
+                        </span>
+                      </span>
+                      {sel && <Check className="size-4 shrink-0" />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
+              Payment — collect on arrival
+            </legend>
+            {collectable ? (
+              <CheckinPayFields t={t} due={due} pay={pay} setPay={setPay} tillOpen={tillOpen} />
+            ) : (
+              <p className={`flex items-center gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                <Wallet className={`size-3.5 shrink-0 ${t.muted}`} />
+                Fully settled ahead — nothing left to collect, the guest just takes the room.
+              </p>
+            )}
+          </section>
+          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Not yet</Button>
+          <Button t={t} busy={busy} disabled={!room || (collectable && tillOpen && !checkinPayRequest(pay))} onClick={() => void confirm()}>
+            <LogIn className="size-4" /> Check in{pay.method === 'later' || (collectable && !tillOpen) ? ' — pays later' : room && room.id !== b.room ? ` into ${room.name}` : ''}
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+/** Room picker for a roomless reservation — allocates without checking in.
+ *  Wraps the shared dialog with the live bookings its free-room filter needs. */
+function AllocateReserved({ t, b, onClose, onDone, onCheckin }: {
+  t: WorkspaceTheme
+  b: Booking
+  onClose: () => void
+  onDone: (saved: Booking) => void
+  onCheckin: (saved: Booking) => void
+}) {
+  const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
+  return <AllocateRoomDialog t={t} b={b} bookings={live.data ?? []} onAllocated={onDone} onCheckin={onCheckin} onClose={onClose} />
+}
+
+/** Convert a live day rest into a checked-in stay — the guest keeps the
+ *  day-rest room or takes another free one, the desk confirms the nightly
+ *  price, and the top-up collects in the same step when the new bill tops
+ *  what the day rest already paid. House-held client credit can settle the
+ *  shortfall instead of cash. */
+function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
+  t: WorkspaceTheme
+  b: Booking
+  rooms: Room[]
+  /** The client's outstanding house-held credit — offered to cover the top-up. */
+  credit: number
+  onClose: () => void
+  onDone: (next: Booking, applied: ConvertStayResult['applied']) => void
+}) {
+  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
+  const [room, setRoom] = useState<Room | null>(() => rooms.find((r) => r.id === b.room) ?? null)
+  const [roomQ, setRoomQ] = useState('')
+  const [nights, setNights] = useState(1)
+  /** The rate typed in — null follows the picked room's listed price. */
+  const [rateTxt, setRateTxt] = useState<string | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [applyCredit, setApplyCredit] = useState(true)
+  const now = useNow(30_000).getTime()
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const startMs = new Date(b.start).getTime()
+  const fromMs = Math.max(now, startMs)
+  const newEndMs = startMs + nights * DAY
+  /** Rooms another live booking holds over the stay's new window. */
+  const taken = new Set(
+    (live.data ?? [])
+      .filter((x) => x.id !== b.id && x.room != null && new Date(x.start).getTime() < newEndMs && new Date(x.end).getTime() > fromMs)
+      .map((x) => x.room as number),
+  )
+  const companions = new Set((b.companions ?? []).map((c) => c.room).filter((r): r is number => r != null))
+  const freeNow = (r: Room) => r.status === 'active' && !taken.has(r.id) && !companions.has(r.id)
+  // The day-rest room pins first, then free rooms, then the ones they can't take.
+  const sorted = useMemo(() => {
+    const rank = (r: Room) => (r.id === b.room ? 0 : freeNow(r) ? 1 : 2)
+    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rooms, live.data, b.room, nights])
+  const q = roomQ.trim().toLowerCase()
+  const shown = sorted.filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q))
+
+  /** The confirmed nightly rate — the room's listed price until typed over. */
+  const rate = rateTxt ?? String(room?.price ?? '')
+  const pkgSum = (b.packages ?? []).reduce((n, p) => n + Number(p.amount), 0)
+  const bill = nights * Number(rate || 0) + pkgSum
+  const paid = Number(b.paid)
+  const due = Math.max(0, bill - paid)
+  // Advance credit settles the shortfall first — the desk collects what's left.
+  const topupDue = Math.max(0, due - (applyCredit ? credit : 0))
+  const [pay, setPay] = useState<CheckinPayState>(() => blankCheckinPay(topupDue))
+  /** The amount keeps tracking the computed top-up until the desk types over it. */
+  const amtTouched = useRef(false)
+  const setPayD = (p: CheckinPayState) => {
+    if (p.amount !== pay.amount) amtTouched.current = true
+    setPay(p)
+  }
+  useEffect(() => {
+    setPay((p) => (amtTouched.current || p.method === 'later' ? p : { ...p, amount: topupDue > 0 ? String(topupDue) : '' }))
+  }, [topupDue])
+  const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
+  // Nothing left to collect once credit covers the shortfall — no pay form.
+  const collectable = topupDue > 0
+  const ok = !!room && freeNow(room) && newEndMs > now && !(collectable && tillOpen && !checkinPayRequest(pay))
+
+  async function confirm() {
+    if (!ok || !room) return
+    setBusy(true)
+    setErr('')
+    try {
+      // A closed till can't take money — the conversion goes through pay-later.
+      const payReq = collectable ? (tillOpen ? checkinPayRequest(pay) ?? undefined : { method: 'later' as PaymentMethod }) : undefined
+      const r = await bnb.convertStay(b.id, {
+        room: room.id,
+        nights,
+        rate: Number(rate) || 0,
+        ...(payReq ?? {}),
+      })
+      // Their house-held credit settles onto the bill when the desk opted it in.
+      let next = r.booking
+      if (applyCredit && credit > 0) {
+        try {
+          next = (await bnb.redeemCredit(b.id)).booking
+        } catch { /* The conversion stands — the credit stays redeemable. */ }
+      }
+      // The top-up's receipt prints straight away, like a desk payment.
+      try {
+        const p = (next.payments ?? []).find((x) => x.receipt_number === r.applied.receipt)
+        if (p && r.applied.receipt) await printPaymentReceipt(next, receiptPayment(p))
+      } catch { /* Printing is best-effort — the payment is already recorded. */ }
+      onDone(next, r.applied)
+      window.location.reload()
+    } catch (e) {
+      setErr(parseApiError(e).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Convert ${b.guest_name}'s day rest to a check-in`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-2xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <MoonStar className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Convert to check-in</h3>
+              <p className={`text-xs ${t.muted}`}>{b.guest_name} · day rest → stay</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          {/* The day rest as booked — the stay re-prices it from the same start. */}
+          <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <span className="font-semibold">{b.room_name ?? 'No room'}</span>
+            <span className={t.muted}>{fmtD(b.start)} → {fmtD(b.end)}</span>
+            <span className={t.muted}>{stayLength(b)}</span>
+            {paid > 0 && <span className={t.muted}>paid {formatMoney(paid)}</span>}
+          </div>
+
+          <section>
+            <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Room for the stay</legend>
+            <div className="relative mb-2">
+              <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+              <input
+                value={roomQ}
+                onChange={(e) => setRoomQ(e.target.value)}
+                placeholder="Search rooms…"
+                className={`h-9 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+              />
+            </div>
+            {live.loading && !live.data ? (
+              <Loading t={t} rows={2} />
+            ) : !shown.length ? (
+              <Empty
+                t={t} icon={BedDouble}
+                title={q ? 'No rooms match your search' : 'No rooms in this branch'}
+                text={q ? 'Try a different search.' : 'Register a room on the Rooms page first.'}
+              />
+            ) : (
+              <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
+                {shown.map((r) => {
+                  const sel = room?.id === r.id
+                  const free = freeNow(r)
+                  const status = r.id === b.room
+                    ? free ? 'Their day-rest room' : 'Booked past the day rest'
+                    : companions.has(r.id) ? 'Held by a guest on this booking'
+                    : r.status !== 'active' ? r.status_label
+                    : taken.has(r.id) ? 'Booked for that period'
+                    : 'Available'
+                  return (
+                    <button
+                      key={r.id} type="button" role="radio" aria-checked={sel}
+                      disabled={!free}
+                      onClick={() => { setRoom(r); setRateTxt(null) }}
+                      className={`flex items-center gap-3 p-2.5 text-left transition disabled:cursor-not-allowed ${t.radius} ${
+                        sel ? t.navActive : free ? `${t.chip} ${t.cardHover}` : `${t.chip} opacity-50`
+                      }`}
+                    >
+                      <span className={`grid size-12 shrink-0 place-items-center overflow-hidden ${t.radius} ${sel ? 'bg-white/15' : t.iconBox}`}>
+                        {r.photo ? <img src={r.photo} alt="" loading="lazy" className="size-full object-cover" /> : <BedDouble className="size-5" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{r.name}</span>
+                        <span className={`block truncate text-[11px] ${sel ? 'opacity-75' : t.muted}`}>
+                          {r.type_label} · {formatMoney(r.price)}/night · sleeps {r.capacity}
+                        </span>
+                        <span className={`mt-0.5 block truncate text-[10px] font-medium uppercase tracking-wide ${
+                          free ? (sel ? 'opacity-80' : 'text-emerald-600 dark:text-emerald-400') : 'opacity-60'
+                        }`}>
+                          {status}
+                        </span>
+                      </span>
+                      {sel && <Check className="size-4 shrink-0" />}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>The stay & its price</legend>
+            <div className={`space-y-3 px-3 py-2.5 ${t.radius} ${t.chip}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1">
+                  <button type="button" aria-label="Fewer nights" disabled={nights <= 1} onClick={() => setNights((n) => Math.max(1, n - 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Minus className="size-3.5" /></button>
+                  <span className="min-w-20 text-center text-sm font-semibold tabular-nums">{nights} {nights === 1 ? 'night' : 'nights'}</span>
+                  <button type="button" aria-label="More nights" disabled={nights >= 365} onClick={() => setNights((n) => Math.min(365, n + 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Plus className="size-3.5" /></button>
+                </div>
+                <span className={`text-xs ${t.muted}`}>Checkout {fmtDT(new Date(newEndMs).toISOString())}</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Input
+                  t={t} label="Nightly rate" type="number" min={0} step="0.01" required
+                  value={rate} onChange={(e) => setRateTxt(e.target.value)}
+                />
+                <div className="grid content-end gap-1 text-xs">
+                  <p className="flex justify-between"><span className={t.muted}>New bill</span><b>{formatMoney(bill)}</b></p>
+                  <p className="flex justify-between"><span className={t.muted}>Paid on the day rest</span><b>{formatMoney(paid)}</b></p>
+                  {applyCredit && credit > 0 && (
+                    <p className="flex justify-between"><span className={t.muted}>Advance credit</span><b>−{formatMoney(credit)}</b></p>
+                  )}
+                  <p className="flex justify-between"><span className="font-medium">To top up</span>
+                    <b className={balClass(topupDue)}>{topupDue > 0 ? formatMoney(topupDue) : 'Settled'}</b>
+                  </p>
+                </div>
+              </div>
+            </div>
+            {newEndMs <= now && <p className="mt-1.5 px-1 text-[11px] text-rose-500">That wouldn't reach tonight — add more nights.</p>}
+          </section>
+
+          {/* The client's house-held credit can settle the top-up — the desk can
+              leave it unredeemed and take cash instead. */}
+          {credit > 0 && (
+            <label className={`flex cursor-pointer items-start gap-3 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <input
+                type="checkbox" checked={applyCredit} onChange={(e) => setApplyCredit(e.target.checked)}
+                className="mt-0.5 size-4 accent-emerald-600"
+              />
+              <span>
+                <b>Apply {formatMoney(credit)} of their advance credit.</b>
+                <span className={t.muted}>
+                  {' '}It settles onto this bill — the desk collects what's left.
+                </span>
+              </span>
+            </label>
+          )}
+
+          {collectable ? (
+            <CheckinPayFields t={t} due={topupDue} pay={pay} setPay={setPayD} tillOpen={tillOpen} />
+          ) : (
+            <p className={`flex items-start gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <Wallet className={`mt-0.5 size-4 shrink-0 ${t.muted}`} />
+              <span>
+                <b>Fully settled.</b>
+                <span className={t.muted}>
+                  {' '}The day-rest payment{applyCredit && credit > 0 ? ' and their advance credit' : ''} cover the new bill — nothing left to collect.
+                </span>
+              </span>
+            </p>
+          )}
+
+          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Not yet</Button>
+          <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
+            <LogIn className="size-4" /> Check in{pay.method === 'later' || (collectable && !tillOpen) ? ' — pays later' : room && room.id !== b.room ? ` into ${room.name}` : ''}
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
   )
 }
 
@@ -1637,14 +2309,15 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   b: Booking
   rooms: Room[]
   /** 'up' starts the picker on pricier rooms (upgrade), 'down' on cheaper
-   *  ones (downgrade) — the package popup launches it with a direction,
-   *  and the receptionist can still switch it inside the dialog. */
-  dir?: 'up' | 'down'
+   *  ones (downgrade), 'same' on rooms of the same type — the package popup
+   *  launches it with a direction, and the receptionist can still switch it
+   *  inside the dialog. */
+  dir?: 'up' | 'down' | 'same'
   onClose: () => void
   onDone: (next: Booking, applied: RoomChangeResult['applied']) => void
 }) {
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
-  const [dir, setDir] = useState<'up' | 'down' | undefined>(dir0)
+  const [dir, setDir] = useState<'up' | 'down' | 'same' | undefined>(dir0)
   const [room, setRoom] = useState<Room | null>(null)
   const [roomQ, setRoomQ] = useState('')
   const [option, setOption] = useState<RoomChangeOption | ''>('')
@@ -1667,7 +2340,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const changeFrom = Math.max(now, startMs)
   // The credit's basis — the agreed rate when the desk settled one, else the
   // room's listed price. The server credits the same, so direction and quote match.
-  const oldRate = Number(b.rate ?? rooms.find((r) => r.id === b.room)?.price ?? 0)
+  const curRoom = rooms.find((r) => r.id === b.room)
+  const oldRate = Number(b.rate ?? curRoom?.price ?? 0)
 
   /** Rooms another live booking holds over a window starting at the change. */
   const busyRooms = (end: number) =>
@@ -1677,7 +2351,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const blocked = busyRooms(endMs)
   const companions = new Set((b.companions ?? []).map((c) => c.room).filter((r): r is number => r != null))
   const freeNow = (r: Room) => r.status === 'active' && r.id !== b.room && !blocked.has(r.id) && !companions.has(r.id)
-  const fits = (r: Room) => !dir || (dir === 'up' ? Number(r.price) > oldRate : Number(r.price) < oldRate)
+  const fits = (r: Room) =>
+    !dir || (dir === 'up' ? Number(r.price) > oldRate
+      : dir === 'down' ? Number(r.price) < oldRate
+      : r.room_type === curRoom?.room_type)
   const sorted = useMemo(
     () => rooms.filter(fits).sort((x, y) => Number(freeNow(y)) - Number(freeNow(x)) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1731,7 +2408,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
   /** Switching direction re-filters the list — a picked room may no longer
    *  fit, so the selection (and its settlement) resets. */
-  const pickDir = (d?: 'up' | 'down') => {
+  const pickDir = (d?: 'up' | 'down' | 'same') => {
     if (d === dir) return
     setDir(d)
     setRoom(null)
@@ -1774,10 +2451,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
           <div className="flex min-w-0 items-center gap-3">
             <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              {dir === 'up' ? <TrendingUp className="size-5" /> : dir === 'down' ? <TrendingDown className="size-5" /> : <ArrowLeftRight className="size-5" />}
+              {dir === 'up' ? <TrendingUp className="size-5" /> : dir === 'down' ? <TrendingDown className="size-5" /> : dir === 'same' ? <Equal className="size-5" /> : <ArrowLeftRight className="size-5" />}
             </span>
             <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>{dir === 'up' ? 'Upgrade room' : dir === 'down' ? 'Downgrade room' : 'Change room'}</h3>
+              <h3 className={`truncate text-base ${t.heading}`}>{dir === 'up' ? 'Upgrade room' : dir === 'down' ? 'Downgrade room' : dir === 'same' ? 'Same-type swap' : 'Change room'}</h3>
               <p className={`text-xs ${t.muted}`}>{b.guest_name} · booking #{b.id}</p>
             </div>
           </div>
@@ -1801,14 +2478,15 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
             <>
               <section>
                 <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
-                  {dir === 'up' ? 'Pricier rooms' : dir === 'down' ? 'Cheaper rooms' : 'New room'}
+                  {dir === 'up' ? 'Pricier rooms' : dir === 'down' ? 'Cheaper rooms' : dir === 'same' ? `${curRoom?.type_label ?? 'Same-type'} rooms` : 'New room'}
                 </legend>
                 <div className="mb-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Move direction">
                   {([
                     { id: undefined, icon: ArrowLeftRight, label: 'All rooms' },
+                    { id: 'same', icon: Equal, label: 'Same type' },
                     { id: 'up', icon: TrendingUp, label: 'Upgrade' },
                     { id: 'down', icon: TrendingDown, label: 'Downgrade' },
-                  ] as { id?: 'up' | 'down'; icon: LucideIcon; label: string }[]).map((d) => (
+                  ] as { id?: 'up' | 'down' | 'same'; icon: LucideIcon; label: string }[]).map((d) => (
                     <button
                       key={d.label} type="button" role="radio" aria-checked={dir === d.id}
                       onClick={() => pickDir(d.id)}
@@ -1831,8 +2509,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                   <Loading t={t} rows={2} />
                 ) : !sorted.length ? (
                   <Empty t={t} icon={BedDouble}
-                    title={dir === 'up' ? 'No pricier rooms' : dir === 'down' ? 'No cheaper rooms' : 'No other rooms'}
-                    text={dir ? 'Pick All rooms above for a like-for-like swap.' : 'There is no other room in this branch to move into.'} />
+                    title={dir === 'up' ? 'No pricier rooms' : dir === 'down' ? 'No cheaper rooms' : dir === 'same' ? `No other ${curRoom?.type_label ?? 'same-type'} rooms` : 'No other rooms'}
+                    text={dir === 'same' ? 'Pick All rooms above to widen the search.' : dir ? 'Pick All rooms above for a like-for-like swap.' : 'There is no other room in this branch to move into.'} />
                 ) : !shown.length ? (
                   <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>No rooms match your search.</p>
                 ) : (
@@ -1958,11 +2636,15 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
 /** Success flash for a recorded payment — mentions the nights when the stay stretched. */
 const payText = (b: Booking, a: PayResult['applied'], next: Booking) =>
-  a.extra_nights
-    ? `Collected ${formatMoney(a.amount)} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
-    : b.status === 'credit' && next.status === 'completed'
-      ? `Collected ${formatMoney(a.amount)} — ${b.guest_name}'s balance is settled and the stay shows completed.`
-      : `Collected ${formatMoney(a.amount)} on ${b.guest_name}'s booking.`
+  a.method === 'later'
+    ? a.extra_nights
+      ? `${b.guest_name} pays later — stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
+      : `${b.guest_name} pays later — the amount stays on the bill.`
+    : a.extra_nights
+      ? `Collected ${formatMoney(a.amount)} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
+      : b.status === 'credit' && next.status === 'completed'
+        ? `Collected ${formatMoney(a.amount)} — ${b.guest_name}'s balance is settled and the stay shows completed.`
+        : `Collected ${formatMoney(a.amount)} on ${b.guest_name}'s booking.`
 
 /** A top-up on a live stay — record a payment, and optionally buy extra nights
  *  on the same room at its nightly rate. Money needs the counter till open and,
@@ -2005,7 +2687,8 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
 
   const endMs = new Date(b.end).getTime()
   const rate = Number(rooms.find((r) => r.id === b.room)?.price ?? 0)
-  const due = Math.max(0, Number(b.bill) - Number(b.paid))
+  const diff = Number(b.bill) - Number(b.paid)
+  const due = Math.max(0, diff)
   const extCost = extra * rate
   const newEndMs = endMs + extra * DAY
   // Another live booking on the same room blocks the extension window.
@@ -2017,7 +2700,8 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   // Prefills — the extension cost when extending, else the balance still due — until typed over.
   const shown = dirty ? amount : (extra ? String(extCost) : due > 0 ? String(due) : '')
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
-  const ok = Number(shown) > 0 && !!method && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && !tillBlock && (!extend || extra > 0)
+  // A pay-later marker moves no money — no amount needed and the till can stay shut.
+  const ok = !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
 
   async function confirm() {
     if (!ok || !method) return
@@ -2025,17 +2709,17 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
     setErr('')
     try {
       const r = await bnb.payBooking(b.id, {
-        amount: Number(shown),
+        amount: method === 'later' ? 0 : Number(shown),
         method,
-        reference: method === 'cash' ? undefined : ref.trim() || undefined,
-        paid_at: new Date(shownPaidAt).toISOString(),
+        reference: method === 'cash' || method === 'later' ? undefined : ref.trim() || undefined,
+        paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
         extend_nights: extra > 0 ? extra : undefined,
       })
       // The paid receipt prints straight away — the same copy the
-      // transactions list can reprint later.
+      // transactions list can reprint later. A pay-later marker prints nothing.
       try {
         const p = (r.booking.payments ?? []).find((x) => x.receipt_number === r.applied.receipt)
-        if (p) await printPaymentReceipt(r.booking, receiptPayment(p))
+        if (p && method !== 'later') await printPaymentReceipt(r.booking, receiptPayment(p))
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(r.booking, r.applied)
       window.location.reload()
@@ -2079,9 +2763,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
             <p className="flex justify-between"><span className={t.muted}>Billed</span><b>{formatMoney(b.bill)}</b></p>
             <p className="flex justify-between"><span className={t.muted}>Paid so far</span><b>{formatMoney(b.paid)}</b></p>
             <p className="flex justify-between"><span className="font-medium">Balance due</span>
-              <b className={due > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
-                {due > 0 ? formatMoney(due) : 'Settled'}
-              </b>
+              <b className={balClass(diff)}>{balText(diff)}</b>
             </p>
           </div>
 
@@ -2115,18 +2797,19 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
               onChange={(e) => {
                 const m = e.target.value as PaymentMethod | ''
                 setMethod(m)
-                if (m === 'cash') setRef('')
+                if (m === 'cash' || m === 'later') setRef('')
               }}
             >
               <option value="" disabled>Pick a method</option>
-              {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {COLLECT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
             <Input
               t={t} label="Amount received" type="number" min={0} step="0.01" required
-              value={shown} onChange={(e) => { setAmount(e.target.value); setDirty(true) }}
+              disabled={method === 'later'}
+              value={method === 'later' ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true) }}
             />
           </div>
-          {method !== '' && method !== 'cash' && (
+          {method !== '' && method !== 'cash' && method !== 'later' && (
             <Input
               t={t} label={needsRef(method) ? 'Reference' : 'Reference (optional)'} required={needsRef(method)}
               value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
@@ -2134,18 +2817,143 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
             />
           )}
           <Input
-            t={t} label="Time paid" type="datetime-local"
+            t={t} label="Time paid" type="datetime-local" disabled={method === 'later'}
             value={shownPaidAt} onChange={(e) => setPaidAt(e.target.value)}
           />
 
-          {tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
+          {tillBlock && method !== 'later' && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            {extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : 'Record payment'}
+            {extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : method === 'later' ? 'Mark pay later' : 'Record payment'}
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+/** Correct a recorded payment — amount, channel, reference or the time it was
+ *  paid. The `reason` is required and lands on the correction's audit row, so
+ *  the money ledger never changes without a note. Markers and house credit
+ *  don't come through here — only desk money gets an edit button. */
+function EditPayment({ t, b, p, onClose, onDone }: {
+  t: WorkspaceTheme
+  b: Booking
+  p: BookingPayment
+  onClose: () => void
+  onDone: (next: Booking, applied: PaymentEditResult['applied']) => void
+}) {
+  const [amount, setAmount] = useState(String(Number(p.amount)))
+  const [method, setMethod] = useState<PaymentMethod>(p.method)
+  const [ref, setRef] = useState(p.reference)
+  const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const needsRef = method === 'mpesa' || method === 'visa' || method === 'bank'
+  const amountChanged = Number(amount) !== Number(p.amount)
+  const methodChanged = method !== p.method
+  const refChanged = ref.trim() !== p.reference
+  const paidAtChanged = !!paidAt && new Date(paidAt).toISOString() !== new Date(p.paid_at ?? p.created_at).toISOString()
+  const changed = amountChanged || methodChanged || refChanged || paidAtChanged
+  const ok = Number(amount) > 0 && (!needsRef || !!ref.trim()) && !!reason.trim() && changed
+
+  async function confirm() {
+    if (!ok) return
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await bnb.editPayment(b.id, {
+        payment: p.id,
+        amount: amountChanged ? Number(amount) : undefined,
+        method: methodChanged ? method : undefined,
+        reference: refChanged ? ref.trim() : undefined,
+        paid_at: paidAtChanged ? new Date(paidAt).toISOString() : undefined,
+        reason: reason.trim(),
+      })
+      onDone(r.booking, r.applied)
+    } catch (e) {
+      setErr(parseApiError(e).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Correct payment ${p.receipt_number}`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Pencil className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Correct payment</h3>
+              <p className={`text-xs ${t.muted}`}>{p.payer} · {p.receipt_number} · booking #{b.id}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <p className="flex justify-between"><span className={t.muted}>Recorded</span><b>{formatMoney(p.amount)} · {p.method_label}</b></p>
+            <p className="flex justify-between"><span className={t.muted}>Paid at</span><span>{fmtDT(p.paid_at ?? p.created_at)}</span></p>
+            {p.reference && <p className="flex justify-between"><span className={t.muted}>Reference</span><span>{p.reference}</span></p>}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select t={t} label="Method" value={method} required onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </Select>
+            <Input
+              t={t} label="Amount" type="number" min={0} step="0.01" required
+              value={amount} onChange={(e) => setAmount(e.target.value)}
+            />
+          </div>
+          <Input
+            t={t} label={needsRef ? 'Reference' : 'Reference (optional)'} required={needsRef}
+            value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
+            placeholder="Transaction / M-Pesa code" autoComplete="off"
+          />
+          <Input
+            t={t} label="Time paid" type="datetime-local"
+            value={paidAt} onChange={(e) => setPaidAt(e.target.value)}
+          />
+          <Textarea
+            t={t} label="Reason for the correction" required
+            value={reason} onChange={(e) => setReason(e.target.value)}
+            placeholder="Why is this payment being corrected?"
+          />
+
+          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
+            <Check className="size-4" /> Save correction
           </Button>
         </footer>
       </motion.div>
@@ -2191,7 +2999,8 @@ function AddPackage({ t, b, me, onClose, onDone }: {
   const party = [b.guest_name, ...(b.companions ?? []).map((c) => c.name)]
   const lineTotal = pkg ? Number(pkg.amount) * qty : 0
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
-  const ok = !!pkg && (!payNow || (!!method && (!needsRef(method) || !!ref.trim()) && !tillBlock))
+  // "Pay later" collects nothing — the package just stays on the bill.
+  const ok = !!pkg && (!payNow || (!!method && (method === 'later' || ((!needsRef(method) || !!ref.trim()) && !tillBlock))))
 
   async function confirm() {
     if (!pkg || !ok) return
@@ -2202,8 +3011,8 @@ function AddPackage({ t, b, me, onClose, onDone }: {
         package: pkg.id,
         guest,
         quantity: qty,
-        method: payNow ? (method as PaymentMethod) : undefined,
-        reference: payNow && method !== 'cash' ? ref.trim() || undefined : undefined,
+        method: payNow && method !== 'later' ? (method as PaymentMethod) : undefined,
+        reference: payNow && method !== 'cash' && method !== 'later' ? ref.trim() || undefined : undefined,
       })
       // Money collected on the spot gets its receipt printed, like a top-up.
       try {
@@ -2324,13 +3133,13 @@ function AddPackage({ t, b, me, onClose, onDone }: {
                 onChange={(e) => {
                   const m = e.target.value as PaymentMethod | ''
                   setMethod(m)
-                  if (m === 'cash') setRef('')
+                  if (m === 'cash' || m === 'later') setRef('')
                 }}
               >
                 <option value="" disabled>Pick a method</option>
-                {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {COLLECT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
-              {method !== '' && method !== 'cash' && (
+              {method !== '' && method !== 'cash' && method !== 'later' && (
                 <Input
                   t={t} label={needsRef(method) ? 'Reference' : 'Reference (optional)'} required={needsRef(method)}
                   value={ref} onChange={(e) => setRef(e.target.value)}
@@ -2340,14 +3149,14 @@ function AddPackage({ t, b, me, onClose, onDone }: {
             </div>
           )}
 
-          {payNow && tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
+          {payNow && method !== 'later' && tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <PackagePlus className="size-4" /> {payNow && pkg ? `Add & collect ${formatMoney(lineTotal)}` : 'Add to bill'}
+            <PackagePlus className="size-4" /> {payNow && pkg && method !== 'later' ? `Add & collect ${formatMoney(lineTotal)}` : 'Add to bill'}
           </Button>
         </footer>
       </motion.div>

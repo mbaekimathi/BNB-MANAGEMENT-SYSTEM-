@@ -4,8 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
 import {
-  bnb, CHECKIN_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, type Booking, type BookingRegister,
-  type ExtraPackage, type GuestIdType, type PaymentMethod, type Room, type TillSession,
+  bnb, CHECKIN_METHODS, clientKeyOf, GUEST_ID_TYPES, PAYMENT_METHODS, type Booking, type BookingRegister,
+  type ClientCredit, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room, type TillSession,
 } from '../../lib/bnb'
 import { phoneComplete, tail9ish } from './wa-util'
 import { formatMoney } from '../../lib/hr'
@@ -145,6 +145,10 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   const [text, setText] = useState('')
   const [saving, setSaving] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  // House-held credit the draft's client carries — looked up once their
+  // identity is complete, applied on save unless the desk skips it.
+  const [credit, setCredit] = useState<ClientCredit | null>(null)
+  const [applyCredit, setApplyCredit] = useState(true)
   const idRef = useRef(1)
 
   const push = useCallback((m: Omit<Msg, 'id' | 'ts'>) => {
@@ -167,6 +171,23 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
 
   const pkgById = useMemo(() => new Map(activePackages.map((p) => [p.id, p])), [activePackages])
   const dayRest = draft.mode === 'dayrest'
+
+  // Outstanding house-held credit on the draft client's rollup key — fetched
+  // once the name is known so the review can announce it before saving.
+  const creditKey = draft.guest_name.trim()
+    ? clientKeyOf({
+        name: draft.guest_name, phone: draft.guest_phone,
+        email: draft.guest_email, id_number: draft.guest_id_number,
+      })
+    : ''
+  useEffect(() => {
+    setCredit(null)
+    if (!creditKey) return
+    let live = true
+    bnb.clientCredit(creditKey).then((c) => { if (live) setCredit(c) }).catch(() => {})
+    return () => { live = false }
+  }, [creditKey])
+  const creditTotal = credit ? Number(credit.total) : 0
 
   /** A draft's check-out — `units` are nights for stays/reserves, hours for day rests. */
   const endFor = (d: Draft) => (d.start ? new Date(d.start.getTime() + d.units * (d.mode === 'dayrest' ? 3_600_000 : 86_400_000)) : null)
@@ -400,14 +421,23 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'review':
         bot([
           { text: 'Here is the booking — check it over.', widget: { type: 'summary' } },
-          { text: 'Everything look right?', chips: [{ act: 'confirm', label: 'Confirm booking' }, { act: 'restart', label: 'Start over' }] },
+          ...(creditTotal > 0
+            ? [{
+                text: applyCredit
+                  ? `Heads up — ${d.guest_name.split(' ')[0] || 'they'} has ${formatMoney(creditTotal)} advance credit on their account. It settles onto this bill, no money moves.`
+                  : `Their ${formatMoney(creditTotal)} advance credit stays on their account — it won't apply to this bill.`,
+                chips: applyCredit
+                  ? [{ act: 'credit:no', label: "Don't apply the credit" }, { act: 'confirm', label: 'Confirm booking' }, { act: 'restart', label: 'Start over' }]
+                  : [{ act: 'credit:yes', label: `Apply ${formatMoney(creditTotal)}` }, { act: 'confirm', label: 'Confirm booking' }, { act: 'restart', label: 'Start over' }],
+              }]
+            : [{ text: 'Everything look right?', chips: [{ act: 'confirm', label: 'Confirm booking' }, { act: 'restart', label: 'Start over' }] }]),
         ])
         break
       case 'done':
         break
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me.first_name, rooms, activePackages, liveBookings])
+  }, [me.first_name, rooms, activePackages, liveBookings, creditTotal, applyCredit])
 
   /** Rooms offered to party position gi (-1 = main guest, n = companion n) —
    *  free rooms first, taken ones greyed at the bottom. */
@@ -485,6 +515,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   const restart = useCallback((mode?: RegisterMode) => {
     const d = blankDraft(mode ?? 'stay', presetRoom ?? null)
     setDraft(d)
+    setApplyCredit(true)
     if (mode) {
       if (foreign) {
         bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} has the counter till open — registrations are view-only until they close it.`, chips: [{ act: 'menu', label: 'Back to menu' }] }])
@@ -697,6 +728,11 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         setDraft(nd)
         if (needsRef(m)) return go('preref', nd)
         return go('refopt', nd)
+      }
+      case 'credit': {
+        echo(chipLabel)
+        setApplyCredit(val === 'yes')
+        return go('review', d)
       }
       case 'ref': {
         echo(chipLabel)
@@ -982,12 +1018,22 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
     }
     try {
       const saved = await bnb.registerBooking(payload)
+      // House-held credit the client opted to spend — settles onto the bill as
+      // a voucher payment; a failure leaves the credit outstanding to retry.
+      let final = saved
+      let creditNote = ''
+      if (applyCredit && creditTotal > 0) {
+        try {
+          final = (await bnb.redeemCredit(saved.id)).booking
+          creditNote = ` Their ${formatMoney(creditTotal)} advance credit applied to the bill.`
+        } catch { /* The booking stands — the credit stays redeemable. */ }
+      }
       setStep('done')
       const lines = billLinesFor(d)
-      lastSaved.current = { booking: saved, lines }
+      lastSaved.current = { booking: final, lines }
       const total = lines.reduce((n, l) => n + l.amount, 0)
       bot([
-        { text: `Done — ${saved.guest_name} is ${saved.room_name ? `booked into ${saved.room_name}` : 'reserved — a room gets allocated when they arrive'}.`, widget: { type: 'receipt', booking: saved, lines, total } },
+        { text: `Done — ${saved.guest_name} is ${saved.room_name ? `booked into ${saved.room_name}` : 'reserved — a room gets allocated when they arrive'}.${creditNote}`, widget: { type: 'receipt', booking: final, lines, total } },
         {
           text: 'Anything else?',
           chips: [{ act: 'new', label: 'New registration' }, { act: 'print', label: 'Print receipt' }, { act: 'nav:guests-in-house/in-house', label: 'Guests in house' }],

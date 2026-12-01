@@ -219,7 +219,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
               <SupplierFields t={t} suppliers={suppliers.data ?? []}
                 name={form.supplier_name} phone={form.supplier_phone}
                 onName={(v) => set('supplier_name', v)} onPhone={(v) => set('supplier_phone', v)}
-                nameError={errors.supplier_name} phoneError={errors.supplier_phone} autoFocus={false} />
+                nameError={errors.supplier_name} phoneError={errors.supplier_phone} autoFocus={false} required={false} />
               <Select t={t} label="Payment status" value={form.payment_status} onChange={(e) => set('payment_status', e.target.value as PayStatus)} error={errors.payment_status}>
                 {PAY_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
               </Select>

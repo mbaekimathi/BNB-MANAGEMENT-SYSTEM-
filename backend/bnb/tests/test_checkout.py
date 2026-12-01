@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bnb.models import Booking, BookingPayment, TillSession
+from bnb.models import Booking, BookingPayment, TillSession, Voucher
 
 from .test_change_room import make, make_branch, make_room
 
@@ -79,21 +79,72 @@ class CheckoutTests(APITestCase):
         self.assertEqual(b.end, b.actual_end)
 
     def test_early_checkout_keep(self):
-        """'keep' — the house keeps the advance; the stay bills its booked
-        span and nothing moves through the till."""
+        """'keep' — the house holds the advance as client credit: the stay
+        reprices to the nights slept and the unearned remainder lands on the
+        client's rollup key as an 'advance' voucher. Nothing moves through
+        the till."""
         b = self.book()
         self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
-        end = b.end
         r = self.checkout(b, settle="keep")
         self.assertEqual(r.status_code, 200, r.content)
         j = r.json()
         self.assertEqual(j["status"], "completed")
-        self.assertEqual(Decimal(j["bill"]), Decimal("20000"))
-        self.assertEqual(Decimal(j["held"]), Decimal("0"))
+        # One of four nights slept — the stay repriced; the rest stays on the
+        # ledger as the held advance the voucher now carries.
+        self.assertEqual(Decimal(j["bill"]), Decimal("5000"))
+        self.assertEqual(Decimal(j["held"]), Decimal("15000"))
         self.assertFalse(BookingPayment.objects.filter(booking=b, amount__lt=0).exists())
         b.refresh_from_db()
-        self.assertEqual(b.end, end)
         self.assertIsNotNone(b.actual_end)
+        self.assertEqual(b.end, b.actual_end)
+        voucher = Voucher.objects.get(booking=b)
+        self.assertEqual(voucher.kind, Voucher.Kind.ADVANCE)
+        self.assertEqual(voucher.amount, Decimal("15000"))
+        self.assertEqual(voucher.key, "ph:254712345678")
+        self.assertIsNone(voucher.redeemed_at)
+
+    def test_kept_credit_redeems_on_next_booking(self):
+        """The held advance finds the client at their next stay — the
+        credit lookup totals it and redeem-credit settles it onto the new
+        bill as a 'voucher' payment."""
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        self.assertEqual(self.checkout(b, settle="keep").status_code, 200)
+        # The lookup answers with the client's credit before their next stay.
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("15000"))
+        self.assertEqual(len(r.json()["vouchers"]), 1)
+        # A fresh stay under the same phone redeems the credit.
+        b2 = self.book()
+        r = self.client.post(f"/api/bnb/bookings/{b2.pk}/redeem-credit/")
+        self.assertEqual(r.status_code, 200, r.content)
+        j = r.json()
+        self.assertEqual(Decimal(j["applied"]["amount"]), Decimal("15000"))
+        pay = BookingPayment.objects.get(booking=b2)
+        self.assertEqual((pay.method, pay.amount), ("voucher", Decimal("15000")))
+        voucher = Voucher.objects.get(booking=b)
+        voucher.refresh_from_db()
+        self.assertIsNotNone(voucher.redeemed_at)
+        self.assertEqual(voucher.redeemed_booking_id, b2.pk)
+        # Spent — the lookup comes back empty.
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("0"))
+
+    def test_redeem_credit_without_credit_400s(self):
+        b = self.book()
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/redeem-credit/")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(BookingPayment.objects.filter(booking=b, method="voucher").exists())
+
+    def test_credit_shows_on_clients_rollup(self):
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        self.assertEqual(self.checkout(b, settle="keep").status_code, 200)
+        r = self.client.get("/api/bnb/bookings/clients/")
+        self.assertEqual(r.status_code, 200, r.content)
+        row = next(c for c in r.json()["clients"] if c["key"] == "ph:254712345678")
+        self.assertEqual(Decimal(row["credit"]), Decimal("15000"))
 
     def test_refund_needs_method(self):
         b = self.book()

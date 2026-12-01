@@ -11,7 +11,7 @@ from rest_framework import serializers
 
 from accounts.models import User, six_digit_code
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 from .permissions import TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -615,7 +615,9 @@ class BookingGuestSerializer(serializers.ModelSerializer):
 # check-in leaves behind, not somewhere cash in or out can flow. Compared
 # against the raw value, not Method.LATER, so a partially-synced deploy with
 # an older models.py still boots.
-MONEY_METHODS = [m for m in BookingPayment.Method.values if m != "later"]
+# Real money channels — 'later' marks a pay-later row and 'voucher' redeems
+# house-held credit; neither is a channel money moves through.
+MONEY_METHODS = [m for m in BookingPayment.Method.values if m not in ("later", "voucher")]
 
 
 class BookingPaymentSerializer(serializers.ModelSerializer):
@@ -786,12 +788,14 @@ class ReferralPayoutSerializer(serializers.Serializer):
 
 
 class VoucherSerializer(serializers.ModelSerializer):
-    """A room-change credit voucher on a booking — read-only; issued by the
-    change-room action, redeemed later at the front desk."""
+    """House-held client credit on a booking — read-only; issued by checkout,
+    cancellation or a room change, redeemed on a later stay at the desk."""
+
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
 
     class Meta:
         model = Voucher
-        fields = ["id", "code", "amount", "redeemed_at", "created_at"]
+        fields = ["id", "code", "kind", "kind_label", "amount", "redeemed_at", "redeemed_booking", "created_at"]
         read_only_fields = fields
 
 
@@ -1156,9 +1160,12 @@ class BookingSerializer(serializers.ModelSerializer):
                 target, p["companion"] = booking, member
             buckets.setdefault(target, []).append(p)
         for b, rows in buckets.items():
-            # Money taken while the booking is still reserved is a prepayment.
+            # Money taken while the booking is still reserved is a prepayment —
+            # a pay-later marker is just intent, not money held ahead.
             ahead = b.status == Booking.Status.RESERVED
-            BookingPayment.objects.bulk_create(BookingPayment(booking=b, prepayment=ahead, **p) for p in rows)
+            BookingPayment.objects.bulk_create(
+                BookingPayment(booking=b, prepayment=ahead and p.get("method") != "later", **p) for p in rows
+            )
             # bulk_create skips save(), so the receipt numbers get stamped on after.
             for p in BookingPayment.objects.filter(booking=b, receipt_number__isnull=True):
                 p.save()
@@ -1363,15 +1370,119 @@ class CheckoutBookingSerializer(serializers.Serializer):
 
 class PayBookingSerializer(serializers.Serializer):
     """A top-up on a live booking — one new payment row. `extend_nights` also
-    buys extra nights on the same room when it's free past checkout."""
+    buys extra nights on the same room when it's free past checkout. A `later`
+    method writes a zero marker instead — the charge stays on the bill."""
 
-    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
-    method = serializers.ChoiceField(choices=MONEY_METHODS)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
+    # 'voucher' rows are written by the redeem-credit action only — the desk
+    # can't record credit payments by hand.
+    method = serializers.ChoiceField(
+        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"]
+    )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
     # Buy extra nights on the same room — the payment covers the extension.
     extend_nights = serializers.IntegerField(required=False, min_value=1, max_value=365)
+
+    def validate(self, attrs):
+        """'later' rows are markers only — they carry no amount, while every
+        real money channel names a positive one."""
+        if attrs["method"] == "later":
+            if attrs["amount"] != Decimal(0):
+                raise serializers.ValidationError({"amount": "A pay-later marker carries no amount."})
+        elif attrs["amount"] <= 0:
+            raise serializers.ValidationError({"amount": "The amount must be more than zero."})
+        return attrs
+
+
+class PaymentEditSerializer(serializers.Serializer):
+    """Correct a recorded payment — amount, channel, reference or the time it
+    was paid. The `reason` is required and lands on the correction's audit row,
+    so the money ledger never changes without a note."""
+
+    payment = serializers.IntegerField(min_value=1)
+    amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    # A corrected row stays a real money channel — markers and house credit
+    # aren't desk money, so they can't be re-written by hand.
+    method = serializers.ChoiceField(
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("later", "voucher")],
+        required=False,
+    )
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    paid_at = serializers.DateTimeField(required=False, allow_null=True)
+    reason = serializers.CharField(max_length=200)
+
+    def validate_reason(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Say why the payment is being corrected.")
+        return value
+
+    def validate(self, attrs):
+        if not {"amount", "method", "reference", "paid_at"} & set(attrs):
+            raise serializers.ValidationError({"detail": "Nothing to correct — send a field to change."})
+        return attrs
+
+
+class ConvertStaySerializer(serializers.Serializer):
+    """Converting a live day rest into a checked-in stay — the desk keeps or
+    swaps the `room`, `nights` prices the stay as that many days from the booked
+    start, and `rate` is the agreed nightly rate (blank bills the room's listed
+    price). `amount`/`method` collect the top-up in the same call when the new
+    bill tops what's already paid; a `later` method leaves a pay-later marker."""
+
+    room = serializers.PrimaryKeyRelatedField(queryset=Room.objects.all(), required=False, allow_null=True)
+    nights = serializers.IntegerField(required=False, default=1, min_value=1, max_value=365)
+    rate = serializers.DecimalField(required=False, allow_null=True, max_digits=10, decimal_places=2, min_value=Decimal("0"))
+    amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
+    method = serializers.ChoiceField(
+        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
+    )
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    # When the money actually moved — blank means it was paid as it was recorded.
+    paid_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        """Money named without a channel — or a channel without money — is a
+        mistake, and a pay-later marker never carries an amount."""
+        method, amount = attrs.get("method"), attrs.get("amount")
+        if method == "later":
+            if amount:
+                raise serializers.ValidationError({"amount": "A pay-later marker carries no amount."})
+        elif method and not amount:
+            raise serializers.ValidationError({"amount": "Enter the amount to collect."})
+        elif amount and not method:
+            raise serializers.ValidationError({"method": "Pick how the top-up comes in."})
+        return attrs
+
+
+class CheckinBookingSerializer(serializers.Serializer):
+    """Checking in a reservation — money can be collected in the same call.
+    `amount`/`method` record the payment (an open till is needed, like every
+    payment); a `later` method leaves a pay-later marker; a blank body checks
+    the guest in with the whole bill still due on arrival."""
+
+    amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
+    method = serializers.ChoiceField(
+        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
+    )
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    # When the money actually moved — blank means it was paid as it was recorded.
+    paid_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        """Money named without a channel — or a channel without money — is a
+        mistake, and a pay-later marker never carries an amount."""
+        method, amount = attrs.get("method"), attrs.get("amount")
+        if method == "later":
+            if amount:
+                raise serializers.ValidationError({"amount": "A pay-later marker carries no amount."})
+        elif method and not amount:
+            raise serializers.ValidationError({"amount": "Enter the amount collected."})
+        elif amount and not method:
+            raise serializers.ValidationError({"method": "Pick how the payment comes in."})
+        return attrs
 
 
 class AddPackageSerializer(serializers.Serializer):
@@ -1695,10 +1806,7 @@ class ExpenseSerializer(serializers.ModelSerializer):
         return value
 
     def validate_supplier_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError("Give the supplier's name.")
-        return value
+        return value.strip()
 
     def validate_supplier_phone(self, value):
         value = _normalize_phone(value)

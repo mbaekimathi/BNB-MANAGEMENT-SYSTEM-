@@ -40,10 +40,10 @@ function NagRow({ t, me, b, now, busy, action, onConfirm }: {
   const due = Number(b.due)
   const covers = b.proceed_nights
   return (
-    <li className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 ${t.radius} ${t.chip}`}>
-      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group min-w-0 flex-1 basis-44">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2">
+      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 flex-1 items-center gap-x-3">
         <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
-        <p className={`flex items-center gap-1 text-[11px] ${t.muted}`}>
+        <p className={`flex shrink-0 items-center gap-1 text-[11px] ${t.muted}`}>
           <BedDouble className="size-3 shrink-0" />{b.room_name ?? 'No room'}
           <span className="text-rose-500">· {overdueFor(b.end, now)}</span>
         </p>
@@ -116,7 +116,7 @@ function NagDialog({ t, me, now, kind, list, busy, flash, settle, refundMethod, 
           </button>
         </header>
 
-        <ul className="max-h-80 space-y-1.5 overflow-y-auto px-5 py-4">
+        <ul className="max-h-80 divide-y divide-slate-900/10 overflow-y-auto px-5 py-1 dark:divide-white/10">
           {list.map((b) => (
             <NagRow
               key={b.id} t={t} me={me} b={b} now={now}
@@ -144,7 +144,7 @@ function NagDialog({ t, me, now, kind, list, busy, flash, settle, refundMethod, 
                   aria-label="What happens to the advance held"
                   className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
                 >
-                  <option value="keep">house keeps it</option>
+                  <option value="keep">house holds it as credit</option>
                   <option value="refund">refund it</option>
                 </select>
                 {settle === 'refund' && (

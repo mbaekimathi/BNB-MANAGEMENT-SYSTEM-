@@ -6,11 +6,18 @@ import type { WorkspaceTheme } from '../../lib/workspaces'
 
 type Field = 'name' | 'phone'
 
+/** Subscriber digits — phones are stored normalized (+254…) while staff type
+ *  local format (0712…); both reduce to the same digits for matching. */
+const subscriber = (v: string) => {
+  const d = v.replace(/\D/g, '').replace(/^0+/, '')
+  return d.startsWith('254') ? d.slice(3) : d
+}
+
 /** Supplier name + phone with live suggestions — typing in either field
  *  filters the branch's known suppliers on both name and phone; picking a
  *  row fills both fields. A new name is registered into the system on save
  *  (the backend upserts suppliers by branch + name). */
-export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nameError, phoneError, autoFocus = true }: {
+export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nameError, phoneError, autoFocus = true, required = true }: {
   t: WorkspaceTheme
   suppliers: Supplier[]
   name: string
@@ -20,6 +27,7 @@ export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nam
   nameError?: string
   phoneError?: string
   autoFocus?: boolean
+  required?: boolean
 }) {
   const [open, setOpen] = useState<Field | null>(null)
   const query = (open === 'phone' ? phone : name).trim().toLowerCase()
@@ -76,7 +84,23 @@ export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nam
   return (
     <>
       <div className="relative">
-        <Input t={t} label="Supplier name" required autoFocus={autoFocus}
+        <Input t={t} label="Supplier phone number" autoFocus={autoFocus}
+          placeholder="e.g. 0712 345 678"
+          value={phone}
+          onChange={(e) => {
+            const value = e.target.value
+            onPhone(value)
+            setOpen('phone')
+            const digits = subscriber(value)
+            const match = digits ? suppliers.find((s) => subscriber(s.phone) === digits) : undefined
+            if (match) onName(match.name)
+          }}
+          {...fieldProps('phone')}
+          error={phoneError} />
+        {menu('phone')}
+      </div>
+      <div className="relative">
+        <Input t={t} label="Supplier name" required={required}
           placeholder="e.g. Naivas wholesalers"
           value={name}
           onChange={(e) => {
@@ -89,17 +113,6 @@ export function SupplierFields({ t, suppliers, name, phone, onName, onPhone, nam
           {...fieldProps('name')}
           error={nameError} />
         {menu('name')}
-      </div>
-      <div className="relative">
-        <Input t={t} label="Supplier phone number" placeholder="e.g. 0712 345 678"
-          value={phone}
-          onChange={(e) => {
-            onPhone(e.target.value)
-            setOpen('phone')
-          }}
-          {...fieldProps('phone')}
-          error={phoneError} />
-        {menu('phone')}
       </div>
     </>
   )

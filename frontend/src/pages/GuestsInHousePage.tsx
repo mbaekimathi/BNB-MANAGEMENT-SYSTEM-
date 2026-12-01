@@ -7,6 +7,7 @@ import { parseApiError, type Employee } from '../lib/api'
 import { bnb, clientKey, PAYMENT_METHODS, stayLength, type Booking, type PaymentMethod } from '../lib/bnb'
 import { clientPath, rolePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
+import { CheckinPayDialog } from './CheckinPay'
 import { formatMoney, useApi } from '../lib/hr'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -358,6 +359,8 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
   const [flash, setFlash] = useState({ text: '', bad: false })
   /** The roomless reservation whose allocate-a-room popup is open. */
   const [allocating, setAllocating] = useState<Booking | null>(null)
+  /** The reservation going through the check-in pay form. */
+  const [paying, setPaying] = useState<Booking | null>(null)
   const now = useNow(30_000).getTime()
   const base = rolePath(me.role)
 
@@ -388,7 +391,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
 
   /** Check in a reservation — a roomless one goes through the allocate popup first. */
   const checkin = (b: Booking) => () =>
-    b.room == null ? setAllocating(b) : void act(b, bnb.checkinBooking, `${b.guest_name} checked into ${b.room_name}.`)
+    b.room == null ? setAllocating(b) : setPaying(b)
 
   return (
     <div className="space-y-5">
@@ -514,7 +517,23 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
             onAllocated={(saved) => {
               setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
               setAllocating(null)
-              setFlash({ text: `${saved.guest_name} allocated ${saved.room_name} — they're ready to check in.`, bad: false })
+            }}
+            onCheckin={(saved) => {
+              setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
+              setAllocating(null)
+              // Straight on to the pay form — the room's held, now the check-in.
+              setPaying(saved)
+            }}
+          />
+        )}
+        {paying && (
+          <CheckinPayDialog
+            key={paying.id} t={t} b={paying}
+            onClose={() => setPaying(null)}
+            onDone={(next) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setPaying(null)
+              setFlash({ text: `${next.guest_name} checked into ${next.room_name}.`, bad: false })
             }}
           />
         )}
@@ -666,7 +685,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
   /** What happens to advance held on the selected departures — refund it
-   *  through a channel, or the house keeps it. */
+   *  through a channel, or the house holds it as client credit. */
   const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
   const now = useNow(30_000).getTime()
@@ -739,6 +758,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
           : '',
         credit.length ? `${credit.map((d) => d.guest_name).join(', ')} left on credit — balance still due.` : '',
         refunding && done.length ? `${formatMoney(heldTotal)} of held advance refunded via ${refundMethod}.` : '',
+        settle === 'keep' && heldTotal > 0 && done.length ? `${formatMoney(heldTotal)} held as advance credit on their accounts.` : '',
         ...failed,
       ]
         .filter(Boolean)
@@ -829,7 +849,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
                           aria-label="What happens to the advance held"
                           className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
                         >
-                          <option value="keep">house keeps it</option>
+                          <option value="keep">house holds it as credit</option>
                           <option value="refund">refund it</option>
                         </select>
                         {settle === 'refund' && (

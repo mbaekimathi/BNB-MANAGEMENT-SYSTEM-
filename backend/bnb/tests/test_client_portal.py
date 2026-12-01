@@ -1,9 +1,10 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bnb.models import Booking, ClientSuspension
+from bnb.models import Booking, ClientSuspension, Voucher
 
 from .test_change_room import make, make_branch, make_room
 
@@ -97,6 +98,25 @@ class ClientPortalTests(APITestCase):
             "end": (timezone.now() + timedelta(days=15)).isoformat(),
         }, format="json")
         self.assertEqual(r.status_code, 400)
+
+    def test_vouchers_follow_key_change(self):
+        """House-held credit is keyed like the rollup — an edit that moves the
+        client to a new key must move their outstanding vouchers too."""
+        b = self.book()
+        voucher = Voucher.objects.create(
+            branch=self.branch, booking=b, key="ph:254712345678",
+            kind=Voucher.Kind.ADVANCE, amount="3000",
+            guest_name=b.guest_name, guest_phone=b.guest_phone,
+        )
+        r = self.patch("ph:254712345678", guest_phone="0744000000")
+        self.assertEqual(r.json()["key"], "ph:254744000000")
+        voucher.refresh_from_db()
+        self.assertEqual(voucher.key, "ph:254744000000")
+        # The credit lookup finds it under the new key, not the old.
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254744000000")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("3000"))
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("0"))
 
     def test_rollup_marks_suspended_clients(self):
         self.book()
