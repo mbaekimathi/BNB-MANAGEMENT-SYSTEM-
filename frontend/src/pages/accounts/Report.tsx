@@ -1,11 +1,11 @@
-import { BedDouble } from 'lucide-react'
+import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, type PaymentMethod } from '../../lib/bnb'
-import { formatMoney, useApi } from '../../lib/hr'
+import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, GRID, RangePanel, SheetBoundary, TD, TH,
-  downloadCsv, esc, fmtD, fmtDT, money, sum, useRange,
+  CH_HUE, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  downloadCsv, esc, fmtD, fmtDT, initials, money, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -37,12 +37,17 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const rows = stays.map((b) => {
       const pays = (b.payments ?? []).filter((p) => inRange(p.created_at))
       const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
+      const cash = by('cash')
+      const mpesa = by('mpesa')
+      const visa = by('visa')
+      const other = by('bank', 'other')
       return {
         b,
-        cash: by('cash'),
-        mpesa: by('mpesa'),
-        visa: by('visa'),
-        other: by('bank', 'other'),
+        cash,
+        mpesa,
+        visa,
+        other,
+        collected: cash + mpesa + visa + other,
         receipts: pays.map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
@@ -101,6 +106,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totOther = report.rows.reduce((s, r) => s + r.other, 0)
+  const totCollected = totCash + totMpesa + totVisa + totOther
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && rooms.data && expenses.data && purchases.data && referrals.data && tills.data)
@@ -157,9 +163,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     downloadCsv(`branch-report-${fromD}-to-${toD}.csv`, lines)
   }
 
-  const thCls = TH
-  const tdCls = TD
-
   return (
     <>
       <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} />
@@ -169,90 +172,127 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       ) : loading ? (
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
-        <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card}`}>
-          <div className="overflow-x-auto">
+        <>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            <Stat t={t} i={0} icon={Banknote} label="Cash collected" value={formatMoney(report.cashIn)} />
+            <Stat t={t} i={1} icon={Smartphone} label="M-Pesa collected" value={formatMoney(report.mpesaIn)} hint={`till ${formatMoney(mpesaNow)}`} />
+            <Stat t={t} i={2} icon={CreditCard} label="Visa collected" value={formatMoney(report.visaIn)} hint={`card ${formatMoney(cardNow)}`} />
+            <Stat t={t} i={3} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
+            <Stat t={t} i={4} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
+          </div>
+
+          <SheetFrame t={t}>
+            <SheetHead
+              icon={Banknote}
+              title="Reception cash summary"
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
+              right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
+            />
             {!report.rows.length ? (
               <div className="p-5">
                 <Empty t={t} icon={BedDouble} title="No stays in this period" text="Bookings overlapping the selected dates appear here with their payment breakdown." />
               </div>
             ) : (
-              <table className="rtable w-full min-w-[60rem] border-collapse text-left text-[11px]">
-                <thead>
-                  <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
-                    <th className={`${thCls} w-8 text-center ${t.muted}`}>#</th>
-                    <th className={`${thCls} ${t.muted}`}>Room</th>
-                    <th className={`${thCls} ${t.muted}`}>Type</th>
-                    <th className={`${thCls} ${t.muted}`}>Guest</th>
-                    <th className={`${thCls} ${t.muted}`}>Phone</th>
-                    <th className={`${thCls} ${t.muted}`}>Arrival</th>
-                    <th className={`${thCls} ${t.muted}`}>Departure</th>
-                    <th className={`${thCls} ${t.muted}`}>Receipt#</th>
-                    <th className={`${thCls} text-right ${t.muted}`}>Cash</th>
-                    <th className={`${thCls} text-right ${t.muted}`}>M-Pesa</th>
-                    <th className={`${thCls} text-right ${t.muted}`}>Visa</th>
-                    <th className={`${thCls} ${t.muted}`}>Commiss.</th>
-                    <th className={`${thCls} ${t.muted}`}>Vouchers</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.rows.map((r, i) => {
-                    const room = r.b.room != null ? roomById.get(r.b.room) : undefined
-                    return (
-                      <tr key={r.b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
-                        <td className={`${tdCls} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                        <td className={`${tdCls} whitespace-nowrap`}>
-                          <span className="block text-xs font-semibold">{r.b.room_name ?? '—'}</span>
-                          {multi && <span className={`block text-[10px] ${t.muted}`}>{r.b.branch_name}</span>}
-                        </td>
-                        <td className={`${tdCls} font-medium`}>{room?.type_label ?? '—'}</td>
-                        <td className={`${tdCls} text-xs font-medium`}>{r.b.guest_name}</td>
-                        <td className={`${tdCls} ${t.muted}`}>{r.b.guest_phone || '—'}</td>
-                        <td className={`${tdCls} whitespace-nowrap ${t.muted}`}>{fmtDT(r.b.start)}</td>
-                        <td className={`${tdCls} whitespace-nowrap ${t.muted}`}>{fmtD(r.b.end)}</td>
-                        <td className={`${tdCls} font-mono`}>{r.receipts || '—'}</td>
-                        <td className={`${tdCls} text-right`}>{money(r.cash, CH_HUE.cash)}</td>
-                        <td className={`${tdCls} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
-                        <td className={`${tdCls} text-right`}>{money(r.visa, CH_HUE.visa)}</td>
-                        <td className={tdCls}>
-                          {r.b.referral
-                            ? <span className="font-mono">{r.b.referral.voucher_code} <span className={t.muted}>{formatMoney(r.b.referral.commission)}</span></span>
-                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                        </td>
-                        <td className={tdCls}>
-                          {r.b.vouchers?.length ? r.b.vouchers.map((v) => (
-                            <span key={v.id} className="block whitespace-nowrap font-mono">
-                              {v.code} <span className={t.muted}>{formatMoney(v.amount)}</span>
+              <div className="overflow-x-auto">
+                <table className="rtable w-full min-w-[58rem] border-collapse text-left text-[11px]">
+                  <thead>
+                    <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                      <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+                      <th className={`${TH} ${t.muted}`}>Guest</th>
+                      <th className={`${TH} ${t.muted}`}>Room</th>
+                      <th className={`${TH} ${t.muted}`}>Stay</th>
+                      <th className={`${TH} text-right ${TXT[CH_HUE.cash]}`}>Cash</th>
+                      <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
+                      <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
+                      <th className={`${TH} text-right ${TXT[CH_HUE.other]}`}>Other</th>
+                      <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
+                      <th className={`${TH} ${TXT.fuchsia}`}>Voucher</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.rows.map((r, i) => {
+                      const room = r.b.room != null ? roomById.get(r.b.room) : undefined
+                      return (
+                        <tr key={r.b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
+                          <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                          <td className={TD}>
+                            <span className="flex items-center gap-2">
+                              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
+                                {initials(r.b.guest_name)}
+                              </span>
+                              <span>
+                                <span className="block text-xs font-medium">{r.b.guest_name}</span>
+                                <span className={t.muted}>{r.b.guest_phone || '—'}</span>
+                                {r.receipts ? <span className={`block font-mono text-[10px] ${t.muted}`}>{r.receipts}</span> : null}
+                              </span>
                             </span>
-                          )) : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                  {/* Mini shop — extra packages sold at the counter */}
-                  <tr>
-                    <td className={`${tdCls} text-center ${t.muted}`}></td>
-                    <td className={`${tdCls} text-xs font-semibold italic`} colSpan={7}>Mini shop</td>
-                    <td className={`${tdCls} text-center ${t.muted}`} colSpan={4}>
-                      {report.shop.length
-                        ? `${report.shop.length} ${report.shop.length === 1 ? 'sale' : 'sales'} · billed ${formatMoney(report.shopTotal)}`
-                        : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                    </td>
-                    <td className={tdCls}></td>
-                  </tr>
-                </tbody>
-                <tfoot>
-                  <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                    <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={8}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{formatMoney(totCash)}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{formatMoney(totMpesa)}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{formatMoney(totVisa)}</td>
-                    <td className="px-2 py-2.5" colSpan={2}></td>
-                  </tr>
-                </tfoot>
-              </table>
+                          </td>
+                          <td className={`${TD} whitespace-nowrap`}>
+                            <span className="block text-xs font-semibold">{r.b.room_name ?? '—'}</span>
+                            <span className={`text-[10px] ${t.muted}`}>
+                              {[room?.type_label, multi ? r.b.branch_name : null].filter(Boolean).join(' · ') || '—'}
+                            </span>
+                          </td>
+                          <td className={`${TD} whitespace-nowrap`}>
+                            <span className="block font-medium">{fmtDT(r.b.start)} → {fmtD(r.b.end)}</span>
+                            <span className={`text-[10px] ${t.muted}`}>{r.b.nights} {r.b.nights === 1 ? 'night' : 'nights'}</span>
+                          </td>
+                          <td className={`${TD} text-right`}>{money(r.cash, CH_HUE.cash)}</td>
+                          <td className={`${TD} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
+                          <td className={`${TD} text-right`}>{money(r.visa, CH_HUE.visa)}</td>
+                          <td className={`${TD} text-right`}>{money(r.other, CH_HUE.other)}</td>
+                          <td className={`${TD} text-right`}>{money(r.collected, 'emerald')}</td>
+                          <td className={TD}>
+                            {r.b.referral || r.b.vouchers?.length ? (
+                              <>
+                                {r.b.referral && (
+                                  <span className="block whitespace-nowrap font-mono">
+                                    <span className={`font-semibold ${TXT.fuchsia}`}>{r.b.referral.voucher_code}</span>
+                                    <span className={t.muted}> {formatMoney(r.b.referral.commission)}</span>
+                                  </span>
+                                )}
+                                {(r.b.vouchers ?? []).map((v) => (
+                                  <span key={v.id} className="block whitespace-nowrap font-mono">
+                                    <span className={`font-semibold ${TXT.teal}`}>{v.code}</span>
+                                    <span className={t.muted}> {formatMoney(v.amount)}</span>
+                                  </span>
+                                ))}
+                              </>
+                            ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {/* Mini shop — extra packages sold at the counter */}
+                    <tr>
+                      <td className={`${TD} text-center ${t.muted}`}></td>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={8}>
+                        Mini shop
+                        <span className={`ml-2 font-normal not-italic ${t.muted}`}>
+                          {report.shop.length
+                            ? `${report.shop.length} ${report.shop.length === 1 ? 'sale' : 'sales'} · billed ${formatMoney(report.shopTotal)}`
+                            : 'no sales in period'}
+                        </span>
+                      </td>
+                      <td className={TD}></td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(totCash)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(totMpesa)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(totVisa)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.other]}`}>{formatMoney(totOther)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totCollected)}</td>
+                      <td className="px-2 py-2.5"></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             )}
-          </div>
-        </section>
+          </SheetFrame>
+        </>
       )}
     </>
   )

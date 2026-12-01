@@ -1,4 +1,4 @@
-import { Award, CheckCircle2, Gift, Hourglass, Search, TrendingUp } from 'lucide-react'
+import { Award, Banknote, Gift, Hourglass, Search, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
 import { bnb, type Referral } from '../../lib/bnb'
@@ -94,7 +94,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Referral summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Voucher,Commission,Commission matured,Paid to referrer,Referrer balance,Referrer,Referrer phone,Referred client,Client phone,Room,Booking status,Created,Client paid,Client billed,Client balance,Maturity,Redeemed at,Redeemed by')
+    lines.push('No,Voucher,Commission,Commission to be paid,Paid to referrer,Referrer balance,Referrer,Referrer phone,Referred client,Client phone,Room,Booking status,Created,Client paid,Client billed,Client balance,Maturity,Redeemed at,Redeemed by')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.voucher_code, r.commission, r.matured, r.paid_out, outstanding(r).toFixed(2), r.referrer_name, r.referrer_phone, r.guest_name, r.guest_phone,
@@ -120,9 +120,9 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <Stat t={t} i={0} icon={Gift} label="Vouchers issued" value={report.rows.length} />
             <Stat t={t} i={1} icon={Hourglass} label="Maturing" value={report.partial} hint="awaiting full payment" />
             <Stat t={t} i={2} icon={Award} label="Matured" value={report.matured} hint="paid in full — ready" />
-            <Stat t={t} i={3} icon={CheckCircle2} label="Redeemed" value={report.redeemed} />
-            <Stat t={t} i={4} icon={TrendingUp} label="Commission matured" value={formatMoney(report.maturedTotal)} hint={`${formatMoney(report.commission)} full value`} />
-            <Stat t={t} i={5} icon={TrendingUp} label="Client spend" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />
+            <Stat t={t} i={3} icon={TrendingUp} label="To be paid" value={formatMoney(report.maturedTotal)} hint={`${formatMoney(report.commission)} full value`} />
+            <Stat t={t} i={4} icon={Wallet} label="Paid to referrers" value={formatMoney(report.paidOut)} hint="commission handed out" />
+            <Stat t={t} i={5} icon={Banknote} label="Balance due" value={formatMoney(report.balance)} hint="matured, still owed" />
           </div>
 
           <SheetFrame t={t}>
@@ -195,8 +195,8 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.teal}`}>Client billed</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Client paid</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Commission</th>
-                      <th className={`${TH} text-right ${TXT.fuchsia}`}>Matured</th>
-                      <th className={`${TH} text-right ${TXT.emerald}`}>Paid out</th>
+                      <th className={`${TH} text-right ${TXT.fuchsia}`}>To be paid</th>
+                      <th className={`${TH} text-right ${TXT.emerald}`}>Paid</th>
                       <th className={`${TH} text-right ${TXT.amber}`}>Balance</th>
                       <th className={`${TH} ${t.muted}`}>Maturity</th>
                       <th className={`${TH} ${t.muted}`}>Redeemed</th>

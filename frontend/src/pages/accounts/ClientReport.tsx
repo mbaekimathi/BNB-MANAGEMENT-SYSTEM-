@@ -1,5 +1,5 @@
-import { BedDouble, TrendingUp, Users, Wallet } from 'lucide-react'
-import { useMemo } from 'react'
+import { BedDouble, Search, TrendingUp, Users, Wallet } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
@@ -10,6 +10,20 @@ import {
 import type { AccountPageProps } from './types'
 
 const digits = (v: string) => v.replace(/\D/g, '')
+
+/** Text match, plus a digit-normalised phone match so 07xx finds +254 numbers. */
+const matches = (r: { search: string[] }, q: string) => {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  if (r.search.some((f) => f.toLowerCase().includes(needle))) return true
+  const d = digits(q)
+  if (d.length < 3) return false
+  const local = d.replace(/^0+/, '')
+  return r.search.some((f) => {
+    const fd = digits(f)
+    return fd.includes(d) || (local.length >= 3 && fd.includes(local))
+  })
+}
 
 export default function ClientReport(props: AccountPageProps) {
   return (
@@ -23,9 +37,14 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange, overlaps } = useRange()
+  const [q, setQ] = useState('')
+  const [status, setStatus] = useState('')
 
   const report = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
+    const all = bookings.data ?? []
+    const live = all.filter((b) => b.status !== 'cancelled')
+    /** Bookings counted — a booking-status pick narrows the whole summary to it. */
+    const pool = status ? all.filter((b) => b.status === status) : live
     const refs = referrals.data ?? []
     /** Gift vouchers a client earned as the referrer — matched by phone, then name. */
     const earnedBy = (c: { name: string; phone: string }) => {
@@ -34,7 +53,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         (ph && digits(r.referrer_phone) === ph) || r.referrer_name.trim().toLowerCase() === c.name.trim().toLowerCase())
     }
     const groups = new Map<string, { name: string; phone: string; email: string; bookings: Booking[] }>()
-    for (const b of live) {
+    for (const b of pool) {
       const key = clientKey(b)
       const g = groups.get(key) ?? { name: b.guest_name, phone: b.guest_phone, email: b.guest_email, bookings: [] }
       g.bookings.push(b)
@@ -49,6 +68,8 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) +
           sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => inRange(p.created_at)).map((p) => Number(p.amount))))
         const billed = sum(stays.map((b) => Number(b.bill)))
+        /** Referrals attached to this client's stays — who sent them. */
+        const referredBy = stays.map((b) => b.referral).filter((r): r is NonNullable<typeof r> => r != null)
         return {
           key,
           name: c.name,
@@ -62,16 +83,26 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           advance: Math.max(0, paid - billed),
           /** Still owed on the billed stays — credit extended to the client. */
           credit: Math.max(0, billed - paid),
-          /** Referrals attached to this client's stays — who sent them. */
-          referredBy: stays.map((b) => b.referral).filter((r): r is NonNullable<typeof r> => r != null),
+          referredBy,
           earned,
           creditV,
           packs,
+          search: [
+            c.name, c.phone, c.email,
+            ...referredBy.flatMap((v) => [v.voucher_code, v.referrer_name, v.referrer_phone, v.guest_name]),
+            ...earned.flatMap((v) => [v.voucher_code, v.guest_name, v.guest_phone, v.referrer_name]),
+            ...stays.flatMap((b) => [b.room_name ?? '', `#${b.id}`, b.tax_reference, b.status_label]),
+            ...creditV.map((v) => v.code),
+            ...packs.map((p) => p.name),
+          ],
         }
       })
+      .filter((r) => matches(r, q))
       .sort((a, b) => b.billed - a.billed)
     return {
       rows,
+      /** Clients with live bookings — the base the filters narrow down. */
+      inPeriod: new Set(live.map(clientKey)).size,
       billed: sum(rows.map((r) => r.billed)),
       paid: sum(rows.map((r) => r.paid)),
       advance: sum(rows.map((r) => r.advance)),
@@ -79,7 +110,9 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       vouchers: sum(rows.map((r) => r.earned.length + r.creditV.length)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, referrals.data, fromD, toD])
+  }, [bookings.data, referrals.data, fromD, toD, q, status])
+
+  const filtering = Boolean(q.trim() || status)
 
   const ready = Boolean(bookings.data && referrals.data)
   const error = bookings.error || referrals.error
@@ -120,21 +153,58 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <Stat t={t} i={0} icon={Users} label="Clients" value={report.rows.length} hint="with bookings in period" />
             <Stat t={t} i={1} icon={BedDouble} label="Stays" value={report.rows.reduce((s, r) => s + r.stays, 0)} hint={`${report.rows.reduce((s, r) => s + r.nights, 0)} nights`} />
             <Stat t={t} i={2} icon={TrendingUp} label="Billed" value={formatMoney(report.billed)} />
-            <Stat t={t} i={3} icon={Wallet} label="Collected" value={formatMoney(report.paid)} hint={`${report.vouchers} vouchers linked`} />
+            <Stat t={t} i={3} icon={Wallet} label="Collected" value={formatMoney(report.paid)} hint={`${formatMoney(report.advance)} held · ${formatMoney(report.credit)} owed`} />
           </div>
 
           <SheetFrame t={t}>
             <SheetHead
               icon={Users}
               title="Client summary report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · referral details · advances & credits · credit vouchers · extra packages`}
+              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
+            <div data-report-toolbar className={`flex flex-wrap items-center gap-2 border-b ${GRID} px-4 py-3 sm:px-5`}>
+              <div className="relative w-full sm:w-72">
+                <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search client, phone, voucher, room or package"
+                  className={`h-9 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+                />
+              </div>
+              <label className="flex items-center gap-1.5">
+                <span className={`text-[11px] font-medium ${t.muted}`}>Booking</span>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className={`h-9 bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                >
+                  <option value="">All bookings</option>
+                  <option value="reserved">Reserved</option>
+                  <option value="occupied">Occupied</option>
+                  <option value="completed">Completed</option>
+                  <option value="credit">On credit</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+              {filtering && (
+                <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>
+                  {report.rows.length} of {report.inPeriod} {report.inPeriod === 1 ? 'client' : 'clients'}
+                </span>
+              )}
+            </div>
             {!report.rows.length ? (
-              <div className="p-5"><Empty t={t} icon={Users} title="No clients in this period" text="Clients with bookings overlapping the selected dates appear here." /></div>
+              <div className="p-5">
+                <Empty
+                  t={t} icon={Users}
+                  title={filtering ? 'No clients match your filters' : 'No clients in this period'}
+                  text={filtering ? 'Try a different name, phone or voucher — or clear the search and booking filter.' : 'Clients with bookings overlapping the selected dates appear here.'}
+                />
+              </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
+                <table className="rtable w-full min-w-[62rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -142,12 +212,10 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th className={`${TH} text-right ${t.muted}`}>Nights</th>
                       <th className={`${TH} text-right ${TXT.teal}`}>Billed</th>
-                      <th className={`${TH} text-right ${TXT.emerald}`}>Paid</th>
-                      <th className={`${TH} text-right ${TXT.violet}`}>Advance</th>
-                      <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
+                      <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
+                      <th className={`${TH} text-right ${TXT.rose}`}>Balance</th>
                       <th className={`${TH} ${TXT.fuchsia}`}>Referral</th>
-                      <th className={`${TH} ${TXT.teal}`}>Credit vouchers</th>
-                      <th className={`${TH} ${TXT.amber}`}>Extra packages</th>
+                      <th className={`${TH} ${TXT.amber}`}>Extras</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -169,11 +237,18 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={`${TD} text-right`}>{r.nights}</td>
                         <td className={`${TD} text-right font-semibold ${TXT.teal}`}>{formatMoney(r.billed)}</td>
                         <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid)}</td>
-                        <td className={`${TD} text-right font-semibold ${TXT.violet}`}>
-                          {r.advance ? formatMoney(r.advance) : <span className="font-normal text-slate-300 dark:text-slate-600">—</span>}
-                        </td>
-                        <td className={`${TD} text-right font-semibold ${TXT.rose}`}>
-                          {r.credit ? formatMoney(r.credit) : <span className="font-normal text-slate-300 dark:text-slate-600">—</span>}
+                        <td className={`${TD} text-right`}>
+                          {r.credit ? (
+                            <>
+                              <span className={`font-semibold ${TXT.rose}`}>{formatMoney(r.credit)}</span>
+                              <span className={`block text-[10px] font-normal ${t.muted}`}>owed</span>
+                            </>
+                          ) : r.advance ? (
+                            <>
+                              <span className={`font-semibold ${TXT.violet}`}>{formatMoney(r.advance)}</span>
+                              <span className={`block text-[10px] font-normal ${t.muted}`}>held</span>
+                            </>
+                          ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                         <td className={TD}>
                           {r.referredBy.length || r.earned.length ? (
@@ -196,20 +271,22 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                         <td className={TD}>
-                          {r.creditV.length ? r.creditV.map((v) => (
-                            <span key={v.id} className="block whitespace-nowrap">
-                              <span className={`font-mono font-semibold ${TXT.teal}`}>{v.code}</span>
-                              <span className={t.muted}> {formatMoney(v.amount)}{v.redeemed_at ? ' · used' : ''}</span>
-                            </span>
-                          )) : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                        </td>
-                        <td className={TD}>
-                          {r.packs.length ? r.packs.map((p) => (
-                            <span key={p.id} className="block whitespace-nowrap">
-                              <span className={`font-medium ${TXT.amber}`}>{p.name}</span>
-                              <span className={t.muted}> {formatMoney(p.amount)} · {fmtD(p.created_at)}</span>
-                            </span>
-                          )) : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                          {r.packs.length || r.creditV.length ? (
+                            <>
+                              {r.packs.map((p) => (
+                                <span key={p.id} className="block whitespace-nowrap">
+                                  <span className={`font-medium ${TXT.amber}`}>{p.name}</span>
+                                  <span className={t.muted}> {formatMoney(p.amount)} · {fmtD(p.created_at)}</span>
+                                </span>
+                              ))}
+                              {r.creditV.map((v) => (
+                                <span key={v.id} className="block whitespace-nowrap">
+                                  <span className={`font-mono font-semibold ${TXT.teal}`}>{v.code}</span>
+                                  <span className={t.muted}> {formatMoney(v.amount)}{v.redeemed_at ? ' · used' : ''}</span>
+                                </span>
+                              ))}
+                            </>
+                          ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                       </tr>
                     ))}
@@ -221,9 +298,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.nights, 0)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(report.advance)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(report.credit)}</td>
-                      <td className="px-2 py-2.5" colSpan={3}></td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>
+                        {report.credit ? <span className={`block ${TXT.rose}`}>{formatMoney(report.credit)} owed</span> : null}
+                        {report.advance ? <span className={`block text-[10px] ${TXT.violet}`}>{formatMoney(report.advance)} held</span> : null}
+                      </td>
+                      <td className="px-2 py-2.5" colSpan={2}></td>
                     </tr>
                   </tfoot>
                 </table>

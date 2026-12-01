@@ -129,19 +129,19 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
   const deps = useMemo(() => dueCheckOuts(bookings, now), [bookings, now])
   const house = useMemo(() => inHouse(bookings), [bookings])
 
-  const vacantAnswer = () =>
+  const vacantAnswer = (full = false) =>
     bot([
       {
         text: free.length
-          ? `${free.length} room${free.length === 1 ? '' : 's'} free right now:\n${free
-              .slice(0, 10)
+          ? `${free.length} room${free.length === 1 ? '' : 's'} free right now:\n${(full ? free : free.slice(0, 10))
               .map((r) => `• ${r.name} — ${r.type_label}, sleeps ${r.capacity} · ${formatMoney(r.price)}/night`)
-              .join('\n')}${free.length > 10 ? `\n…and ${free.length - 10} more.` : ''}`
+              .join('\n')}${!full && free.length > 10 ? `\n…and ${free.length - 10} more.` : ''}`
           : 'Nothing is free right now — every room is occupied, reserved or out of service.',
       },
       {
         text: 'Need anything else?',
         chips: [
+          ...(!full && free.length > 10 ? [{ act: 'all:vacant', label: `Show all ${free.length} rooms` }] : []),
           { act: 'go:vacant', label: 'Open vacant rooms' },
           { act: 'register', label: 'Register a client' },
           { act: 'menu', label: 'Back to menu' },
@@ -149,19 +149,19 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
       },
     ])
 
-  const checkoutAnswer = () =>
+  const checkoutAnswer = (full = false) =>
     bot([
       {
         text: deps.length
-          ? `${deps.length} guest${deps.length === 1 ? '' : 's'} due to check out:\n${deps
-              .slice(0, 10)
+          ? `${deps.length} guest${deps.length === 1 ? '' : 's'} due to check out:\n${(full ? deps : deps.slice(0, 10))
               .map((b) => `• ${b.guest_name} — ${b.room_name} · out ${fmtTime(b.end)} · bal ${formatMoney(b.balance)}`)
-              .join('\n')}${deps.length > 10 ? `\n…and ${deps.length - 10} more.` : ''}`
+              .join('\n')}${!full && deps.length > 10 ? `\n…and ${deps.length - 10} more.` : ''}`
           : `Nobody is due out today — ${house.length} guest${house.length === 1 ? '' : 's'} in house.`,
       },
       {
         text: 'Need anything else?',
         chips: [
+          ...(!full && deps.length > 10 ? [{ act: 'all:checkout', label: `Show all ${deps.length}` }] : []),
           { act: 'go:checkout', label: 'Open check-out list' },
           { act: 'go:inhouse', label: 'In-house clients' },
           { act: 'menu', label: 'Back to menu' },
@@ -202,7 +202,9 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
   const run = (act: string, label: string) => {
     switch (act) {
       case 'vacant': say(label); return vacantAnswer()
+      case 'all:vacant': say(label); return vacantAnswer(true)
       case 'checkout': say(label); return checkoutAnswer()
+      case 'all:checkout': say(label); return checkoutAnswer(true)
       case 'inhouse': say(label); return inHouseAnswer()
       case 'register': return onRegister()
       case 'go:vacant': return onVacant()
@@ -265,26 +267,16 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
 /* ---------- Vacant rooms ---------- */
 
 /**
- * The vacant-rooms thread — on open it posts every free room as tappable
- * cards; tapping one jumps straight into registering a client for it.
+ * The room-card list posted into the vacant-rooms thread — capped at `page`
+ * cards so a big branch doesn't flood the chat; the "+N more rooms" footer
+ * expands the list in place to show every room.
  */
-export function VacantRoomsChat({ rooms, bookings, onBack, onBook, onRegister }: {
-  rooms: Room[]
-  bookings: Booking[]
-  onBack?: () => void
-  /** Tapping a room card hands it to the registration chat, preset. */
-  onBook: (room: Room) => void
-  onRegister: () => void
-}) {
-  const { msgs, bot, say, consume } = useChat()
-  const [text, setText] = useState('')
-  const seeded = useRef(false)
-
-  const free = useMemo(() => freeRooms(rooms, bookings), [rooms, bookings])
-
-  const roomList = (list: Room[]) => (
+function RoomCards({ list, onBook, page = 15 }: { list: Room[]; onBook: (r: Room) => void; page?: number }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? list : list.slice(0, page)
+  return (
     <div className="mt-1 grid gap-2">
-      {list.slice(0, 15).map((r) => (
+      {shown.map((r) => (
         <button
           key={r.id}
           type="button"
@@ -306,14 +298,41 @@ export function VacantRoomsChat({ rooms, bookings, onBack, onBook, onRegister }:
           <DoorOpen className="size-4 shrink-0 text-[#00a884]" />
         </button>
       ))}
-      {list.length > 15 && <p className={`text-center text-[11px] ${wa.muted}`}>+{list.length - 15} more rooms</p>}
+      {list.length > page && (
+        <button
+          type="button"
+          onClick={() => setAll((a) => !a)}
+          className="py-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+        >
+          {all ? 'Show less' : `+${list.length - page} more rooms`}
+        </button>
+      )}
     </div>
   )
+}
+
+/**
+ * The vacant-rooms thread — on open it posts every free room as tappable
+ * cards; tapping one jumps straight into registering a client for it.
+ */
+export function VacantRoomsChat({ rooms, bookings, onBack, onBook, onRegister }: {
+  rooms: Room[]
+  bookings: Booking[]
+  onBack?: () => void
+  /** Tapping a room card hands it to the registration chat, preset. */
+  onBook: (room: Room) => void
+  onRegister: () => void
+}) {
+  const { msgs, bot, say, consume } = useChat()
+  const [text, setText] = useState('')
+  const seeded = useRef(false)
+
+  const free = useMemo(() => freeRooms(rooms, bookings), [rooms, bookings])
 
   const postList = () =>
     bot([
       free.length
-        ? { text: `${free.length} room${free.length === 1 ? '' : 's'} free right now — tap one to book it.`, widget: roomList(free) }
+        ? { text: `${free.length} room${free.length === 1 ? '' : 's'} free right now — tap one to book it.`, widget: <RoomCards list={free} onBook={onBook} /> }
         : { text: 'Nothing free right now — every active room is occupied or reserved.' },
       {
         text: 'Anything else?',
@@ -376,24 +395,15 @@ export function VacantRoomsChat({ rooms, bookings, onBack, onBook, onRegister }:
 /* ---------- Clients to check out ---------- */
 
 /**
- * The check-out thread — every occupied stay whose time is up by close of
- * today, posted as a list with the guest's room and balance.
+ * The check-out list posted into the thread — capped at `page` rows; the
+ * "+N more" footer expands it in place to show every departure.
  */
-export function CheckOutChat({ bookings, onBack, onInHouse }: {
-  bookings: Booking[]
-  onBack?: () => void
-  onInHouse: () => void
-}) {
-  const { msgs, bot, say, consume } = useChat()
-  const [text, setText] = useState('')
-  const seeded = useRef(false)
-  const now = useNow(60_000).getTime()
-
-  const deps = useMemo(() => dueCheckOuts(bookings, now), [bookings, now])
-
-  const depList = (list: Booking[]) => (
+function DepList({ list, now, page = 15 }: { list: Booking[]; now: number; page?: number }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? list : list.slice(0, page)
+  return (
     <div className="mt-1 min-w-[240px]">
-      {list.slice(0, 15).map((b) => {
+      {shown.map((b) => {
         const overdue = !sameDay(b.end, now)
         const bal = Number(b.balance)
         return (
@@ -410,14 +420,39 @@ export function CheckOutChat({ bookings, onBack, onInHouse }: {
           </div>
         )
       })}
-      {list.length > 15 && <p className={`pt-1 text-center text-[11px] ${wa.muted}`}>+{list.length - 15} more</p>}
+      {list.length > page && (
+        <button
+          type="button"
+          onClick={() => setAll((a) => !a)}
+          className="w-full pt-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+        >
+          {all ? 'Show less' : `+${list.length - page} more`}
+        </button>
+      )}
     </div>
   )
+}
+
+/**
+ * The check-out thread — every occupied stay whose time is up by close of
+ * today, posted as a list with the guest's room and balance.
+ */
+export function CheckOutChat({ bookings, onBack, onInHouse }: {
+  bookings: Booking[]
+  onBack?: () => void
+  onInHouse: () => void
+}) {
+  const { msgs, bot, say, consume } = useChat()
+  const [text, setText] = useState('')
+  const seeded = useRef(false)
+  const now = useNow(60_000).getTime()
+
+  const deps = useMemo(() => dueCheckOuts(bookings, now), [bookings, now])
 
   const postList = () =>
     bot([
       deps.length
-        ? { text: `${deps.length} guest${deps.length === 1 ? '' : 's'} to check out — collect the balance and free the room.`, widget: depList(deps) }
+        ? { text: `${deps.length} guest${deps.length === 1 ? '' : 's'} to check out — collect the balance and free the room.`, widget: <DepList list={deps} now={now} /> }
         : { text: 'Nobody is due to check out — the desk is clear for today.' },
       {
         text: 'Anything else?',

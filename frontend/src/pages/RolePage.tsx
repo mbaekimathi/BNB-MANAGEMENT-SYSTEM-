@@ -18,6 +18,7 @@ import type { RegisterMode } from './ReservationsPage'
 // layout plus the page being opened, not every page in the app.
 const AccountsPage = lazy(() => import('./AccountsPage'))
 const BranchSettingsPage = lazy(() => import('./BranchSettingsPage'))
+const BranchTillPage = lazy(() => import('./BranchTillPage'))
 const BranchSetupPage = lazy(() => import('./BranchSetupPage'))
 const CheckInPage = lazy(() => import('./CheckInPage'))
 const ClientsPage = lazy(() => import('./ClientsPage'))
@@ -893,6 +894,7 @@ export default function RolePage() {
         view={active.slug === 'register' ? 'register' : active.slug === 'tasks' ? 'tasks' : active.slug === 'pending-approval' ? 'pending' : 'list'}
       />
     )
+  else if (mgr?.slug === 'branch-till') content = <BranchTillPage item={active} t={workspace.theme} me={user} />
   else if (mgr?.slug === 'branch-bookings')
     content =
       active.slug === 'new' ? (

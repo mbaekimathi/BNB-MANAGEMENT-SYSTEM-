@@ -59,6 +59,10 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   const seeded = useRef(false)
 
   const history = bookings.filter((b) => b.room === room.id).sort((a, b) => a.start.localeCompare(b.start))
+  /** The thread seeds the latest 15 bookings — anything older sits behind a
+   *  "+N earlier bookings" button at the top until it's expanded. */
+  const [older, setOlder] = useState(false)
+  const earlier = history.slice(0, -15)
   const live = history.find((b) => b.status === 'occupied') ?? history.find((b) => b.status === 'reserved')
   const next = history.find((b) => b.status === 'reserved' && new Date(b.start).getTime() > Date.now())
   const open = tills.find((s) => s.status === 'open')
@@ -349,6 +353,23 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         <ChatScroll deps={[msgs.length]}>
           <SysChip>{room.name} · {room.type_label} · sleeps {room.capacity} · {formatMoney(room.price)}/night</SysChip>
           <SysChip>This is the room's booking thread — actions land on the branch ledger.</SysChip>
+          {earlier.length > 0 && (
+            <div className="flex justify-center px-4 pt-3">
+              <button
+                type="button"
+                onClick={() => setOlder((o) => !o)}
+                className="rounded-full border border-[#00a884]/50 bg-white/60 px-3.5 py-1.5 text-[12.5px] font-medium text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white dark:bg-transparent dark:hover:bg-[#00a884]"
+              >
+                {older ? 'Hide earlier bookings' : `+${earlier.length} earlier booking${earlier.length === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          )}
+          {older &&
+            earlier.map((b) => (
+              <Bubble key={`old-${b.id}`} side="in" ts={new Date(b.created_at).getTime()} read wide>
+                {bookingCard(b)}
+              </Bubble>
+            ))}
           {msgs.map((m) => (
             <div key={m.id}>
               <Bubble side={m.side} ts={m.ts} read wide={!!m.booking}>

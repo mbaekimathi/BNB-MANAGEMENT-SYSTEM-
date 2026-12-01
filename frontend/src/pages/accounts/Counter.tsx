@@ -172,7 +172,7 @@ interface TillRow {
   strong?: boolean
 }
 
-function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?: string }) {
+export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?: string }) {
   const num = (v: string | null) => (v === null ? null : Number(v))
   const payCount = s.cash_in_count + s.mpesa_in_count + s.card_in_count
   const rows: TillRow[] = [
@@ -298,7 +298,7 @@ function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?
 
 /* ---------------- Past sessions — expandable rows, each with its report ---------------- */
 
-function HistoryRow({ t, s, i, open, onToggle }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void }) {
+export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean }) {
   const overShort = s.over_short === null ? null : Number(s.over_short)
   return (
     <motion.li
@@ -311,15 +311,18 @@ function HistoryRow({ t, s, i, open, onToggle }: { t: WorkspaceTheme; s: TillSes
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">
-            {fmtDT(s.opened_at)} <span className={`font-normal ${t.muted}`}>→ {s.closed_at ? fmtDT(s.closed_at) : '—'}</span>
+            {fmtDT(s.opened_at)} <span className={`font-normal ${t.muted}`}>→ {s.closed_at ? fmtDT(s.closed_at) : 'open now'}</span>
           </p>
           <p className={`truncate text-xs ${t.muted}`}>
+            {showOwner && s.opened_by_name ? `${s.opened_by_name} · ` : ''}
             float {formatMoney(s.opening_float)} · mpesa {formatMoney(s.opening_mpesa)} · card {formatMoney(s.opening_card)} · cash in {formatMoney(s.cash_in)} · out {formatMoney(Number(s.drawings_total) + Number(s.expenses_total) + Number(s.stock_out))}
             {s.closed_by_name ? ` · closed by ${s.closed_by_name}` : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-3">
-          {overShort !== null && (
+          {s.status === 'open' ? (
+            <Pill tone="green">Open</Pill>
+          ) : overShort !== null && (
             <Pill tone={overShort === 0 ? 'green' : overShort > 0 ? 'blue' : 'red'}>
               {overShort === 0 ? 'Balanced' : overShort > 0 ? 'Over' : 'Short'}
             </Pill>

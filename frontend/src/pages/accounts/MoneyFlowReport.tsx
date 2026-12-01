@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowLeftRight, Banknote, Scale, TrendingUp, Wallet } from 'lucide-react'
+import { ArrowDownToLine, ArrowLeftRight, Banknote, HandCoins, Scale, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../components/hr/ui'
 import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
@@ -10,7 +10,7 @@ import {
 import type { AccountPageProps } from './types'
 
 const PAY_TONE: Record<string, Tone> = { paid: 'green', pending: 'amber' }
-const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Stock: 'violet', Drawing: 'indigo' }
+const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Commission: 'fuchsia', Stock: 'violet', Drawing: 'indigo' }
 
 /** A labelled row of the channel matrix — `null` cells draw a dash. Advances is
  *  a memo column: that money already sits inside the channel columns. */
@@ -50,7 +50,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest first. */
     const out = [
       ...exp.map((e) => ({
-        id: `e${e.id}`, at: e.created_at, kind: 'Expense', branch: e.branch_name,
+        id: `e${e.id}`, at: e.created_at, kind: e.category === 'commission' ? 'Commission' : 'Expense', branch: e.branch_name,
         detail: `${e.category_label} — ${e.name}`, payee: e.supplier_name || '—',
         status: e.payment_status_label, tone: PAY_TONE[e.payment_status] ?? 'slate' as Tone,
         amount: Number(e.amount), counted: e.payment_status === 'paid',
@@ -91,6 +91,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       exp,
       expPaid: sum(exp.filter((e) => e.payment_status === 'paid').map((e) => Number(e.amount))),
       expPending: sum(exp.filter((e) => e.payment_status === 'pending').map((e) => Number(e.amount))),
+      /** Referral commission payouts — the commission-category slice of `exp`,
+       *  shown separately from ordinary spending. */
+      commPaid: sum(exp.filter((e) => e.category === 'commission' && e.payment_status === 'paid').map((e) => Number(e.amount))),
+      commPending: sum(exp.filter((e) => e.category === 'commission' && e.payment_status === 'pending').map((e) => Number(e.amount))),
       pur,
       purPaid: sum(pur.filter((p) => p.payment_status === 'paid').map((p) => Number(p.total))),
       purPending: sum(pur.filter((p) => p.payment_status === 'pending').map((p) => Number(p.total))),
@@ -114,12 +118,16 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   /** Spending has no recorded channel — like the shift report, it's paid out of the
    *  cash drawer — unless the expense names the channel it left through (e.g. a
    *  commission payout); bank/other payouts fall into the credits column. */
-  const expBy = (ms: (Expense['method'] | null)[]) =>
-    sum(report.exp.filter((e) => e.payment_status === 'paid' && ms.includes(e.method)).map((e) => Number(e.amount)))
-  const expCash = expBy(['cash', null])
-  const expMpesa = expBy(['mpesa'])
-  const expVisa = expBy(['visa'])
-  const expOther = report.expPaid - expCash - expMpesa - expVisa
+  const expBy = (ms: (Expense['method'] | null)[], commission: boolean) =>
+    sum(report.exp.filter((e) => (e.category === 'commission') === commission && e.payment_status === 'paid' && ms.includes(e.method)).map((e) => Number(e.amount)))
+  const expCash = expBy(['cash', null], false)
+  const expMpesa = expBy(['mpesa'], false)
+  const expVisa = expBy(['visa'], false)
+  const expOther = report.expPaid - report.commPaid - expCash - expMpesa - expVisa
+  const commCash = expBy(['cash', null], true)
+  const commMpesa = expBy(['mpesa'], true)
+  const commVisa = expBy(['visa'], true)
+  const commOther = report.commPaid - commCash - commMpesa - commVisa
   const spending = report.expPaid + report.purPaid
   /** Till floats of the sessions overlapping the period — the opening row. */
   const openBal = {
@@ -133,8 +141,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     mpesa: sum(report.sessions.map((s) => Number(s.closing_mpesa ?? s.expected_mpesa))),
     visa: sum(report.sessions.map((s) => Number(s.closing_card ?? s.expected_card))),
   }
-  /** Credits column — unpaid supplier bills, and guest balances + vouchers still owed. */
-  const creditOut = report.expPending + report.purPending
+  /** Credits column — unpaid supplier bills (commissions ride their own row), and
+   *  guest balances + vouchers still owed. */
+  const creditOut = report.expPending - report.commPending + report.purPending
   const creditBal = report.owed + report.credits
   /** Advances column — prepayments and deposits collected in the period, and
    *  the advance money still held for guests at period end. It's a memo: the
@@ -145,6 +154,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     { label: 'Money in', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null, advances: advIn },
     { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null, advances: null },
     { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther, advances: null },
+    { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, credits: report.commPending + commOther, advances: null },
     { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, credits: creditBal, advances: report.advHeld },
   ]
   const netCh = { cash: closeBal.cash - openBal.cash, mpesa: closeBal.mpesa - openBal.mpesa, visa: closeBal.visa - openBal.visa }
@@ -181,9 +191,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('MONEY OUT')
     lines.push('Date,Type,Detail,Paid to,Status,Amount')
     report.out.forEach((r) => lines.push([r.at, r.kind, r.detail, r.payee, r.status, r.amount.toFixed(2)].map(esc).join(',')))
+    lines.push(`of which referral commissions paid,${report.commPaid.toFixed(2)}`)
     lines.push('')
     lines.push('COMMITMENTS, CREDITS & ADVANCES')
     lines.push(`Pending expenses,${report.expPending.toFixed(2)}`)
+    lines.push(`Pending commission payouts,${report.commPending.toFixed(2)}`)
     lines.push(`Pending stock purchases,${report.purPending.toFixed(2)}`)
     lines.push(`Outstanding guest balances,${report.owed.toFixed(2)}`)
     lines.push(`Credit vouchers issued,${report.credits.toFixed(2)}`)
@@ -204,11 +216,12 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Stat t={t} i={0} icon={TrendingUp} label="Money in" value={formatMoney(totalIn)} hint={`${report.payments.length} guest payments + deposits`} />
-            <Stat t={t} i={1} icon={ArrowDownToLine} label="Money out" value={formatMoney(totalOut)} hint="expenses, stock & drawings" />
-            <Stat t={t} i={2} icon={Scale} label="Net flow" value={formatMoney(net)} hint={net < 0 ? 'more went out than came in' : undefined} />
-            <Stat t={t} i={3} icon={Wallet} label="Still committed" value={formatMoney(committed)} hint="pending spend + guest balances" />
+            <Stat t={t} i={1} icon={ArrowDownToLine} label="Money out" value={formatMoney(totalOut)} hint="expenses, commissions, stock & drawings" />
+            <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint={report.commPending ? `${formatMoney(report.commPending)} still pending` : 'within money out'} />
+            <Stat t={t} i={3} icon={Scale} label="Net flow" value={formatMoney(net)} hint={net < 0 ? 'more went out than came in' : undefined} />
+            <Stat t={t} i={4} icon={Wallet} label="Still committed" value={formatMoney(committed)} hint="pending spend + guest balances" />
           </div>
 
           <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card}`}>
@@ -274,10 +287,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
             </p>
 
             {/* ---- Money out ledger ---- */}
-            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — expenses, stock &amp; drawings</p>
+            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — expenses, commissions, stock &amp; drawings</p>
             {!report.out.length ? (
               <div className="p-5">
-                <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, stock purchases and till drawings in the selected dates appear here." />
+                <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases and till drawings in the selected dates appear here." />
               </div>
             ) : (
               <div className="overflow-x-auto">

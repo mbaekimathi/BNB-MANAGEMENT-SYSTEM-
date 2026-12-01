@@ -657,6 +657,12 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
+        slug: 'branch-till', label: 'Branch till', short: 'Till', icon: Calculator, description: 'Every till session at this branch — open one to read its full report.',
+        children: [
+          { slug: '', label: 'Till sessions', short: 'Sessions', icon: Calculator, description: 'Every till session opened at this branch — open one to read its full report.' },
+        ],
+      },
+      {
         slug: 'branch-reports', label: 'Branch results', short: 'Results', icon: FileBarChart, description: 'Branch income and occupancy.',
         children: [
           { slug: '', label: 'Branch results', short: 'Results', icon: FileBarChart, description: 'Branch income and occupancy.' },

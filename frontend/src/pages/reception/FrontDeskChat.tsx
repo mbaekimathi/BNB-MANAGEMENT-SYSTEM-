@@ -1009,14 +1009,19 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
 
   /* ---------- widgets ---------- */
 
+  /** Room lists expand in place — the "+N more rooms" footer reveals every
+   *  card, keyed by the message so each list remembers its own state. */
+  const [roomsAll, setRoomsAll] = useState<Record<number, boolean>>({})
+
   const roomWidget = (w: Extract<Widget, { type: 'rooms' }>, mid: number) => {
     const { rooms: list, gi } = w
     /** Only the live prompt answers — picked rooms and stale lists go inert. */
     const live = (gi === -1 && step === 'room') || (gi >= 0 && step === 'comp_room' && gi === draft.roomIdx)
+    const all = !!roomsAll[mid]
     return (
       <div className="mt-1 space-y-2">
         <div className="grid gap-2">
-          {list.slice(0, 12).map((r) => {
+          {(all ? list : list.slice(0, 12)).map((r) => {
             const blocked = w.busy.get(r.id)
             const off = blocked || r.status !== 'active' || !usableFor(draft, r, gi, w.busy)
             const rate = dayRest ? Number(r.day_rest_price ?? r.price) : Number(r.price)
@@ -1060,7 +1065,15 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
             Shares the main room — no extra charge
           </button>
         )}
-        {list.length > 12 && <p className={`text-center text-[11px] ${wa.muted}`}>+{list.length - 12} more rooms</p>}
+        {list.length > 12 && (
+          <button
+            type="button"
+            onClick={() => setRoomsAll((m) => ({ ...m, [mid]: !all }))}
+            className="w-full py-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+          >
+            {all ? 'Show less' : `+${list.length - 12} more rooms`}
+          </button>
+        )}
       </div>
     )
   }
