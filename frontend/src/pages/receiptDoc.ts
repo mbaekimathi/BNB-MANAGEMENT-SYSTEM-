@@ -95,6 +95,12 @@ const docTitle = (title: string, subs: string[]) => `
 const row = (label: string, value: string, cls = '') =>
   `<div class="rc-row${cls}"><span>${escHtml(label)}</span><b>${escHtml(value)}</b></div>`
 
+/** The room number's own bold row — the detail a guest looks for first. */
+const roomRow = (rooms: string) =>
+  rooms
+    ? `<div class="rc-room"><span>${rooms.includes(',') ? 'Rooms' : 'Room'}</span><b>${escHtml(rooms)}</b></div>`
+    : ''
+
 /** A sold line — description (plus detail) on the left, amount on the right. */
 const line = (label: string, detail: string, amount: string | number) => `
   <div class="rc-line">
@@ -105,14 +111,14 @@ const line = (label: string, detail: string, amount: string | number) => `
     <b class="rc-amt">${escHtml(formatMoney(amount))}</b>
   </div>`
 
-/** The bill / paid / balance rows near the receipt's foot. */
-const totals = (b: Booking) => {
+/** The bill's closing figure — what's still owed (or owed back to the guest). */
+const balanceRow = (b: Booking) => {
   const balance = Number(b.balance)
-  return [
-    row('Bill', formatMoney(b.bill)),
-    row('Paid', formatMoney(b.paid)),
-    row(balance > 0 ? 'Balance due' : balance < 0 ? 'Credit to guest' : 'Settled', formatMoney(Math.abs(balance)), ' rc-total'),
-  ].join('')
+  return row(
+    balance > 0 ? 'Balance due' : balance < 0 ? 'Credit to guest' : 'Settled',
+    formatMoney(Math.abs(balance)),
+    ' rc-total',
+  )
 }
 
 const roomsOf = (b: Booking) =>
@@ -146,7 +152,7 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
   const paid = money.map((m) =>
     line(
       `${m.method}${m.receipt !== '—' ? ` · ${m.receipt}` : ''}`,
-      [fmtDT(m.when), m.ref, manyPayers ? `Paid by ${m.payer}` : ''].filter(Boolean).join(' · '),
+      [fmtDT(m.when), manyPayers ? `Paid by ${m.payer}` : ''].filter(Boolean).join(' · '),
       m.amount,
     )).join('')
 
@@ -158,29 +164,25 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
       ${brand(c)}
       ${dash}
       ${docTitle('Guest receipt', [
-        `Booking #${b.id} · ${escHtml(b.kind_label)} · ${escHtml(b.status_label)}`,
+        `Booking #${b.id} · ${escHtml(b.kind_label)}`,
         `Printed ${escHtml(generated)}`,
       ])}
       ${dash}
       ${row('Client', b.guest_name)}
-      ${b.guest_phone ? row('Phone', b.guest_phone) : ''}
-      ${rooms ? row(rooms.includes(',') ? 'Rooms' : 'Room', rooms) : ''}
+      ${roomRow(rooms)}
       ${row('Period', period(b))}
-      ${b.created_by_name ? row('Served by', b.created_by_name) : ''}
       ${dash}
 
       <p class="rc-sec">Charges</p>
       ${charges}
-      ${dash}
       ${row('Total bill', formatMoney(b.bill), ' rc-total')}
       ${money.length ? `
       ${dash}
       <p class="rc-sec">Payments received</p>
       ${paid}
+      ${row('Total paid', formatMoney(b.paid), ' rc-total')}` : ''}
       ${dash}
-      ${row('Total received', formatMoney(b.paid), ' rc-total')}` : ''}
-      ${dash}
-      ${totals(b)}
+      ${balanceRow(b)}
       ${dash}
 
       ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)} · VAT 16% ${escHtml(formatMoney(b.tax))}</p>` : ''}
@@ -198,13 +200,14 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
 export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: { reprint?: boolean } = {}) {
   const c = await companyOf()
   const generated = stamp()
+  const rooms = roomsOf(b)
 
   printHost().innerHTML = `
     <div class="rc-doc">
       ${brand(c)}
       ${dash}
       ${docTitle('Payment receipt', [
-        `${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)} · ` : ''}Booking #${b.id} · ${escHtml(b.kind_label)} · ${escHtml(b.status_label)}`,
+        `${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)} · ` : ''}Booking #${b.id}`,
         `${opts.reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}`,
       ])}
       ${dash}
@@ -212,17 +215,14 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
       ${dash}
       ${row('Received from', p.payer)}
       ${row('Method', p.method)}
-      ${row('Receipt no.', p.receipt)}
       ${row('Reference', p.ref || '—')}
       ${row('Time paid', fmtDT(p.when))}
       ${dash}
       ${row('Client', b.guest_name)}
-      ${b.guest_phone ? row('Phone', b.guest_phone) : ''}
-      ${b.room_name ? row('Room', b.room_name) : ''}
+      ${roomRow(rooms)}
       ${row('Period', period(b))}
-      ${b.created_by_name ? row('Served by', b.created_by_name) : ''}
       ${dash}
-      ${totals(b)}
+      ${balanceRow(b)}
       ${dash}
 
       ${b.tax_reference ? `<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)} · VAT 16% ${escHtml(formatMoney(b.tax))}</p>` : ''}

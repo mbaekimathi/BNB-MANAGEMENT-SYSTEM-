@@ -1240,8 +1240,12 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     paidNow <= 0 || refFull <= 0 ? 'not_paid'
       : paidNow < billTotal ? (form.ref_payout_status === 'not_paid' ? 'not_paid' : 'partial')
       : (form.ref_payout_status || 'paid') as 'paid' | 'partial' | 'not_paid'
-  /** The amount a 'partial' payout hands over — defaults to what's matured. */
-  const refPayAmount = form.ref_payout_amount.trim() === '' ? refMatured : (Number(form.ref_payout_amount) || 0)
+  /** The amount a 'partial' payout hands over — an agreed voucher asks the
+   *  user what they paid out of it; the automatic commission defaults to the
+   *  matured share of the client's payment. */
+  const refPayAmount = form.ref_payout_amount.trim() !== ''
+    ? (Number(form.ref_payout_amount) || 0)
+    : refSet ? 0 : refMatured
 
   // Extra details read as filled once anything is captured — the Kenya
   // default alone doesn't count. `extraErrors` flags the chip instead.
@@ -1804,9 +1808,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               {refStatus === 'partial' && (
                 <Input
                   t={t} label="Pay out now" type="number" min={0} step="0.01"
-                  value={form.ref_payout_amount || refMatured.toFixed(2)}
+                  value={form.ref_payout_amount || (refSet ? '' : refMatured.toFixed(2))}
                   onChange={(e) => { put('ref_payout_amount', e.target.value); clearErr('referrer_payout_amount') }}
-                  error={errors.referrer_payout_amount} placeholder={refMatured.toFixed(2)}
+                  error={errors.referrer_payout_amount} placeholder={refSet ? `of ${formatMoney(refFull)}` : refMatured.toFixed(2)}
                 />
               )}
             </div>
@@ -1814,7 +1818,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               {refStatus === 'not_paid'
                 ? 'Pays out automatically once the client pays.'
                 : refStatus === 'partial'
-                  ? `The rest of the ${formatMoney(refFull)} pays out automatically as the client settles.`
+                  ? `Pays part of the ${formatMoney(refFull)} voucher now — the rest pays out automatically as the client settles.`
                   : `Pays the full ${formatMoney(refMatured)} out of the client's payment.`}
               {!hasRef && ' Applies once the referrer above is saved.'}
             </p>

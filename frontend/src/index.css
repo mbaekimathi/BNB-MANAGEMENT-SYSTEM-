@@ -195,59 +195,72 @@ input:-webkit-autofill:focus {
   }
 
   /* ---- Guest / payment receipts (receiptDoc.ts) ----
-     A till-receipt strip: fills 58/80 mm thermal paper edge to edge, and on
-     A4/Letter prints as a centred slip. Everything is flex rows — no wide
-     tables — so every width lays out cleanly. */
+     A monochrome till-receipt strip: fills 58/80 mm thermal paper edge to
+     edge, and on A4/Letter prints as a centred slip. Everything is flex
+     rows — no wide tables — so every width lays out cleanly. */
   #report-print .rc-doc {
     width: 100%; max-width: 80mm; margin: 0 auto;
-    font-size: 10px; font-variant-numeric: tabular-nums;
+    font-size: 10px; font-variant-numeric: tabular-nums; color: #000;
   }
   /* Centred letterhead — logo over the company name and contacts. */
   #report-print .rc-brand { text-align: center; }
   #report-print .rc-logo {
     display: inline-block; width: 44px; height: 44px; object-fit: cover;
-    border: 1px solid #e2e8f0; border-radius: 8px; background: #fff;
+    border: 1px solid #000; border-radius: 8px; background: #fff;
     margin-bottom: 4px;
   }
   #report-print .rc-mono {
     display: inline-grid; place-items: center;
-    background: #0b1020; color: #e9b964;
-    font-size: 16px; font-weight: 800; letter-spacing: 0.06em;
+    background: #000; color: #fff;
+    font-size: 16px; font-weight: 800; letter-spacing: 0.08em;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
-  #report-print .rc-company { font-size: 15px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }
-  #report-print .rc-contact { margin-top: 1px; font-size: 8px; color: #64748b; }
+  #report-print .rc-company { font-size: 15px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+  #report-print .rc-contact { margin-top: 1px; font-size: 8px; color: #555; }
   /* Dashed rules split the receipt's sections like a real till slip. */
-  #report-print .rc-dash { border-top: 1.5px dashed #94a3b8; margin: 8px 0; }
+  #report-print .rc-dash { border-top: 1px dashed #000; margin: 8px 0; }
   #report-print .rc-title {
     text-align: center; font-size: 11px; font-weight: 800;
-    letter-spacing: 0.2em; text-transform: uppercase;
+    letter-spacing: 0.24em; text-transform: uppercase;
   }
-  #report-print .rc-meta { margin-top: 1px; text-align: center; font-size: 8.5px; color: #64748b; }
-  /* Centred section captions — CHARGES, PAYMENTS RECEIVED, … */
+  #report-print .rc-meta { margin-top: 1px; text-align: center; font-size: 8.5px; color: #555; }
+  /* Section captions print as black bands — CHARGES, PAYMENTS RECEIVED, … */
   #report-print .rc-sec {
-    margin: 2px 0 4px; text-align: center; font-size: 8.5px; font-weight: 800;
-    letter-spacing: 0.16em; text-transform: uppercase; color: #475569;
+    margin: 2px 0 5px; padding: 3px 0; text-align: center;
+    font-size: 8px; font-weight: 800; letter-spacing: 0.22em; text-transform: uppercase;
+    background: #000; color: #fff;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   /* A room-holder's name heading their charge lines on shared bills. */
-  #report-print .rc-who { margin: 5px 0 1px; font-size: 9px; font-weight: 700; }
+  #report-print .rc-who { margin: 5px 0 1px; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; }
   /* Label/value rows — the value wraps under itself on narrow paper. */
   #report-print .rc-row { display: flex; justify-content: space-between; gap: 12px; padding: 1.5px 0; font-size: 9.5px; }
-  #report-print .rc-row > span { flex: none; color: #64748b; }
+  #report-print .rc-row > span { flex: none; color: #555; }
   #report-print .rc-row > b { min-width: 0; text-align: right; font-weight: 600; }
+  /* The room number boxed in a heavy frame — the detail a guest looks for first. */
+  #report-print .rc-room {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    margin: 4px 0; padding: 5px 8px; border: 1.5px solid #000;
+    font-size: 13px;
+  }
+  #report-print .rc-room > span { flex: none; font-size: 9px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; }
+  #report-print .rc-room > b { min-width: 0; text-align: right; font-size: 15px; font-weight: 800; }
   /* Sold/paid lines — description stack left, amount right. */
   #report-print .rc-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 2.5px 0; font-size: 9.5px; }
   #report-print .rc-left { min-width: 0; }
   #report-print .rc-what { font-weight: 600; }
-  #report-print .rc-det { margin-top: 1px; font-size: 8px; color: #64748b; }
+  #report-print .rc-det { margin-top: 1px; font-size: 8px; color: #555; }
   #report-print .rc-amt { flex: none; font-weight: 700; }
-  #report-print .rc-total > span, #report-print .rc-total > b { font-size: 10.5px; font-weight: 800; }
+  /* Totals sit under a solid rule — the figures that matter get weight. */
+  #report-print .rc-total { border-top: 1.5px solid #000; margin-top: 4px; padding-top: 4px; }
+  #report-print .rc-total > span, #report-print .rc-total > b { font-size: 10.5px; font-weight: 800; color: #000; }
   /* The big figure on a payment receipt. */
   #report-print .rc-amount { margin: 4px 0; text-align: center; }
   #report-print .rc-amount > span {
     display: block; font-size: 8px; font-weight: 700;
-    letter-spacing: 0.1em; text-transform: uppercase; color: #94a3b8;
+    letter-spacing: 0.14em; text-transform: uppercase; color: #555;
   }
-  #report-print .rc-amount > strong { display: block; margin-top: 2px; font-size: 20px; font-weight: 800; }
-  #report-print .rc-note { margin-top: 4px; text-align: center; font-size: 8.5px; color: #64748b; }
-  #report-print .rc-thanks { margin-top: 2px; text-align: center; font-size: 9px; font-weight: 700; }
+  #report-print .rc-amount > strong { display: block; margin-top: 2px; font-size: 22px; font-weight: 800; }
+  #report-print .rc-note { margin-top: 4px; text-align: center; font-size: 8.5px; color: #555; }
+  #report-print .rc-thanks { margin-top: 2px; text-align: center; font-size: 9px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
 }

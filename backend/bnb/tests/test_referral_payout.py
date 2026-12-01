@@ -110,6 +110,24 @@ class ReferralPayoutTests(APITestCase):
         }, format="json")
         self.assertEqual(r.status_code, 400, r.content)
 
+    def test_payout_comes_off_the_till_expected(self):
+        """A paid payout left the drawer — the till's expected balance and its
+        spend ledger both reflect it, so the close doesn't report a shortage."""
+        self.book(
+            payments=[{"guest": 0, "amount": "10000", "method": "cash"}],
+            referrer_payout_status="paid",
+        )
+        r = self.client.get("/api/bnb/tills/")
+        self.assertEqual(r.status_code, 200, r.content)
+        till = r.json()["results"][0] if "results" in r.json() else r.json()[0]
+        # 10 000 cash in − 1 000 commission paid out of the drawer.
+        self.assertEqual(till["cash_in"], "10000.00")
+        self.assertEqual(till["expenses_cash"], "1000.00")
+        self.assertEqual(till["expenses_total"], "1000.00")
+        self.assertEqual(till["expected"], "9000.00")
+        self.assertEqual(len(till["spend"]), 1)
+        self.assertEqual(till["spend"][0]["kind"], "Referral commission")
+
     def test_paid_without_client_payment_rejected(self):
         """Nothing collected → nothing matured — 'paid' can't hand money over."""
         r = self.client.post("/api/bnb/bookings/", {

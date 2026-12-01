@@ -1,5 +1,5 @@
-import { Award, CheckCircle2, Gift, Hourglass, TrendingUp } from 'lucide-react'
-import { useMemo } from 'react'
+import { Award, CheckCircle2, Gift, Hourglass, Search, TrendingUp } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
 import { bnb, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
@@ -12,6 +12,42 @@ import type { AccountPageProps } from './types'
 /** Commission still owed to the referrer — matured minus what's been paid out. */
 const outstanding = (r: Referral) => Math.max(0, Number(r.matured) - Number(r.paid_out))
 
+/** Which side of the voucher the search box looks at — 'all' covers everything. */
+type SearchScope = 'all' | 'booking' | 'person'
+
+const SEARCH_SCOPES: { value: SearchScope; label: string }[] = [
+  { value: 'all', label: 'All fields' },
+  { value: 'booking', label: 'Booking' },
+  { value: 'person', label: 'Person' },
+]
+
+const digits = (v: string) => v.replace(/\D/g, '')
+
+/** Fields searched per scope: booking = voucher/room/booking ref and the stay;
+ *  person = everyone named on the voucher, so one search shows all their referrals. */
+const haystack = (r: Referral, scope: SearchScope): string[] => {
+  const person = [r.referrer_name, r.referrer_phone, r.guest_name, r.guest_phone]
+  const booking = [r.voucher_code, `#${r.booking}`, r.room_name ?? '', r.guest_name, r.guest_phone, r.booking_status_label]
+  if (scope === 'booking') return booking
+  if (scope === 'person') return person
+  return [...person, ...booking]
+}
+
+/** Text match, plus a digit-normalised phone match so 07xx finds +254 numbers. */
+const matches = (r: Referral, scope: SearchScope, q: string) => {
+  const needle = q.trim().toLowerCase()
+  if (!needle) return true
+  const fields = haystack(r, scope)
+  if (fields.some((f) => f.toLowerCase().includes(needle))) return true
+  const d = digits(q)
+  if (d.length < 3) return false
+  const local = d.replace(/^0+/, '')
+  return fields.some((f) => {
+    const fd = digits(f)
+    return fd.includes(d) || (local.length >= 3 && fd.includes(local))
+  })
+}
+
 export default function ReferralReport(props: AccountPageProps) {
   return (
     <SheetBoundary t={props.t}>
@@ -23,10 +59,15 @@ export default function ReferralReport(props: AccountPageProps) {
 function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
   const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const [q, setQ] = useState('')
+  const [qScope, setQScope] = useState<SearchScope>('all')
+  const [status, setStatus] = useState('')
 
   const report = useMemo(() => {
     const rows = (referrals.data ?? [])
       .filter((r) => inRange(r.created_at))
+      .filter((r) => !status || r.booking_status === status)
+      .filter((r) => matches(r, qScope, q))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
     return {
       rows,
@@ -42,7 +83,10 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       balance: sum(rows.map((r) => outstanding(r))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [referrals.data, fromD, toD])
+  }, [referrals.data, fromD, toD, q, qScope, status])
+
+  const filtering = Boolean(q.trim() || status)
+  const inPeriod = (referrals.data ?? []).filter((r) => inRange(r.created_at)).length
 
   const ready = Boolean(referrals.data)
   const loading = referrals.loading && !ready
@@ -88,8 +132,55 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · gift vouchers generated when a new client names a referrer`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
+            <div data-report-toolbar className={`flex flex-wrap items-center gap-2 border-b ${GRID} px-4 py-3 sm:px-5`}>
+              <div className="relative w-full sm:w-72">
+                <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search voucher, name, phone, room or booking #"
+                  className={`h-9 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+                />
+              </div>
+              <label className="flex items-center gap-1.5">
+                <span className={`text-[11px] font-medium ${t.muted}`}>Search in</span>
+                <select
+                  value={qScope}
+                  onChange={(e) => setQScope(e.target.value as SearchScope)}
+                  className={`h-9 bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                >
+                  {SEARCH_SCOPES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className={`text-[11px] font-medium ${t.muted}`}>Booking</span>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className={`h-9 bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                >
+                  <option value="">All bookings</option>
+                  <option value="reserved">Reserved</option>
+                  <option value="occupied">Occupied</option>
+                  <option value="completed">Completed</option>
+                  <option value="credit">On credit</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+              {filtering && (
+                <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>
+                  {report.rows.length} of {inPeriod} {inPeriod === 1 ? 'voucher' : 'vouchers'}
+                </span>
+              )}
+            </div>
             {!report.rows.length ? (
-              <div className="p-5"><Empty t={t} icon={Gift} title="No referrals in this period" text="Gift vouchers created in the selected dates appear here." /></div>
+              <div className="p-5">
+                <Empty
+                  t={t} icon={Gift}
+                  title={filtering ? 'No referrals match your filters' : 'No referrals in this period'}
+                  text={filtering ? 'Try a different name, phone or voucher — or clear the search and booking filter.' : 'Gift vouchers created in the selected dates appear here.'}
+                />
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
@@ -115,7 +206,10 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {report.rows.map((r, i) => (
                       <tr key={r.id} className="odd:bg-slate-50/70 hover:bg-fuchsia-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                         <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                        <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>{r.voucher_code}</td>
+                        <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>
+                          {r.voucher_code}
+                          <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>Booking #{r.booking}</span>
+                        </td>
                         <td className={TD}>
                           <span className="flex items-center gap-2">
                             <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
@@ -129,7 +223,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         </td>
                         <td className={TD}>
                           <span className="block font-medium">{r.guest_name}</span>
-                          <span className={t.muted}>{r.booking_status_label}</span>
+                          <span className={t.muted}>{r.guest_phone ? `${r.guest_phone} · ` : ''}{r.booking_status_label}</span>
                         </td>
                         <td className={`${TD} font-medium`}>{r.room_name ?? '—'}</td>
                         <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.created_at)}</td>
