@@ -275,9 +275,13 @@ const vacantDest = (me: Employee, basePath: string, free: boolean) =>
 /** The live countdown under a room's status chip — occupied rooms count down
  *  to check-out, reserved rooms to the guest's arrival. Free and out-of-service
  *  rooms have nothing to count, so they render nothing. */
-function RoomTimer({ occ, next, now, chip }: { occ?: Booking; next?: Booking; now: Date; chip: string }) {
+function RoomTimer({ occ, next, now }: { occ?: Booking; next?: Booking; now: Date }) {
   const label = occ ? leftUntil(occ.end, now) : next ? startsIn(next.start, now) : null
   if (!label) return null
+  const chip =
+    label === 'overdue'
+      ? 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300'
+      : 'bg-sky-500/15 text-sky-700 ring-1 ring-inset ring-sky-500/30 dark:text-sky-300'
   return (
     <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${chip}`}>
       <Timer className="size-3" />
@@ -476,7 +480,7 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
               <st.icon className="size-3" />
               {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
             </span>
-            <RoomTimer occ={occ} next={next} now={now} chip={st.chip} />
+            <RoomTimer occ={occ} next={next} now={now} />
           </div>
         </div>
         <div className="min-w-0">
@@ -564,7 +568,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
             <st.icon className="size-3" />
             {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
           </span>
-          <RoomTimer occ={occ} next={next} now={now} chip={st.chip} />
+          <RoomTimer occ={occ} next={next} now={now} />
         </div>
       </Link>
     </motion.li>
