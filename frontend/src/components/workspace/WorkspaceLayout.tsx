@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, Calculator, ChevronDown, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, Calculator, ChevronDown, Clock, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
@@ -462,18 +462,23 @@ function GateModal({ t, icon, title, sub, children, actions }: {
 /** Everyone except receptionists (whose till open is their clock-in) must clock
  *  in before using the system. The shift then stays open until the employee
  *  clocks out themselves — the system never ends a shift on its own. */
-function AttendanceGate({ workspace, user, onLogout }: { workspace: Workspace; user: Employee; onLogout: () => void }) {
+function AttendanceGate({ workspace, user, basePath, onLogout }: { workspace: Workspace; user: Employee; basePath: string; onLogout: () => void }) {
   const t = workspace.theme
-  const gated = user.role !== 'branch_receptionist'
+  const mustClock = user.role !== 'branch_receptionist'
+  const [serverSkew, setServerSkew] = useState(0)
   const { data, error, reload, setData } = useApi(async () => {
-    if (!gated) return null
-    return hr.myAttendance()
-  }, [gated])
+    const d = await hr.myAttendance()
+    setServerSkew(Date.parse(d.server_now) - Date.now())
+    return d
+  }, [])
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
+  const now = useNow(30000)
 
   const record = data?.record ?? null
   const onShift = !!record?.clock_in && !record.clock_out
+  const shift = data?.shift ?? null
+  const overdue = !!(onShift && shift?.applies && shift.ends_at && now.getTime() + serverSkew >= Date.parse(shift.ends_at))
 
   const act = async (action: ClockAction) => {
     setBusy(true)
@@ -490,7 +495,27 @@ function AttendanceGate({ workspace, user, onLogout }: { workspace: Workspace; u
     }
   }
 
-  if (!gated) return null
+  if (overdue) {
+    return (
+      <div className={`mb-5 flex items-center gap-3 px-4 py-3 text-sm ${t.radius} ${t.chip}`}>
+        <Clock className="size-4 shrink-0" />
+        <p className="min-w-0 flex-1">
+          <b>Clock out needed</b> — your shift ended at {shift?.clock_out ?? 'the scheduled time'}.{' '}
+          {mustClock ? 'Please clock out now.' : 'Close the till to clock out.'}
+        </p>
+        {mustClock ? (
+          <button type="button" disabled={busy} onClick={() => act('check-out')} className={`inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}>
+            <LogOut className="size-3.5" /> {busy ? 'Clocking out…' : 'Clock out'}
+          </button>
+        ) : (
+          <Link to={`${basePath}/accounts/counter`} className={`inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navActive}`}>
+            <Calculator className="size-3.5" /> Open counter
+          </Link>
+        )}
+      </div>
+    )
+  }
+  if (!mustClock) return null
   if (!data) {
     if (!error) return null
     return (
@@ -727,7 +752,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
         <main className="flex-1 px-4 pb-28 pt-6 sm:px-6 md:pb-10 lg:px-8">
           <div className="mx-auto w-full max-w-7xl">
             <TillGate workspace={workspace} user={user} basePath={basePath} />
-            <AttendanceGate workspace={workspace} user={user} onLogout={onLogout} />
+            <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
           </div>
           <AnimatePresence mode="wait">

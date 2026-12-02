@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, StickyNote, UserPlus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
@@ -19,6 +20,10 @@ const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2
 /** Referral pipeline: who sent a new client, whether the reward matured, and voucher redemption. */
 export default function ReferralsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const { data, error, loading, reload, setData } = useApi(() => bnb.referrals({ limit: 500 }))
+  /** ?highlight=<referral id> — a deep link (e.g. from the client report) scrolls
+   *  to that voucher's row and rings it. */
+  const [params] = useSearchParams()
+  const highlight = Number(params.get('highlight'))
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(0)
   const [flash, setFlash] = useState({ text: '', bad: false })
@@ -161,7 +166,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
                     <tbody>
                       <AnimatePresence initial={false}>
                         {list.map((r, i) => (
-                          <ReferralRow key={r.id} t={t} r={r} i={i} busy={busy === r.id} onRedeem={() => void redeem(r)} onEdit={() => openEdit(r)} />
+                          <ReferralRow key={r.id} t={t} r={r} i={i} busy={busy === r.id} highlight={r.id === highlight} onRedeem={() => void redeem(r)} onEdit={() => openEdit(r)} />
                         ))}
                       </AnimatePresence>
                     </tbody>
@@ -207,15 +212,22 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
 }
 
 /** One referral row — referrer, the client they sent, maturity and voucher redemption. */
-function ReferralRow({ t, r, i, busy, onRedeem, onEdit }: { t: WorkspaceTheme; r: Referral; i: number; busy: boolean; onRedeem: () => void; onEdit: () => void }) {
+function ReferralRow({ t, r, i, busy, highlight, onRedeem, onEdit }: { t: WorkspaceTheme; r: Referral; i: number; busy: boolean; highlight?: boolean; onRedeem: () => void; onEdit: () => void }) {
   const canRedeem = r.maturity === 'matured' && !r.redeemed_at
+  const rowRef = useRef<HTMLTableRowElement>(null)
+  useEffect(() => {
+    if (highlight) rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [highlight])
   return (
     <motion.tr
+      ref={rowRef}
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
       transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-      className={`border-b transition-colors last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] ${t.sidebarDivider}`}
+      className={`border-b transition-colors last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] ${t.sidebarDivider} ${
+        highlight ? 'bg-fuchsia-500/[0.08] outline-2 -outline-offset-2 outline-fuchsia-400/60 dark:bg-fuchsia-400/10' : ''
+      }`}
     >
       <td className="max-w-0 px-3 py-3 align-top">
         <div className="flex min-w-0 items-center gap-3">

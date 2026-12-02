@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useRange, type Hue,
+  downloadCsv, esc, fmtDT, initials, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -70,7 +70,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   // Every booking — live debt isn't all `credit` yet: a guest still in their
   // room can owe just as much as one who already left on credit.
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -134,7 +134,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Credit payments report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

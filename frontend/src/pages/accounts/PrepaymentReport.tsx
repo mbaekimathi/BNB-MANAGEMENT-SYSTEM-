@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useRange, type Hue,
+  downloadCsv, esc, fmtDT, initials, payTime, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -67,9 +67,9 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
       })
     }
     for (const p of b.payments ?? []) {
-      if (!p.prepayment || !inRange(p.created_at)) continue
+      if (!p.prepayment || !inRange(payTime(p))) continue
       rows.push({
-        key: `pay-${p.id}`, booking: b.id, when: p.paid_at ?? p.created_at, guest: b.guest_name, payer: p.payer,
+        key: `pay-${p.id}`, booking: b.id, when: payTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', method: p.method_label, methodKey: p.method,
         receipt: p.receipt_number || '—', reference: p.reference, status: b.status, statusLabel: b.status_label,
         balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(p.amount),
@@ -81,7 +81,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const rows = rowsOf(bookings.data ?? [], inRange)
@@ -189,7 +189,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Advances report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

@@ -139,6 +139,12 @@ class BranchSettings(models.Model):
     checkin_from = models.TimeField("earliest guest check-in", null=True, blank=True)
     checkout_by = models.TimeField("latest guest check-out", null=True, blank=True)
 
+    # Staff shift — the expected clock-in/out window and the roles it applies to.
+    shift_clock_in = models.TimeField("shift clock-in", null=True, blank=True)
+    shift_clock_out = models.TimeField("shift clock-out", null=True, blank=True)
+    shift_roles = models.JSONField("roles affected by shifts", default=list, blank=True)
+    reports_by_session = models.BooleanField("reports by shift session", default=False)
+
     # Appearance — the workspace theme picked for each staff role.
     role_themes = models.JSONField("theme per role", default=dict, blank=True)
 

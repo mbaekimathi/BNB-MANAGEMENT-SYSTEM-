@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useRange,
+  downloadCsv, esc, fmtDT, initials, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -64,7 +64,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange } = useReportRange(me, branch)
   // Rows are bookings registered inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -123,7 +123,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="KRA statement" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

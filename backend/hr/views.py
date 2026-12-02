@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -285,6 +285,33 @@ class MyAttendanceView(APIView):
     def _data(self, request, record):
         return AttendanceSerializer(record, context={"request": request}).data
 
+    def _shift(self, request, record):
+        """The branch's configured shift and whether the signed-in employee is
+        past its end with an open attendance session."""
+        settings_obj = getattr(request.user.branch, "settings", None)
+        roles = (settings_obj.shift_roles if settings_obj else None) or []
+        applies = bool(
+            settings_obj
+            and request.user.role in roles
+            and settings_obj.shift_clock_in
+            and settings_obj.shift_clock_out
+        )
+        if not applies:
+            return {"applies": False, "clock_in": None, "clock_out": None, "ends_at": None, "overdue": False}
+        now = timezone.localtime()
+        base_date = record.date if record else now.date()
+        # An end at or before the start is an overnight (or 24-hour) shift.
+        end_date = base_date + (timedelta(days=1) if settings_obj.shift_clock_out <= settings_obj.shift_clock_in else timedelta(0))
+        ends_at = timezone.make_aware(datetime.combine(end_date, settings_obj.shift_clock_out))
+        overdue = bool(record and record.clock_in and not record.clock_out and now >= ends_at)
+        return {
+            "applies": True,
+            "clock_in": settings_obj.shift_clock_in.isoformat(timespec="minutes"),
+            "clock_out": settings_obj.shift_clock_out.isoformat(timespec="minutes"),
+            "ends_at": ends_at.isoformat(),
+            "overdue": overdue,
+        }
+
     def _save(self, record):
         try:
             record.full_clean()
@@ -297,6 +324,7 @@ class MyAttendanceView(APIView):
         return Response({
             "record": self._data(request, record) if record else None,
             "server_now": timezone.localtime().isoformat(),
+            "shift": self._shift(request, record),
         })
 
     def post(self, request):

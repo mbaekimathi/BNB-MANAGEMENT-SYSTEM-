@@ -5,7 +5,7 @@ import { bnb } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, sum, useRange,
+  downloadCsv, esc, fmtDT, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -22,7 +22,7 @@ export default function PackageReport(props: AccountPageProps) {
 function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const catalogue = useApi(() => bnb.packages({ branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -71,7 +71,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>

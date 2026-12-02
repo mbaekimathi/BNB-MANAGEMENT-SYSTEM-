@@ -454,6 +454,7 @@ BRANCH_SETTINGS_FIELDS = (
     "email_api_key", "sms_api_key", "sms_api_username", "whatsapp_api_key",
     "message_templates",
     "opens_at", "closes_at", "checkin_from", "checkout_by",
+    "shift_clock_in", "shift_clock_out", "shift_roles", "reports_by_session",
     "role_themes",
 )
 
@@ -514,6 +515,12 @@ class BranchProfileSerializer(serializers.Serializer):
     checkin_from = serializers.TimeField(required=False, allow_null=True)
     checkout_by = serializers.TimeField(required=False, allow_null=True)
 
+    # Staff shift — expected clock-in/out and the branch roles it applies to
+    shift_clock_in = serializers.TimeField(required=False, allow_null=True)
+    shift_clock_out = serializers.TimeField(required=False, allow_null=True)
+    shift_roles = serializers.JSONField(required=False)
+    reports_by_session = serializers.BooleanField(required=False)
+
     # Appearance — theme name per staff role
     role_themes = serializers.JSONField(required=False)
 
@@ -540,6 +547,30 @@ class BranchProfileSerializer(serializers.Serializer):
             if not isinstance(theme, str):
                 raise serializers.ValidationError("Theme names must be text.")
         return value
+
+    def validate_shift_roles(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Send a list of branch roles.")
+        valid = {
+            User.Role.BRANCH_MANAGER,
+            User.Role.BRANCH_RECEPTIONIST,
+            User.Role.BRANCH_STORE_MANAGER,
+            User.Role.BRANCH_EMPLOYEE,
+        }
+        for role in value:
+            if role not in valid:
+                raise serializers.ValidationError(f"'{role}' isn't a branch staff role.")
+        return list(dict.fromkeys(value))
+
+    def validate(self, attrs):
+        settings_obj = getattr(self.instance, "settings", None) if self.instance else None
+        clock_in = attrs.get("shift_clock_in", getattr(settings_obj, "shift_clock_in", None))
+        clock_out = attrs.get("shift_clock_out", getattr(settings_obj, "shift_clock_out", None))
+        if bool(clock_in) != bool(clock_out):
+            raise serializers.ValidationError({"shift_clock_out": "Set both the shift clock-in and clock-out times."})
+        if attrs.get("reports_by_session") and not (clock_in and clock_out):
+            raise serializers.ValidationError({"reports_by_session": "Set the shift clock-in and clock-out times first."})
+        return attrs
 
     def validate_name(self, value):
         value = value.strip()

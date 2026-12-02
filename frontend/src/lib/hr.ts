@@ -38,10 +38,20 @@ export interface AttendanceRecord {
   note: string
 }
 
+/** The branch shift window applying to the signed-in employee. */
+export interface ShiftStatus {
+  applies: boolean
+  clock_in: string | null
+  clock_out: string | null
+  ends_at: string | null
+  overdue: boolean
+}
+
 /** The signed-in staff member's own attendance for today. */
 export interface MyAttendance {
   record: AttendanceRecord | null
   server_now: string
+  shift: ShiftStatus | null
 }
 
 export type ClockAction = 'check-in' | 'check-out'

@@ -3,7 +3,9 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { createPortal } from 'react-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
-import { formatDate, todayISO } from '../../lib/hr'
+import { bnb } from '../../lib/bnb'
+import { formatDate, todayISO, useApi } from '../../lib/hr'
+import { isBranchRole } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
 import { downloadReportPdf, printReport } from './reportDoc'
@@ -62,6 +64,10 @@ export const TD = `border-b border-r ${GRID} px-2 py-2 last:border-r-0`
 
 export const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
+/** A payment's effective money time — when it actually moved (`paid_at`) when
+ *  recorded, else the record stamp. Reports file money by this, so correcting
+ *  "Time paid" moves the payment to the period it belongs to. */
+export const payTime = (p: { paid_at: string | null; created_at: string }) => p.paid_at ?? p.created_at
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
 export const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 export const initials = (name: string | null | undefined) =>
@@ -76,18 +82,44 @@ export function money(v: number, hue: Hue) {
 const moneyFmt = new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 })
 const fmt = (v: string | number) => moneyFmt.format(Number(v))
 
-/** The shared from/to state every report uses. */
-export function useRange() {
+interface SessionWindow {
+  start: string | null
+  end: string | null
+}
+
+const sessionDT = (day: string, hm: string) => new Date(`${day}T${hm.slice(0, 5)}:00`)
+
+/** The shared from/to state every report uses. With a branch shift window, a
+ *  selected date means that shift session — clock-in through clock-out, rolling
+ *  into the next day for overnight shifts — rather than midnight-to-midnight. */
+export function useRange(session?: SessionWindow | null) {
   const [fromD, setFromD] = useState(todayISO)
   const [toD, setToD] = useState(todayISO)
-  const from = useMemo(() => new Date(`${fromD}T00:00:00`), [fromD])
-  const to = useMemo(() => new Date(`${toD}T23:59:59.999`), [toD])
+  const sessionOn = !!(session?.start && session?.end)
+  const from = sessionOn ? sessionDT(fromD, session!.start!) : new Date(`${fromD}T00:00:00`)
+  const to = sessionOn ? sessionDT(toD, session!.end!) : new Date(`${toD}T23:59:59.999`)
+  if (sessionOn && to <= sessionDT(toD, session!.start!)) to.setDate(to.getDate() + 1)
   const inRange = (iso: string) => {
     const d = new Date(iso)
     return d >= from && d <= to
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
-  return { fromD, toD, setFromD, setToD, from, to, inRange, overlaps }
+  return { fromD, toD, setFromD, setToD, from, to, inRange, overlaps, sessionOn }
+}
+
+/** Reports read the caller's branch settings and switch their date ranges to
+ *  the configured staff-shift session when the manager enabled it. Company
+ *  reports stay calendar-based unless Admin/IT Support picked one branch. */
+export function useReportRange(me: Employee, branch?: number) {
+  const canReadSettings = isBranchRole(me.role) || (['admin', 'it_support'].includes(me.role) && !!branch)
+  const profile = useApi(
+    () => (canReadSettings ? bnb.myBranch(branch ? { branch } : {}) : Promise.resolve(null)),
+    [canReadSettings, branch],
+  )
+  const p = profile.data
+  const session = p?.reports_by_session ? { start: p.shift_clock_in, end: p.shift_clock_out } : null
+  const sessionLabel = session?.start && session?.end ? `Shift ${session.start.slice(0, 5)}–${session.end.slice(0, 5)}` : ''
+  return { ...useRange(session), sessionLabel }
 }
 
 type RangeMode = 'day' | 'period' | 'month' | 'year'
@@ -107,7 +139,7 @@ const monthEnd = (m: string) => {
 
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -123,6 +155,8 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   /** Reports look back — pages listing bookings also look ahead, so their
    *  pickers don't cap at today and the year list runs two years forward. */
   allowFuture?: boolean
+  /** Optional session-window label when reports are shift-based. */
+  sessionLabel?: string
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [mode, setMode] = useState<RangeMode>('day')
@@ -244,7 +278,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
               </select>
             </label>
           )}
-          <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}</span>
+          <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}{sessionLabel ? ` · ${sessionLabel}` : ''}</span>
         </div>
       </section>
     </div>
@@ -282,6 +316,7 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
   const box = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const track = useRef<HTMLDivElement>(null)
+  const wasFloat = useRef(false)
   const [float, setFloat] = useState(false)
 
   useEffect(() => {
@@ -290,13 +325,18 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
     const update = () => {
       const r = el.getBoundingClientRect()
       const left = Math.max(0, r.left)
-      setFloat(el.scrollWidth > el.clientWidth + 1 && r.top < window.innerHeight && r.bottom > window.innerHeight + 4)
+      const show = el.scrollWidth > el.clientWidth + 1 && r.top < window.innerHeight && r.bottom > window.innerHeight + 4
+      setFloat(show)
       if (track.current) track.current.style.width = `${el.scrollWidth}px`
       if (bar.current) {
         bar.current.style.left = `${left}px`
         bar.current.style.width = `${Math.min(r.width, window.innerWidth - left)}px`
-        bar.current.scrollLeft = el.scrollLeft
+        // Sync only when the bar appears — the capture-phase window scroll
+        // listener fires before the bar's own scroll handler, so resetting
+        // here would rewind every drag back to the table's old position.
+        if (show && !wasFloat.current) bar.current.scrollLeft = el.scrollLeft
       }
+      wasFloat.current = show
     }
     update()
     const ro = new ResizeObserver(update)

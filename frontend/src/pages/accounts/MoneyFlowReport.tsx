@@ -5,7 +5,7 @@ import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, money, sum, useRange, type Hue,
+  downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -25,7 +25,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -41,8 +41,8 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
     const stays = live.filter((b) => overlaps(b.start, b.end))
     /** Guest receipts inside the period — the actual money coming in. */
-    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(p.created_at))
-      .sort((a, b) => a.p.created_at.localeCompare(b.p.created_at))
+    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(payTime(p)))
+      .sort((a, b) => payTime(a.p).localeCompare(payTime(b.p)))
     const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     /** Branch spending inside the period. */
     const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
@@ -190,7 +190,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('')
     lines.push('SALES')
     lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
-    report.payments.forEach(({ b, p }) => lines.push([p.created_at, b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
+    report.payments.forEach(({ b, p }) => lines.push([payTime(p), b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
     lines.push(`Booking deposits (unallocated),${report.deposits.toFixed(2)}`)
     lines.push('')
     lines.push('EXPENSES')
@@ -213,7 +213,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload() }} /></Panel>

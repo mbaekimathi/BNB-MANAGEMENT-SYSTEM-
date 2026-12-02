@@ -37,7 +37,16 @@ class Attendance(models.Model):
 
     def clean(self):
         if self.clock_in and self.clock_out and self.clock_out < self.clock_in:
-            raise ValidationError({"clock_out": "Clock-out can't be before clock-in."})
+            settings_obj = getattr(self.employee.branch, "settings", None)
+            overnight_shift = bool(
+                settings_obj
+                and self.employee.role in (settings_obj.shift_roles or [])
+                and settings_obj.shift_clock_in
+                and settings_obj.shift_clock_out
+                and settings_obj.shift_clock_out <= settings_obj.shift_clock_in
+            )
+            if not overnight_shift:
+                raise ValidationError({"clock_out": "Clock-out can't be before clock-in."})
 
 
 class LeaveRequest(models.Model):

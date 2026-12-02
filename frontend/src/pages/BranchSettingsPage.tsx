@@ -400,36 +400,67 @@ function DraftsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSa
   )
 }
 
-/** Branch hours and the guest check-in / check-out window. */
+/** Branch hours, the guest check-in / check-out window, and staff shifts. */
 function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSaved: (p: BranchProfile) => void }) {
   const p = usePanelSave(onSaved, 'Branch times saved.')
   const toHM = (v: string | null) => (v ?? '').slice(0, 5)
   const [form, setForm] = useState({
     opens_at: toHM(profile.opens_at), closes_at: toHM(profile.closes_at),
     checkin_from: toHM(profile.checkin_from), checkout_by: toHM(profile.checkout_by),
+    shift_clock_in: toHM(profile.shift_clock_in), shift_clock_out: toHM(profile.shift_clock_out),
+    reports_by_session: profile.reports_by_session,
   })
+  const [shiftRoles, setShiftRoles] = useState<Role[]>(profile.shift_roles ?? [])
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const toggleRole = (role: Role) => (v: boolean) =>
+    setShiftRoles((roles) => (v ? [...new Set([...roles, role])] : roles.filter((r) => r !== role)))
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     const changes: BranchProfileEdit = {}
-    for (const k of Object.keys(form) as (keyof typeof form)[]) if (form[k] !== toHM(profile[k])) changes[k] = form[k] || null
+    for (const k of Object.keys(form) as (keyof typeof form)[]) {
+      const current = k === 'reports_by_session' ? profile[k] : toHM(profile[k] as string | null)
+      if (form[k] !== current) (changes as Record<string, unknown>)[k] = k === 'reports_by_session' ? form[k] : form[k] || null
+    }
+    if (JSON.stringify([...shiftRoles].sort()) !== JSON.stringify([...(profile.shift_roles ?? [])].sort())) changes.shift_roles = shiftRoles
     if (!Object.keys(changes).length) return p.setFlash({ text: 'Nothing changed.', bad: false })
     await p.save(changes)
   }
 
   return (
     <Panel t={t}>
-      <form onSubmit={submit} className="space-y-5">
-        <SectionTitle t={t} icon={Clock} title="Branch time" text="When the branch opens and the window guests can check in and out." />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Input t={t} label="Opening time" type="time" value={form.opens_at} onChange={set('opens_at')} error={p.errors.opens_at} />
-          <Input t={t} label="Closing time" type="time" value={form.closes_at} onChange={set('closes_at')} error={p.errors.closes_at} />
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Input t={t} label="Guest check-in from" type="time" value={form.checkin_from} onChange={set('checkin_from')} error={p.errors.checkin_from} />
-          <Input t={t} label="Guest check-out by" type="time" value={form.checkout_by} onChange={set('checkout_by')} error={p.errors.checkout_by} />
-        </div>
+      <form onSubmit={submit} className="space-y-6">
+        <section className="space-y-5">
+          <SectionTitle t={t} icon={Clock} title="Branch time" text="When the branch opens and the window guests can check in and out." />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input t={t} label="Opening time" type="time" value={form.opens_at} onChange={set('opens_at')} error={p.errors.opens_at} />
+            <Input t={t} label="Closing time" type="time" value={form.closes_at} onChange={set('closes_at')} error={p.errors.closes_at} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input t={t} label="Guest check-in from" type="time" value={form.checkin_from} onChange={set('checkin_from')} error={p.errors.checkin_from} />
+            <Input t={t} label="Guest check-out by" type="time" value={form.checkout_by} onChange={set('checkout_by')} error={p.errors.checkout_by} />
+          </div>
+        </section>
+        <section className={`space-y-4 border-t pt-5 ${t.sidebarDivider}`}>
+          <SectionTitle t={t} icon={Clock} title="Staff shift" text="The expected clock-in and clock-out times, and the roles they apply to." />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Input t={t} label="Shift clock-in" type="time" value={form.shift_clock_in} onChange={set('shift_clock_in')} error={p.errors.shift_clock_in} />
+            <Input t={t} label="Shift clock-out" type="time" value={form.shift_clock_out} onChange={set('shift_clock_out')} error={p.errors.shift_clock_out} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {BRANCH_ROLES.map((role) => (
+              <Toggle
+                key={role} t={t} on={shiftRoles.includes(role)} onChange={toggleRole(role)}
+                label={ROLE_LABELS[role]} hint="Shift tracking applies to this role."
+              />
+            ))}
+          </div>
+          <Toggle
+            t={t} on={form.reports_by_session} onChange={(v) => setForm((f) => ({ ...f, reports_by_session: v }))}
+            label="Reports by shift session" hint="Reports use shift clock-in to clock-out instead of midnight to midnight."
+          />
+          {p.errors.reports_by_session && <p className="text-xs text-rose-500">{p.errors.reports_by_session}</p>}
+        </section>
         <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save times" />
       </form>
     </Panel>

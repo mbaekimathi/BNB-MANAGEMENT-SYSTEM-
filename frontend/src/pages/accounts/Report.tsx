@@ -5,7 +5,7 @@ import { bnb, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtD, fmtDT, initials, money, sum, useRange,
+  downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -18,7 +18,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -40,7 +40,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       .sort((a, b) => (a.room_name ?? '').localeCompare(b.room_name ?? '', undefined, { numeric: true }) || a.start.localeCompare(b.start))
     /** Ledger rows — per-stay money split by payment channel, range-filtered. */
     const rows = stays.map((b) => {
-      const pays = (b.payments ?? []).filter((p) => inRange(p.created_at))
+      const pays = (b.payments ?? []).filter((p) => inRange(payTime(p)))
       const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
       const cash = by('cash')
       const mpesa = by('mpesa')
@@ -56,7 +56,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         receipts: pays.map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
-    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(p.created_at))
+    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(payTime(p)))
     const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
     const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at))
     /** Till sessions overlapping the period — the "shifts" on the paper form. */
@@ -174,7 +174,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>

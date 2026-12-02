@@ -1,11 +1,13 @@
 import { Award, Banknote, Gift, Hourglass, Search, TrendingUp, Wallet } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
 import { bnb, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import type { WorkspaceTheme } from '../../lib/workspaces'
 import {
   GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useRange,
+  downloadCsv, esc, fmtDT, initials, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -57,7 +59,7 @@ export default function ReferralReport(props: AccountPageProps) {
 }
 
 function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange } = useReportRange(me, branch)
   // The report only reads rows created inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -65,6 +67,10 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const [q, setQ] = useState('')
   const [qScope, setQScope] = useState<SearchScope>('all')
   const [status, setStatus] = useState('')
+  /** ?highlight=<referral id> — a deep link (e.g. from the client report) scrolls
+   *  to that voucher's row and rings it. */
+  const [params] = useSearchParams()
+  const highlight = Number(params.get('highlight'))
 
   const report = useMemo(() => {
     const rows = (referrals.data ?? [])
@@ -111,7 +117,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Referral summary report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {referrals.error ? (
         <Panel t={t}><ErrorNote t={t} message={referrals.error} onRetry={referrals.reload} /></Panel>
@@ -207,53 +213,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </thead>
                   <tbody>
                     {report.rows.map((r, i) => (
-                      <tr key={r.id} className="odd:bg-slate-50/70 hover:bg-fuchsia-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
-                        <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                        <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>
-                          {r.voucher_code}
-                          <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>Booking #{r.booking}</span>
-                        </td>
-                        <td className={TD}>
-                          <span className="flex items-center gap-2">
-                            <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
-                              {initials(r.referrer_name)}
-                            </span>
-                            <span>
-                              <span className="block text-xs font-medium">{r.referrer_name}</span>
-                              <span className={t.muted}>{r.referrer_phone}</span>
-                            </span>
-                          </span>
-                        </td>
-                        <td className={TD}>
-                          <span className="block font-medium">{r.guest_name}</span>
-                          <span className={t.muted}>{r.guest_phone ? `${r.guest_phone} · ` : ''}{r.booking_status_label}</span>
-                        </td>
-                        <td className={`${TD} font-medium`}>{r.room_name ?? '—'}</td>
-                        <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.created_at)}</td>
-                        <td className={`${TD} text-right font-medium ${TXT.teal}`}>{formatMoney(r.billed)}</td>
-                        <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>
-                          {formatMoney(r.paid)}
-                          {Number(r.billed) - Number(r.paid) > 0 && (
-                            <span className={`block text-[10px] font-normal ${t.muted}`}>bal {formatMoney(Number(r.billed) - Number(r.paid))}</span>
-                          )}
-                        </td>
-                        <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>{formatMoney(r.commission)}</td>
-                        <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>
-                          {formatMoney(r.matured)}
-                          <span className={`block text-[10px] font-normal ${t.muted}`}>{Number(r.days_matured)} of {r.days_total} days</span>
-                        </td>
-                        <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid_out)}</td>
-                        <td className={`${TD} text-right font-semibold ${TXT.amber}`}>{formatMoney(outstanding(r))}</td>
-                        <td className={TD}><Pill tone={MATURITY_TONE[r.maturity] ?? 'slate'}>{r.maturity_label}</Pill></td>
-                        <td className={`${TD} whitespace-nowrap`}>
-                          {r.redeemed_at ? (
-                            <>
-                              <span className={`block font-medium ${TXT.emerald}`}>{fmtDT(r.redeemed_at)}</span>
-                              <span className={t.muted}>{r.redeemed_by_name ?? ''}</span>
-                            </>
-                          ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
-                        </td>
-                      </tr>
+                      <ReferralRow key={r.id} t={t} r={r} i={i} highlight={r.id === highlight} />
                     ))}
                   </tbody>
                   <tfoot>
@@ -275,5 +235,67 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         </>
       )}
     </>
+  )
+}
+
+/** One voucher row — `highlight` rings the row and scrolls it into view (deep link target). */
+function ReferralRow({ t, r, i, highlight }: { t: WorkspaceTheme; r: Referral; i: number; highlight?: boolean }) {
+  const rowRef = useRef<HTMLTableRowElement>(null)
+  useEffect(() => {
+    if (highlight) rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [highlight])
+  return (
+    <tr
+      ref={rowRef}
+      className={`odd:bg-slate-50/70 hover:bg-fuchsia-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04] ${
+        highlight ? 'bg-fuchsia-500/[0.08] outline-2 -outline-offset-2 outline-fuchsia-400/60 dark:bg-fuchsia-400/10' : ''
+      }`}
+    >
+      <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+      <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>
+        {r.voucher_code}
+        <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>Booking #{r.booking}</span>
+      </td>
+      <td className={TD}>
+        <span className="flex items-center gap-2">
+          <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
+            {initials(r.referrer_name)}
+          </span>
+          <span>
+            <span className="block text-xs font-medium">{r.referrer_name}</span>
+            <span className={t.muted}>{r.referrer_phone}</span>
+          </span>
+        </span>
+      </td>
+      <td className={TD}>
+        <span className="block font-medium">{r.guest_name}</span>
+        <span className={t.muted}>{r.guest_phone ? `${r.guest_phone} · ` : ''}{r.booking_status_label}</span>
+      </td>
+      <td className={`${TD} font-medium`}>{r.room_name ?? '—'}</td>
+      <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.created_at)}</td>
+      <td className={`${TD} text-right font-medium ${TXT.teal}`}>{formatMoney(r.billed)}</td>
+      <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>
+        {formatMoney(r.paid)}
+        {Number(r.billed) - Number(r.paid) > 0 && (
+          <span className={`block text-[10px] font-normal ${t.muted}`}>bal {formatMoney(Number(r.billed) - Number(r.paid))}</span>
+        )}
+      </td>
+      <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>{formatMoney(r.commission)}</td>
+      <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>
+        {formatMoney(r.matured)}
+        <span className={`block text-[10px] font-normal ${t.muted}`}>{Number(r.days_matured)} of {r.days_total} days</span>
+      </td>
+      <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid_out)}</td>
+      <td className={`${TD} text-right font-semibold ${TXT.amber}`}>{formatMoney(outstanding(r))}</td>
+      <td className={TD}><Pill tone={MATURITY_TONE[r.maturity] ?? 'slate'}>{r.maturity_label}</Pill></td>
+      <td className={`${TD} whitespace-nowrap`}>
+        {r.redeemed_at ? (
+          <>
+            <span className={`block font-medium ${TXT.emerald}`}>{fmtDT(r.redeemed_at)}</span>
+            <span className={t.muted}>{r.redeemed_by_name ?? ''}</span>
+          </>
+        ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
+      </td>
+    </tr>
   )
 }

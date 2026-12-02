@@ -72,6 +72,11 @@ export interface BranchProfile {
   closes_at: string | null
   checkin_from: string | null
   checkout_by: string | null
+  // Staff shift — expected clock-in/out and affected branch roles
+  shift_clock_in: string | null
+  shift_clock_out: string | null
+  shift_roles: Role[]
+  reports_by_session: boolean
   // Appearance — workspace theme name per staff role
   role_themes: Partial<Record<Role, string>>
   updated_at: string
@@ -1482,8 +1487,9 @@ export const bnb = {
   checkBranchCode: (code: string) =>
     api.get<{ code: string; available: boolean }>('/bnb/branches/code-check/', { params: { code } }).then((r) => r.data),
 
-  /** The caller's own branch profile — details, payments and guest messaging. */
-  myBranch: () => api.get<BranchProfile>('/bnb/my-branch/').then((r) => r.data),
+  /** The caller's own branch profile — details, payments and guest messaging.
+   *  Admin/IT Support pass `branch` to read another branch's settings. */
+  myBranch: (params: { branch?: number } = {}) => api.get<BranchProfile>('/bnb/my-branch/', { params }).then((r) => r.data),
   /** `photo`: a File replaces the picture, `null` removes it, `undefined` keeps it. */
   updateMyBranch: (data: BranchProfileEdit, photo?: File | null) => {
     if (photo instanceof File) {

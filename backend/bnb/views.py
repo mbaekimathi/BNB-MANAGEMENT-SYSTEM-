@@ -329,7 +329,7 @@ class BookingViewSet(
                 return Q(**bounds)
 
             touched = (
-                dt_window("created_at") | dt_window("payments__created_at")
+                dt_window("created_at") | dt_window("payments__created_at") | dt_window("payments__paid_at")
                 | dt_window("extra_packages__created_at") | dt_window("vouchers__created_at")
             )
             overlap = Q(end__gt=act_from) if act_from else Q()

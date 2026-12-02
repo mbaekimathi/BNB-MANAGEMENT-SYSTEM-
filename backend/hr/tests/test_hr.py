@@ -1,10 +1,10 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from bnb.models import Branch
+from bnb.models import Branch, BranchSettings
 from hr.models import Attendance, LeaveRequest, PayrollEntry
 
 
@@ -135,6 +135,47 @@ class HRApiTests(APITestCase):
         self.client.force_authenticate(self.emp)
         self.assertEqual(self.client.post("/api/hr/my-attendance/", {"action": "check-out"}).status_code, 400)
         self.assertEqual(self.client.post("/api/hr/my-attendance/", {"action": "nope"}).status_code, 400)
+
+    def test_my_attendance_reports_overdue_shift(self):
+        branch = Branch.objects.create(
+            name="Branch 901901", phone="0700000000", email="branch901901@x.test",
+            location="Test town", code="901901", password="x",
+        )
+        self.emp.branch = branch
+        self.emp.save(update_fields=["branch"])
+        now = timezone.localtime()
+        end = now.time().replace(microsecond=0)
+        start = (now - timedelta(hours=1)).time() if now.hour else end.replace(hour=0, minute=0, second=0)
+        BranchSettings.objects.create(
+            branch=branch, shift_clock_in=start, shift_clock_out=end,
+            shift_roles=[User.Role.BRANCH_EMPLOYEE],
+        )
+        Attendance.objects.create(
+            employee=self.emp, date=timezone.localdate(), status=Attendance.Status.PRESENT,
+            clock_in=start, recorded_by=self.emp,
+        )
+        self.client.force_authenticate(self.emp)
+        r = self.client.get("/api/hr/my-attendance/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.json()["shift"]["applies"])
+        self.assertTrue(r.json()["shift"]["overdue"])
+
+    def test_overnight_shift_allows_next_day_clock_out_time(self):
+        branch = Branch.objects.create(
+            name="Branch 902902", phone="0700000000", email="branch902902@x.test",
+            location="Test town", code="902902", password="x",
+        )
+        self.emp.branch = branch
+        self.emp.save(update_fields=["branch"])
+        BranchSettings.objects.create(
+            branch=branch, shift_clock_in="22:00", shift_clock_out="02:00",
+            shift_roles=[User.Role.BRANCH_EMPLOYEE],
+        )
+        record = Attendance(
+            employee=self.emp, date=timezone.localdate(), status=Attendance.Status.PRESENT,
+            clock_in="23:00", clock_out="01:00",
+        )
+        record.full_clean()
 
     def test_payroll_month_and_pay(self):
         period = timezone.localdate().replace(day=1)

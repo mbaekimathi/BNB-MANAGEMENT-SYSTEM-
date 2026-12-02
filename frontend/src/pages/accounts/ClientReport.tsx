@@ -1,11 +1,13 @@
 import { BedDouble, Search, TrendingUp, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
+import { Link } from 'react-router-dom'
+import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import { isBranchRole, rolePath } from '../../lib/roles'
 import {
-  GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtD, initials, sum, useRange,
+  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  downloadCsv, esc, fmtD, initials, payTime, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -36,7 +38,7 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange, overlaps } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, inRange, overlaps } = useReportRange(me, branch)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
 
@@ -66,7 +68,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const packs = c.bookings.flatMap((b) => (b.packages ?? []).filter((p) => inRange(p.created_at)))
         const earned = earnedBy(c)
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) +
-          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => inRange(p.created_at)).map((p) => Number(p.amount))))
+          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => inRange(payTime(p))).map((p) => Number(p.amount))))
         const billed = sum(stays.map((b) => Number(b.bill)))
         /** Referrals attached to this client's stays — who sent them. */
         const referredBy = stays.map((b) => b.referral).filter((r): r is NonNullable<typeof r> => r != null)
@@ -77,6 +79,8 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           email: c.email,
           stays: stays.length,
           nights: sum(stays.map((b) => b.nights)),
+          /** Each stay's agreed nightly rate in the period — deduped. */
+          rates: [...new Set(stays.map((b) => Number(b.nightly)))],
           billed,
           paid,
           /** Paid ahead of the nights slept — money held for the client. */
@@ -112,6 +116,14 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings.data, referrals.data, fromD, toD, q, status])
 
+  /** A referral name deep-links to the referral list — branch staff land on the
+   *  live vouchers page, company roles on the referral report. `?highlight`
+   *  scrolls to and rings that voucher's row. */
+  const refDest = (id: number) =>
+    isBranchRole(me.role)
+      ? `${rolePath(me.role)}/referrals?highlight=${id}`
+      : `${rolePath(me.role)}/reports/referrals?highlight=${id}`
+
   const filtering = Boolean(q.trim() || status)
 
   const ready = Boolean(bookings.data && referrals.data)
@@ -121,27 +133,27 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Client summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Client,Phone,Email,Stays,Nights,Billed,Paid,Advance,Credit,Referral details,Credit vouchers,Extra packages')
+    lines.push('No,Client,Phone,Email,Stays,Nights,Rate,Billed,Paid,Advance,Credit,Referrals,Credit vouchers,Extra packages')
     report.rows.forEach((r, i) => {
       lines.push([
-        i + 1, r.name, r.phone, r.email, r.stays, r.nights, r.billed.toFixed(2), r.paid.toFixed(2),
+        i + 1, r.name, r.phone, r.email, r.stays, r.nights, r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.paid.toFixed(2),
         r.advance.toFixed(2), r.credit.toFixed(2),
         [
-          ...r.referredBy.map((v) => `by ${v.referrer_name} (${v.voucher_code} ${v.commission})`),
-          ...r.earned.map((v) => `${v.voucher_code} -> ${v.guest_name}`),
+          ...r.referredBy.map((v) => v.referrer_name),
+          ...r.earned.map((v) => v.guest_name),
         ].join(' '),
         r.creditV.map((v) => `${v.code} (${v.amount})`).join(' '),
         r.packs.map((p) => `${p.name} (${p.amount})`).join(' '),
       ].map(esc).join(','))
     })
-    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.rows.reduce((s, r) => s + r.nights, 0),
+    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.rows.reduce((s, r) => s + r.nights, 0), '',
       report.billed.toFixed(2), report.paid.toFixed(2), report.advance.toFixed(2), report.credit.toFixed(2), '', '', ''].map(esc).join(','))
     downloadCsv(`client-report-${fromD}-to-${toD}.csv`, lines)
   }
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); referrals.reload() }} /></Panel>
@@ -211,9 +223,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} ${t.muted}`}>Client</th>
                       <th className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th className={`${TH} text-right ${t.muted}`}>Nights</th>
+                      <th className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th className={`${TH} text-right ${TXT.teal}`}>Billed</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
-                      <th className={`${TH} text-right ${TXT.rose}`}>Balance</th>
+                      <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
+                      <th className={`${TH} text-right ${TXT.violet}`}>Advance</th>
                       <th className={`${TH} ${TXT.fuchsia}`}>Referral</th>
                       <th className={`${TH} ${TXT.amber}`}>Extras</th>
                     </tr>
@@ -235,37 +249,43 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         </td>
                         <td className={`${TD} text-right`}>{r.stays}</td>
                         <td className={`${TD} text-right`}>{r.nights}</td>
+                        <td className={`${TD} text-right`}>
+                          {r.rates.length
+                            ? r.rates.map((n) => <span key={n} className={`block font-semibold ${TXT.slate}`}>{formatMoney(n)}</span>)
+                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                        </td>
                         <td className={`${TD} text-right font-semibold ${TXT.teal}`}>{formatMoney(r.billed)}</td>
                         <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid)}</td>
                         <td className={`${TD} text-right`}>
-                          {r.credit ? (
-                            <>
-                              <span className={`font-semibold ${TXT.rose}`}>{formatMoney(r.credit)}</span>
-                              <span className={`block text-[10px] font-normal ${t.muted}`}>owed</span>
-                            </>
-                          ) : r.advance ? (
-                            <>
-                              <span className={`font-semibold ${TXT.violet}`}>{formatMoney(r.advance)}</span>
-                              <span className={`block text-[10px] font-normal ${t.muted}`}>held</span>
-                            </>
-                          ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                          {r.credit
+                            ? <span className={`font-semibold ${TXT.rose}`}>{formatMoney(r.credit)}</span>
+                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                        </td>
+                        <td className={`${TD} text-right`}>
+                          {r.advance
+                            ? <span className={`font-semibold ${TXT.violet}`}>{formatMoney(r.advance)}</span>
+                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                         <td className={TD}>
                           {r.referredBy.length || r.earned.length ? (
                             <>
                               {r.referredBy.map((v) => (
-                                <span key={`by${v.id}`} className="mb-0.5 flex items-center gap-1.5 whitespace-nowrap">
-                                  <span className={`font-medium ${TXT.fuchsia}`}>by {v.referrer_name}</span>
-                                  <span className={`font-mono ${t.muted}`}>{v.voucher_code} · {formatMoney(v.commission)}</span>
-                                  <Pill tone={v.redeemed_at ? 'green' : MATURITY_TONE[v.maturity] ?? 'slate'}>{v.redeemed_at ? 'Redeemed' : v.maturity_label}</Pill>
-                                </span>
+                                <Link
+                                  key={`by${v.id}`} to={refDest(v.id)}
+                                  title={`Open ${v.referrer_name}'s voucher ${v.voucher_code}`}
+                                  className={`block whitespace-nowrap font-medium underline-offset-2 hover:underline ${TXT.fuchsia}`}
+                                >
+                                  {v.referrer_name}
+                                </Link>
                               ))}
                               {r.earned.map((v) => (
-                                <span key={v.id} className="mb-0.5 flex items-center gap-1.5 whitespace-nowrap">
-                                  <span className={`font-mono font-semibold ${TXT.fuchsia}`}>{v.voucher_code}</span>
-                                  <span className={t.muted}>→ {v.guest_name}</span>
-                                  <Pill tone={v.redeemed_at ? 'green' : MATURITY_TONE[v.maturity] ?? 'slate'}>{v.redeemed_at ? 'Redeemed' : v.maturity_label}</Pill>
-                                </span>
+                                <Link
+                                  key={v.id} to={refDest(v.id)}
+                                  title={`Open ${v.guest_name}'s voucher ${v.voucher_code}`}
+                                  className={`block whitespace-nowrap font-medium underline-offset-2 hover:underline ${TXT.fuchsia}`}
+                                >
+                                  {v.guest_name}
+                                </Link>
                               ))}
                             </>
                           ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
@@ -296,12 +316,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {report.rows.length} {report.rows.length === 1 ? 'client' : 'clients'}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.stays, 0)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.nights, 0)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>
-                        {report.credit ? <span className={`block ${TXT.rose}`}>{formatMoney(report.credit)} owed</span> : null}
-                        {report.advance ? <span className={`block text-[10px] ${TXT.violet}`}>{formatMoney(report.advance)} held</span> : null}
-                      </td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(report.credit)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(report.advance)}</td>
                       <td className="px-2 py-2.5" colSpan={2}></td>
                     </tr>
                   </tfoot>

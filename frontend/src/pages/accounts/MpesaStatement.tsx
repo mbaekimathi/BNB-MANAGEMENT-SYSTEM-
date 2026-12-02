@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useRange,
+  downloadCsv, esc, fmtDT, initials, payTime, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -47,9 +47,9 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
   const rows: Row[] = []
   for (const b of bookings)
     for (const p of b.payments ?? []) {
-      if (p.method !== 'mpesa' || !inRange(p.created_at)) continue
+      if (p.method !== 'mpesa' || !inRange(payTime(p))) continue
       rows.push({
-        key: p.id, booking: b.id, when: p.paid_at ?? p.created_at, guest: b.guest_name, payer: p.payer,
+        key: p.id, booking: b.id, when: payTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', receipt: p.receipt_number || '—', reference: p.reference || '—',
         statusLabel: b.status_label, amount: Number(p.amount),
       })
@@ -59,7 +59,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -112,7 +112,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

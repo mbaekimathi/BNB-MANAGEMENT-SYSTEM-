@@ -5,7 +5,7 @@ import { bnb, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, money, sum, useRange,
+  downloadCsv, esc, money, payTime, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -20,7 +20,7 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange, overlaps } = useRange()
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
   // Bookings stay unbounded — the referral→room map covers payouts landing on
   // stays outside the period. Expenses are period-bounded server-side.
   const fromISO = from.toISOString()
@@ -50,7 +50,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const rows = (rooms.data ?? [])
       .map((room) => {
         const stays = live.filter((b) => b.room === room.id && overlaps(b.start, b.end))
-        const pays = stays.flatMap((b) => (b.payments ?? []).filter((p) => inRange(p.created_at)))
+        const pays = stays.flatMap((b) => (b.payments ?? []).filter((p) => inRange(payTime(p))))
         const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
         const billed = sum(stays.map((b) => Number(b.bill)))
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) + sum(pays.map((p) => Number(p.amount)))
@@ -127,7 +127,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room summary report" me={me} item={item} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room summary report" me={me} item={item} sessionLabel={sessionLabel} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>
