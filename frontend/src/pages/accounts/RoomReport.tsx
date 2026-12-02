@@ -123,16 +123,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Advance,Advance used,Collected,Referred by,Commission,Commission due,Revenue,Credit')
+    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Advance,Advance used,Collected,Referred by,Commission,Commission due,Revenue,Credit')
     report.rows.forEach((r, i) => {
       lines.push([
-        i + 1, r.room.name, r.room.type_label, r.room.status_label, r.nights,
+        i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
         r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.advance.toFixed(2), r.used.toFixed(2), r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
         r.revenue.toFixed(2), r.credit.toFixed(2),
       ].map(esc).join(','))
     })
-    lines.push(['Total', '', '', '', report.nights, sum(report.rows.map((r) => sum(r.rates))).toFixed(2),
+    lines.push(['Total', '', '', '', sum(report.rows.map((r) => r.stays)), report.nights, sum(report.rows.map((r) => sum(r.rates))).toFixed(2),
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
       sum(report.rows.map((r) => r.advance)).toFixed(2), sum(report.rows.map((r) => r.used)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
@@ -173,13 +173,14 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <div className="p-5"><Empty t={t} icon={DoorOpen} title="No rooms registered" text="Rooms appear here once the manager registers them." /></div>
             ) : (
               <ListTable>
-                <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
+                <table className="rtable w-full min-w-[70rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
                       <th className={`${TH} ${t.muted}`}>Room</th>
                       <th className={`${TH} ${t.muted}`}>Type</th>
                       <th className={`${TH} ${t.muted}`}>Status</th>
+                      <th className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th className={`${TH} text-right ${t.muted}`}>Nights</th>
                       <th className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th className={`${TH} text-right ${TXT.teal}`}>Billed</th>
@@ -206,6 +207,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         </td>
                         <td className={`${TD} font-medium`}>{r.room.type_label}</td>
                         <td className={TD}><Pill tone={ROOM_TONE[r.room.status] ?? 'slate'}>{r.room.status_label}</Pill></td>
+                        <td className={`${TD} text-right`}>{r.stays || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>{r.nights || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>
                           {r.rates.length
@@ -241,6 +243,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{sum(report.rows.map((r) => r.stays))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.nights}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}>{formatMoney(sum(report.rows.map((r) => sum(r.rates))))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
