@@ -1,13 +1,11 @@
 import { BedDouble, Search, TrendingUp, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
-import { isBranchRole, rolePath } from '../../lib/roles'
 import {
-  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtD, initials, payTime, sum, useReportRange,
+  CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtD, initials, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -38,7 +36,10 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
 
@@ -115,14 +116,6 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings.data, referrals.data, fromD, toD, q, status])
-
-  /** A referral name deep-links to the referral list — branch staff land on the
-   *  live vouchers page, company roles on the referral report. `?highlight`
-   *  scrolls to and rings that voucher's row. */
-  const refDest = (id: number) =>
-    isBranchRole(me.role)
-      ? `${rolePath(me.role)}/referrals?highlight=${id}`
-      : `${rolePath(me.role)}/reports/referrals?highlight=${id}`
 
   const filtering = Boolean(q.trim() || status)
 
@@ -242,7 +235,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                               {initials(r.name)}
                             </span>
                             <span>
-                              <span className="block text-xs font-medium">{r.name}</span>
+                              <CellLink to={clientDest(me, r.key)} title="Open client portal" className="block text-xs font-medium">{r.name}</CellLink>
                               <span className={t.muted}>{r.phone || r.email || '—'}</span>
                             </span>
                           </span>
@@ -270,22 +263,22 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           {r.referredBy.length || r.earned.length ? (
                             <>
                               {r.referredBy.map((v) => (
-                                <Link
-                                  key={`by${v.id}`} to={refDest(v.id)}
+                                <CellLink
+                                  key={`by${v.id}`} to={referralDest(me, v.id)}
                                   title={`Open ${v.referrer_name}'s voucher ${v.voucher_code}`}
-                                  className={`block whitespace-nowrap font-medium underline-offset-2 hover:underline ${TXT.fuchsia}`}
+                                  className={`block whitespace-nowrap font-medium ${TXT.fuchsia}`}
                                 >
                                   {v.referrer_name}
-                                </Link>
+                                </CellLink>
                               ))}
                               {r.earned.map((v) => (
-                                <Link
-                                  key={v.id} to={refDest(v.id)}
+                                <CellLink
+                                  key={v.id} to={referralDest(me, v.id)}
                                   title={`Open ${v.guest_name}'s voucher ${v.voucher_code}`}
-                                  className={`block whitespace-nowrap font-medium underline-offset-2 hover:underline ${TXT.fuchsia}`}
+                                  className={`block whitespace-nowrap font-medium ${TXT.fuchsia}`}
                                 >
                                   {v.guest_name}
-                                </Link>
+                                </CellLink>
                               ))}
                             </>
                           ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
@@ -327,6 +320,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </table>
               </TableScroll>
             )}
+            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
           </SheetFrame>
         </>
       )}

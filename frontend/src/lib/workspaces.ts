@@ -63,6 +63,9 @@ export interface NavItem {
   /** On a module's sub-page this label becomes the sidebar's only link —
    *  it appends `?register` so the page can open its register view/popup. */
   register?: string
+  /** Stays in `nav` for route resolution but is not rendered as a link —
+   *  the brand mark still lands on it (dashboard). */
+  hidden?: boolean
 }
 
 /**
@@ -146,6 +149,30 @@ const tillInOut: NavItem = {
   ],
 }
 
+/** Accounts module children — receptionist and branch manager share the set. */
+const ACCOUNTS_CHILDREN: NavItem[] = [
+  { slug: '', label: 'Income records', short: 'Income', icon: TrendingUp, description: 'Room revenue, deposits and advance payments — filled automatically from bookings.' },
+  { slug: 'expenses', label: 'Expense', short: 'Expenses', icon: Banknote, description: 'Branch spending records — category, expense name, amount, who it went to and payment status.', register: 'Register expense' },
+  { slug: 'stock', label: 'Stock', short: 'Stock', icon: ShoppingCart, description: 'Stock bought from suppliers — supplier details, item, buying price and payment status.', register: 'Buy stock' },
+  { slug: 'counter', label: 'Counter', short: 'Counter', icon: Calculator, description: 'Open and close the till, register drawings and review till reports.' },
+  { slug: 'drawings', label: 'Drawings', short: 'Drawings', icon: ArrowDownToLine, description: 'Money drawn from the till — cash, M-Pesa or Visa card.', register: 'Register drawing' },
+  { slug: 'commissions', label: 'Commissions & gifts', short: 'Gifts', icon: Gift, description: 'Referral gift vouchers and commissions — generated automatically.' },
+]
+
+/** Reports module children — admin, receptionist and branch manager share the set. */
+const REPORT_CHILDREN: NavItem[] = [
+  { slug: '', label: 'General money flow report', short: 'Money flow', icon: ArrowLeftRight, description: 'Sales and expenses across all channels — the net position for any period.' },
+  { slug: 'cash', label: 'Cash summary report', short: 'Cash report', icon: FileBarChart, description: 'Shift cash summary — room ledger plus M-Pesa, cash and Visa summaries.' },
+  { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-room stays, nights and revenue for any period.' },
+  { slug: 'clients', label: 'Client summary report', short: 'Client report', icon: Users, description: 'Per-client stays, spend, vouchers and extra packages.' },
+  { slug: 'referrals', label: 'Referral summary report', short: 'Referral report', icon: Gift, description: 'Gift vouchers earned, matured and redeemed.' },
+  { slug: 'packages', label: 'Extra packages report', short: 'Package report', icon: PackageSearch, description: 'Extra package sales by item, guest and period.' },
+  { slug: 'prepayments', label: 'Advances report', short: 'Advances', icon: Wallet, description: 'Advance money collected on reservations — prepaid amounts, deposits and overpayments, by guest and method.' },
+  { slug: 'credit', label: 'Credit payments report', short: 'Credit', icon: CreditCard, description: 'Clients checked out with a balance still due — outstanding credit by client and stay.' },
+  { slug: 'mpesa-statement', label: 'M-Pesa statement', short: 'M-Pesa', icon: Banknote, description: 'All revenue collected on M-Pesa — every payment and its transaction reference, per client.' },
+  { slug: 'kra-statement', label: 'KRA statement', short: 'KRA', icon: Receipt, description: 'Clients registered with KRA tax reference details — every booking carrying a tax reference.' },
+]
+
 /** Synthetic nav item for the profile page reached from the header user menu. */
 export const PROFILE_ITEM: NavItem = {
   slug: 'profile',
@@ -227,18 +254,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
       },
       {
         slug: 'reports', label: 'Reports', short: 'Reports', icon: BarChart3, description: 'Money flow, cash, room, client, referral and package reports — all branches or one.',
-        children: [
-          { slug: '', label: 'General money flow report', short: 'Money flow', icon: ArrowLeftRight, description: 'Sales and expenses across all channels — the company net position for any period.' },
-          { slug: 'cash', label: 'Cash summary report', short: 'Cash report', icon: FileBarChart, description: 'Shift cash summary — room ledger plus M-Pesa, cash and Visa summaries.' },
-          { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-room stays, nights and revenue for any period.' },
-          { slug: 'clients', label: 'Client summary report', short: 'Client report', icon: Users, description: 'Per-client stays, spend, vouchers and extra packages.' },
-          { slug: 'referrals', label: 'Referral summary report', short: 'Referral report', icon: Gift, description: 'Gift vouchers earned, matured and redeemed.' },
-          { slug: 'packages', label: 'Extra packages report', short: 'Package report', icon: PackageSearch, description: 'Extra package sales by item, guest and period.' },
-          { slug: 'prepayments', label: 'Advances report', short: 'Advances', icon: Wallet, description: 'Advance money collected on reservations — prepaid amounts, deposits and overpayments, by guest and method.' },
-          { slug: 'credit', label: 'Credit payments report', short: 'Credit', icon: CreditCard, description: 'Clients checked out with a balance still due — outstanding credit by client and stay.' },
-          { slug: 'mpesa-statement', label: 'M-Pesa statement', short: 'M-Pesa', icon: Banknote, description: 'All revenue collected on M-Pesa — every payment and its transaction reference, per client.' },
-          { slug: 'kra-statement', label: 'KRA statement', short: 'KRA', icon: Receipt, description: 'Clients registered with KRA tax reference details — every booking carrying a tax reference.' },
-        ],
+        children: REPORT_CHILDREN,
       },
       {
         slug: 'company-settings', label: 'Company settings', short: 'Config', icon: Settings, description: 'Company details, taxes and system preferences.',
@@ -601,8 +617,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
       ring: 'ring-fuchsia-400/50 dark:ring-fuchsia-400/60',
     },
     nav: [
-      { ...overview('Your branch today: guests, rooms and team.'), label: 'Branch overview', short: 'Branch' },
-      clockInOut,
+      { ...overview('Your branch today: guests, rooms and team.'), label: 'Branch overview', short: 'Branch', hidden: true },
       {
         slug: 'branch-transactions', label: 'Branch transactions', short: 'Transactions', icon: Receipt, description: 'Every transaction at this branch — pick a day, period, month or year to review and edit them.',
         children: [
@@ -652,12 +667,6 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
-        slug: 'referrals', label: 'Referrals', short: 'Referrals', icon: Gift, description: 'Client referrals, voucher maturity and redemptions.',
-        children: [
-          { slug: '', label: 'Referrals & vouchers', short: 'Referrals', icon: Gift, description: 'Client referrals, voucher maturity and redemptions.' },
-        ],
-      },
-      {
         slug: 'tickets', label: 'Tickets', short: 'Tickets', icon: LifeBuoy, description: 'Register and track maintenance, housekeeping and guest tickets at this branch.',
         children: [
           { slug: '', label: 'All tickets', short: 'Tickets', icon: LifeBuoy, description: 'Track maintenance, housekeeping and guest tickets at this branch.' },
@@ -665,16 +674,18 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
-        slug: 'branch-till', label: 'Branch till', short: 'Till', icon: Calculator, description: 'Every till session at this branch — open one to read its full report.',
+        slug: 'branch-till', label: 'Till & clock in / out', short: 'Till', icon: Calculator, description: 'Clock in or out, then review every till session at this branch — open one to read its full report.',
         children: [
           { slug: '', label: 'Till sessions', short: 'Sessions', icon: Calculator, description: 'Every till session opened at this branch — open one to read its full report.' },
         ],
       },
       {
-        slug: 'branch-reports', label: 'Branch results', short: 'Results', icon: FileBarChart, description: 'Branch income and occupancy.',
-        children: [
-          { slug: '', label: 'Branch results', short: 'Results', icon: FileBarChart, description: 'Branch income and occupancy.' },
-        ],
+        slug: 'accounts', label: 'Accounts', short: 'Accounts', icon: Wallet, description: 'Income records, expenses, stock purchases, commissions and branch reports.',
+        children: ACCOUNTS_CHILDREN,
+      },
+      {
+        slug: 'reports', label: 'Branch reports', short: 'Reports', icon: BarChart3, description: 'Money flow, cash, room, client, referral and package reports.',
+        children: REPORT_CHILDREN,
       },
     ],
     accountNav: [
@@ -778,29 +789,11 @@ export const WORKSPACES: Record<Role, Workspace> = {
       },
       {
         slug: 'accounts', label: 'Accounts', short: 'Accounts', icon: Wallet, description: 'Income records, expenses, stock purchases, commissions and branch reports.',
-        children: [
-          { slug: '', label: 'Income records', short: 'Income', icon: TrendingUp, description: 'Room revenue, deposits and advance payments — filled automatically from bookings.' },
-          { slug: 'expenses', label: 'Expense', short: 'Expenses', icon: Banknote, description: 'Branch spending records — category, expense name, amount, who it went to and payment status.', register: 'Register expense' },
-          { slug: 'stock', label: 'Stock', short: 'Stock', icon: ShoppingCart, description: 'Stock bought from suppliers — supplier details, item, buying price and payment status.', register: 'Buy stock' },
-          { slug: 'counter', label: 'Counter', short: 'Counter', icon: Calculator, description: 'Open and close the till, register drawings and review till reports.' },
-          { slug: 'drawings', label: 'Drawings', short: 'Drawings', icon: ArrowDownToLine, description: 'Money drawn from the till — cash, M-Pesa or Visa card.', register: 'Register drawing' },
-          { slug: 'commissions', label: 'Commissions & gifts', short: 'Gifts', icon: Gift, description: 'Referral gift vouchers and commissions — generated automatically.' },
-        ],
+        children: ACCOUNTS_CHILDREN,
       },
       {
         slug: 'reports', label: 'Reports', short: 'Reports', icon: BarChart3, description: 'Money flow, cash, room, client, referral and package reports.',
-        children: [
-          { slug: '', label: 'General money flow report', short: 'Money flow', icon: ArrowLeftRight, description: 'Sales and expenses across all channels — the branch net position for any period.' },
-          { slug: 'cash', label: 'Cash summary report', short: 'Cash report', icon: FileBarChart, description: 'Shift cash summary — room ledger plus M-Pesa, cash and Visa summaries.' },
-          { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-room stays, nights and revenue for any period.' },
-          { slug: 'clients', label: 'Client summary report', short: 'Client report', icon: Users, description: 'Per-client stays, spend, vouchers and extra packages.' },
-          { slug: 'referrals', label: 'Referral summary report', short: 'Referral report', icon: Gift, description: 'Gift vouchers earned, matured and redeemed.' },
-          { slug: 'packages', label: 'Extra packages report', short: 'Package report', icon: PackageSearch, description: 'Extra package sales by item, guest and period.' },
-          { slug: 'prepayments', label: 'Advances report', short: 'Advances', icon: Wallet, description: 'Advance money collected on reservations — prepaid amounts, deposits and overpayments, by guest and method.' },
-          { slug: 'credit', label: 'Credit payments report', short: 'Credit', icon: CreditCard, description: 'Clients checked out with a balance still due — outstanding credit by client and stay.' },
-          { slug: 'mpesa-statement', label: 'M-Pesa statement', short: 'M-Pesa', icon: Banknote, description: 'All revenue collected on M-Pesa — every payment and its transaction reference, per client.' },
-          { slug: 'kra-statement', label: 'KRA statement', short: 'KRA', icon: Receipt, description: 'Clients registered with KRA tax reference details — every booking carrying a tax reference.' },
-        ],
+        children: REPORT_CHILDREN,
       },
     ],
   },

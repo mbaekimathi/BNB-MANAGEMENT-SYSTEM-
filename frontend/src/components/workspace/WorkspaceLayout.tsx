@@ -73,7 +73,7 @@ function NavLinks({ workspace, items, basePath, active, rail, onNavigate }: {
   const t = workspace.theme
   return (
     <nav className="flex flex-col gap-1.5">
-      {items.map((item, i) => {
+      {items.filter((item) => !item.hidden).map((item, i) => {
         const isActive = item.slug === active.slug
         return (
           <motion.div
@@ -651,7 +651,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
   const t = workspace.theme
   const { resolved } = useTheme()
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const bottomItems = (module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)).slice(0, 4)
+  const bottomItems = (module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)).filter((i) => !i.hidden).slice(0, 4)
   const navBase = module ? `${basePath}/${module.slug}` : basePath
 
   useEffect(() => {

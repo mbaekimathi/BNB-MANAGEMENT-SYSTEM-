@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../c
 import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CH_HUE, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
+  BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -36,6 +36,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const purchases = useApi(() => bnb.purchases({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const tills = useApi(() => bnb.tills({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch, redeemed_from: fromISO, redeemed_to: toISO }), [branch, fromISO, toISO])
+  const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -336,6 +337,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </table>
               </TableScroll>
             )}
+            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
           </section>
         </>
       )}

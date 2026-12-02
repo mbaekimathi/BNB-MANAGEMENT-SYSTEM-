@@ -181,7 +181,6 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
         } catch { /* The check-in stands — the credit stays redeemable. */ }
       }
       onDone(next)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)

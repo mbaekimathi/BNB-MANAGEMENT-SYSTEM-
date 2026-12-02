@@ -183,7 +183,7 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
           : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(b.held)} of held advance refunded via ${body.method}.` : ''}${kept ? ` ${formatMoney(b.held)} held as advance credit on their account.` : ''}`,
         bad: false,
       })
-      window.location.reload()
+      bookings.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

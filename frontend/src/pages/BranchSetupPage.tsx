@@ -60,7 +60,6 @@ export default function BranchSetupPage({ item, t, me }: { item: NavItem; t: Wor
     try {
       const next = await bnb.updateBranch(b.id, { status: b.status === 'suspended' ? 'active' : 'suspended' })
       branches.setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -344,7 +343,6 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
           ? await hr.activate(Number(pick), 'branch_manager', branch.id)
           : await hr.createEmployee({ ...form, role: 'branch_manager', branch: branch.id }, photo)
       onSaved(user)
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -485,7 +483,6 @@ function ConfirmDelete({ t, branch, onClose, onDeleted }: { t: WorkspaceTheme; b
     try {
       await bnb.deleteBranch(branch.id)
       onDeleted(branch.id)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

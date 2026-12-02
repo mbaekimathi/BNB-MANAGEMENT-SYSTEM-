@@ -453,7 +453,6 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
         bad: false,
       })
       onChanged?.()
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -471,7 +470,6 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       setData((l) => l?.map((x) => (x.id === b.id ? r.booking : x)) ?? null)
       setFlash({ text: `${formatMoney(r.applied.amount)} advance credit applied to ${b.guest_name}'s bill.`, bad: false })
       onChanged?.()
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -506,7 +504,6 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       await bnb.updateClient(c.key, { status: 'active' })
       setFlash({ text: `${c.name} reinstated — they can make bookings again.`, bad: false })
       onChanged?.()
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -1267,7 +1264,6 @@ function EditClient({ t, c, onClose, onDone }: {
         guest_notes: notes.trim(),
       })
       onDone(r)
-      window.location.reload()
     } catch (e) {
       const p = parseApiError(e)
       setErr(p.message)
@@ -1360,7 +1356,6 @@ function SuspendClient({ t, c, onClose, onDone }: {
     try {
       await bnb.updateClient(c.key, { status: 'suspended', reason: reason.trim() })
       onDone()
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1726,7 +1721,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   // Their reserved room pins first, then free rooms, then the ones they can't take.
   const sorted = useMemo(() => {
     const rank = (r: Room) => (r.id === b.room ? 0 : freeNow(r) ? 1 : 2)
-    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name))
+    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name, undefined, { numeric: true }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, live.data, b.room])
   const q = roomQ.trim().toLowerCase()
@@ -1753,7 +1748,6 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
         } catch { /* The check-in stands — the credit stays redeemable. */ }
       }
       onDone(next)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1976,7 +1970,7 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
   // The day-rest room pins first, then free rooms, then the ones they can't take.
   const sorted = useMemo(() => {
     const rank = (r: Room) => (r.id === b.room ? 0 : freeNow(r) ? 1 : 2)
-    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name))
+    return [...rooms].sort((x, y) => rank(x) - rank(y) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name, undefined, { numeric: true }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rooms, live.data, b.room, nights])
   const q = roomQ.trim().toLowerCase()
@@ -2031,7 +2025,6 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
         if (p && r.applied.receipt) await printPaymentReceipt(next, receiptPayment(p))
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(next, r.applied)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2287,7 +2280,6 @@ function CancelStay({ t, b, me, onClose, onDone }: {
           : {},
       )
       onDone(next, settle, paid)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2436,7 +2428,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
       : dir === 'down' ? Number(r.price) < oldRate
       : r.room_type === curRoom?.room_type)
   const sorted = useMemo(
-    () => rooms.filter(fits).sort((x, y) => Number(freeNow(y)) - Number(freeNow(x)) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name)),
+    () => rooms.filter(fits).sort((x, y) => Number(freeNow(y)) - Number(freeNow(x)) || Number(x.price) - Number(y.price) || x.name.localeCompare(y.name, undefined, { numeric: true })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rooms, live.data, changeFrom, endMs, dir],
   )
@@ -2509,7 +2501,6 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         reference: ref.trim() || undefined,
       })
       onDone(r.booking, r.applied)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2804,7 +2795,6 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         if (p && method !== 'later') await printPaymentReceipt(r.booking, receiptPayment(p))
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(r.booking, r.applied)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -2986,7 +2976,6 @@ function AddPackage({ t, b, me, onClose, onDone }: {
         if (p) await printPaymentReceipt(r.booking, receiptPayment(p))
       } catch { /* Printing is best-effort — the sale is already recorded. */ }
       onDone(r.booking, r.applied)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -3178,7 +3167,6 @@ function EditBill({ t, b, rooms, onClose, onDone }: {
     try {
       const next = await bnb.updateBooking(b.id, { rate: listed != null && rate === listed ? null : rate })
       onDone(next)
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)

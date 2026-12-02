@@ -284,7 +284,6 @@ function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }:
           ...(company ? { branch: Number(form.branch) || undefined } : {}),
         }))
       }
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -436,7 +435,6 @@ function ConfirmDelete({ t, activity, onClose, onDeleted }: { t: WorkspaceTheme;
       await bnb.deleteActivity(activity.id)
       onDeleted(activity.id)
       onClose()
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

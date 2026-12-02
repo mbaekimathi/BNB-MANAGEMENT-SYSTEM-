@@ -19,9 +19,9 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -103,6 +103,40 @@ def _booking_late_nights():
         ),
         default=Value(0),
         output_field=IntegerField(),
+    )
+
+
+def _room_charge():
+    """A booking's own-room charge for the money rollups — mirrors `bill_total`:
+    booked days × the rate settled at the desk (a blank rate falls back to the
+    room's listed price — a day rest's flat card, billed once whatever the
+    hours), plus late-checkout nights at the listed nightly price. `n`/`late`
+    are the earlier annotations; a roomless reservation charges nothing."""
+    listed = Coalesce(
+        Case(
+            When(
+                kind=Booking.Kind.DAY_REST,
+                then=Coalesce(F("room__day_rest_price"), F("room__price"), output_field=_MONEY),
+            ),
+            default=F("room__price"),
+            output_field=_MONEY,
+        ),
+        Value(0),
+        output_field=_MONEY,
+    )
+    booked = Case(
+        When(kind=Booking.Kind.DAY_REST, then=Value(1)),
+        default=F("n"),
+        output_field=IntegerField(),
+    )
+    agreed = Case(
+        When(room__isnull=False, then=F("rate")),
+        default=None,
+        output_field=_MONEY,
+    )
+    return ExpressionWrapper(
+        booked * Coalesce(agreed, listed, output_field=_MONEY) + F("late") * listed,
+        output_field=_MONEY,
     )
 
 
@@ -196,7 +230,31 @@ class RoomViewSet(viewsets.ModelViewSet):
         # Branch roles can't move a room to another branch.
         if self.request.user.role not in BNB_ROLES:
             serializer.validated_data.pop("branch", None)
-        serializer.save()
+        room = serializer.instance
+        old_price, old_rest = room.price, room.day_rest_price
+        room = serializer.save()
+        # Stays the desk never settled a rate for bill at the room's listed
+        # price, so re-pricing the card would silently re-bill rooms already
+        # sold — every report reading their bill would change under them.
+        # Freezing the old card as their agreed rate keeps what was charged;
+        # reservations not yet started still track the new price.
+        rest_was = old_rest if old_rest is not None else old_price
+        rest_now = room.day_rest_price if room.day_rest_price is not None else room.price
+        if room.price != old_price:
+            room.bookings.filter(rate__isnull=True).exclude(
+                Q(status=Booking.Status.RESERVED) | Q(kind=Booking.Kind.DAY_REST)
+            ).update(rate=old_price)
+            # A companion holding this room keeps the same guarantee.
+            BookingGuest.objects.filter(room=room, rate__isnull=True).exclude(
+                Q(booking__status=Booking.Status.RESERVED) | Q(booking__kind=Booking.Kind.DAY_REST)
+            ).update(rate=old_price)
+        if rest_now != rest_was:
+            room.bookings.filter(rate__isnull=True, kind=Booking.Kind.DAY_REST).exclude(
+                status=Booking.Status.RESERVED
+            ).update(rate=rest_was)
+            BookingGuest.objects.filter(
+                room=room, rate__isnull=True, booking__kind=Booking.Kind.DAY_REST
+            ).exclude(booking__status=Booking.Status.RESERVED).update(rate=rest_was)
 
 
 class RoomActivityViewSet(viewsets.ModelViewSet):
@@ -290,7 +348,7 @@ class BookingViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = Booking.objects.select_related("branch", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
-            "companions", "companions__room", "payments__companion", "vouchers",
+            "companions", "companions__room", "payments__companion", "payments__corrections", "vouchers",
             "extra_packages__companion", "extra_packages__package", "referral__payouts",
         )
         params = self.request.query_params
@@ -330,6 +388,7 @@ class BookingViewSet(
 
             touched = (
                 dt_window("created_at") | dt_window("payments__created_at") | dt_window("payments__paid_at")
+                | dt_window("payments__corrections__created_at")
                 | dt_window("extra_packages__created_at") | dt_window("vouchers__created_at")
             )
             overlap = Q(end__gt=act_from) if act_from else Q()
@@ -1221,7 +1280,7 @@ class BookingViewSet(
             .annotate(
                 bookings=Count("id"),
                 nights=Sum(Case(day_rest, default=F("n") + F("late"), output_field=IntegerField())),
-                billed=Sum(ExpressionWrapper((F("n") + F("late")) * F("room__price") + F("pkg"), output_field=_MONEY)),
+                billed=Sum(ExpressionWrapper(_room_charge() + F("pkg"), output_field=_MONEY)),
                 deposits=Sum(Coalesce(F("deposit"), Value(0), output_field=_MONEY)),
             )
             .order_by("room")
@@ -1246,11 +1305,9 @@ class BookingViewSet(
         if frm and to:
             overlap = Q(start__lt=to) & Q(end__gt=frm)
         cancelled = Q(status=Booking.Status.CANCELLED)
-        # Roomless reservations bill zero room charge — Coalesce keeps NULLs out of the sum.
-        room_charge = ExpressionWrapper(
-            (F("n") + F("late")) * Coalesce(F("room__price"), Value(0), output_field=_MONEY),
-            output_field=_MONEY,
-        )
+        # Roomless reservations bill zero room charge — `_room_charge` coalesces
+        # the room card to 0 and drops an agreed rate when no room carries it.
+        room_charge = _room_charge()
         flag = lambda cond: Max(Case(When(cond, then=Value(1)), default=Value(0), output_field=IntegerField()))
         # Payment/package totals used to be two correlated subqueries per
         # booking row — thousands of extra evaluations per rollup. They group
@@ -1335,6 +1392,25 @@ class BookingViewSet(
         span = base.aggregate(mn=Min("start"), mx=Max("end"))
         years = list(range(span["mx"].year, span["mn"].year - 1, -1)) if span["mn"] and span["mx"] else []
         return Response({"clients": rows, "years": years})
+
+    @action(detail=False, methods=["get"])
+    def corrections(self, request):
+        """Payment corrections made inside the period — money records rewritten
+        by hand. Reports show them beside the money so an edited (e.g.
+        backdated) payment doesn't silently slip between report days.
+        `?from`/`?to` bound the correction's own stamp, `?branch` scopes it."""
+        user = request.user
+        qs = BookingPaymentCorrection.objects.select_related(
+            "corrected_by", "payment", "payment__booking", "payment__booking__room",
+            "payment__booking__branch",
+        ).order_by("-created_at")
+        if user.role in BNB_ROLES:
+            if branch := request.query_params.get("branch"):
+                qs = qs.filter(payment__booking__branch_id=branch)
+        else:
+            qs = qs.filter(payment__booking__branch=user.branch)
+        qs = _range(request, qs, "created_at")
+        return Response([_correction_dict(c) for c in qs[:500]])
 
 
 class ClientPortalView(APIView):

@@ -182,7 +182,6 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
     try {
       const next = await bnb.payReferral(r.id, { amount: amt, method })
       onPaid(next, amt)
-      window.location.reload()
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)

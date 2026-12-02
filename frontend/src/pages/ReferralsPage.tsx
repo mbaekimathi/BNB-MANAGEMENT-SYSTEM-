@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, StickyNote, UserPlus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, type Referral, type ReferralMaturity } from '../lib/bnb'
+import { bnb, clientKeyOf, type Referral, type ReferralMaturity } from '../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../lib/hr'
+import { clientPath } from '../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import { Dialog, DialogFooter } from './accounts/Dialog'
 
@@ -52,7 +53,6 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
       const next = await bnb.redeemReferral(r.id)
       setData((l) => l?.map((x) => (x.id === r.id ? next : x)) ?? null)
       setFlash({ text: `${next.voucher_code} redeemed — hand ${next.referrer_name} their ${formatMoney(next.commission)} gift voucher.`, bad: false })
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -85,7 +85,6 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
       setData((l) => l?.map((x) => (x.id === edit.id ? next : x)) ?? null)
       setEdit(null)
       setFlash({ text: `${next.voucher_code} updated — it pays ${formatMoney(next.commission)}.`, bad: false })
-      window.location.reload()
     } catch (err) {
       setEErr(parseApiError(err).message)
     } finally {
@@ -166,7 +165,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
                     <tbody>
                       <AnimatePresence initial={false}>
                         {list.map((r, i) => (
-                          <ReferralRow key={r.id} t={t} r={r} i={i} busy={busy === r.id} highlight={r.id === highlight} onRedeem={() => void redeem(r)} onEdit={() => openEdit(r)} />
+                          <ReferralRow key={r.id} t={t} me={me} r={r} i={i} busy={busy === r.id} highlight={r.id === highlight} onRedeem={() => void redeem(r)} onEdit={() => openEdit(r)} />
                         ))}
                       </AnimatePresence>
                     </tbody>
@@ -212,7 +211,7 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
 }
 
 /** One referral row — referrer, the client they sent, maturity and voucher redemption. */
-function ReferralRow({ t, r, i, busy, highlight, onRedeem, onEdit }: { t: WorkspaceTheme; r: Referral; i: number; busy: boolean; highlight?: boolean; onRedeem: () => void; onEdit: () => void }) {
+function ReferralRow({ t, me, r, i, busy, highlight, onRedeem, onEdit }: { t: WorkspaceTheme; me: Employee; r: Referral; i: number; busy: boolean; highlight?: boolean; onRedeem: () => void; onEdit: () => void }) {
   const canRedeem = r.maturity === 'matured' && !r.redeemed_at
   const rowRef = useRef<HTMLTableRowElement>(null)
   useEffect(() => {
@@ -246,7 +245,13 @@ function ReferralRow({ t, r, i, busy, highlight, onRedeem, onEdit }: { t: Worksp
         </div>
       </td>
       <td className="px-3 py-3 align-top text-xs">
-        <p className="truncate text-sm font-semibold">{r.guest_name}</p>
+        <Link
+          to={`${clientPath(me.role)}/${encodeURIComponent(clientKeyOf({ name: r.guest_name, phone: r.guest_phone, email: '', id_number: '' }))}`}
+          title="Open client portal"
+          className="block truncate text-sm font-semibold underline-offset-2 hover:underline"
+        >
+          {r.guest_name}
+        </Link>
         <p className={`mt-0.5 truncate ${t.muted}`}>
           <BedDouble className="mr-1 inline size-3" />{r.room_name ?? 'Room'} · {r.booking_status_label}
         </p>

@@ -228,6 +228,10 @@ export interface BookingPayment {
   note: string
   /** When the money actually moved — null means it was paid as it was recorded. */
   paid_at: string | null
+  /** The report filing day — the latest correction's stamp when the record was
+   *  rewritten (its money re-files on the edit day), else null and reports
+   *  fall back to `paid_at ?? created_at`. */
+  filed_at: string | null
   /** Collected while the booking was still reserved — a reservation prepayment. */
   prepayment: boolean
   created_at: string
@@ -577,6 +581,36 @@ export interface PaymentEditResult {
     changes: Record<string, [string | null, string | null]>
     reason: string
   }
+}
+
+/** A payment correction made inside a report period — the audit row reports
+ *  list beside the money so an edited (e.g. backdated) payment doesn't
+ *  silently move between report days. The payment fields read as they stand
+ *  after the edit; `changes` holds {field: [old, new]} display strings. */
+export interface PaymentCorrection {
+  id: number
+  payment: number
+  booking: number
+  /** Client rollup key — links the guest cell to their portal. */
+  ckey: string
+  guest_name: string
+  /** Room id — links the room cell to its live page. */
+  room: number | null
+  room_name: string | null
+  branch_name: string
+  receipt_number: string
+  amount: string
+  method: PaymentMethod
+  method_label: string
+  paid_at: string | null
+  /** The payment's record stamp — after the correction. */
+  payment_created: string
+  /** {field: [old, new]} — old and new as display strings (null allowed). */
+  changes: Record<string, [string | null, string | null]>
+  reason: string
+  corrected_by_name: string | null
+  /** When the correction was made — the stamp reports bound by the period. */
+  created_at: string
 }
 
 /** Checking in a reservation — `amount`/`method` collect money on arrival in
@@ -1557,6 +1591,11 @@ export const bnb = {
   roomAccounts: share(() => api.get<RoomAccountRow[]>('/bnb/bookings/accounts/').then((r) => r.data)),
   clientRollup: share((params: { from?: string; to?: string } = {}) =>
     api.get<ClientRollup>('/bnb/bookings/clients/', { params }).then((r) => r.data),
+  ),
+  /** Payment corrections stamped inside `from`/`to` — reports list them beside
+   *  the money so an edit doesn't move a payment between days unseen. */
+  paymentCorrections: share((params: { branch?: number; from?: string; to?: string } = {}) =>
+    api.get<PaymentCorrection[]>('/bnb/bookings/corrections/', { params }).then((r) => r.data),
   ),
   /** Edit a client's profile — fans out to their bookings — or suspend/reinstate them. */
   updateClient: (key: string, data: ClientProfileEdit) =>

@@ -1,11 +1,12 @@
 import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
-import { bnb } from '../../lib/bnb'
-import { formatDate, todayISO, useApi } from '../../lib/hr'
-import { isBranchRole } from '../../lib/roles'
+import { bnb, type PaymentCorrection } from '../../lib/bnb'
+import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
+import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
 import { downloadReportPdf, printReport } from './reportDoc'
@@ -64,14 +65,49 @@ export const TD = `border-b border-r ${GRID} px-2 py-2 last:border-r-0`
 
 export const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
-/** A payment's effective money time — when it actually moved (`paid_at`) when
- *  recorded, else the record stamp. Reports file money by this, so correcting
- *  "Time paid" moves the payment to the period it belongs to. */
-export const payTime = (p: { paid_at: string | null; created_at: string }) => p.paid_at ?? p.created_at
+/** A payment's effective money time — the latest correction's stamp when the
+ *  record was rewritten (its money re-files on the edit day as if registered
+ *  then), else when it actually moved (`paid_at`), else the record stamp. */
+export const payTime = (p: { filed_at?: string | null; paid_at: string | null; created_at: string }) =>
+  p.filed_at ?? p.paid_at ?? p.created_at
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
 export const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 export const initials = (name: string | null | undefined) =>
   (name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('')
+
+/** Where a report's client name links — branch staff land on the client's
+ *  portal (receptionist's Clients, manager's Guest history). Company roles
+ *  have no portal, so their cells stay plain text. */
+export const clientDest = (me: Employee, key: string | null | undefined) =>
+  key && isBranchRole(me.role) ? `${clientPath(me.role)}/${encodeURIComponent(key)}` : null
+
+/** Where a report's room name links — the receptionist's live availability
+ *  board, the manager/admin's room list — scrolled to and ringing the room
+ *  via `?highlight`. Other roles get plain text. */
+export const roomDest = (me: Employee, roomId: number | null | undefined) => {
+  if (roomId == null) return null
+  if (me.role === 'branch_receptionist') return `${rolePath(me.role)}/room-availability?highlight=${roomId}`
+  if (me.role === 'branch_manager' || me.role === 'admin') return `${rolePath(me.role)}/room-management?highlight=${roomId}`
+  return null
+}
+
+/** Where a report's voucher/referral links — the receptionist lands on the
+ *  vouchers page, everyone else on the referral report — scrolled to and
+ *  ringing the row via `?highlight`. */
+export const referralDest = (me: Employee, id: number | null | undefined) =>
+  id == null
+    ? null
+    : me.role === 'branch_receptionist'
+      ? `${rolePath(me.role)}/referrals?highlight=${id}`
+      : `${rolePath(me.role)}/reports/referrals?highlight=${id}`
+
+/** A report cell that opens its subject's own page when `to` resolves — plain
+ *  text otherwise, so company roles keep readable cells they can't deep-link. */
+export function CellLink({ to, className = '', title, children }: { to: string | null; className?: string; title?: string; children: ReactNode }) {
+  return to
+    ? <Link to={to} title={title} className={`underline-offset-2 hover:underline ${className}`}>{children}</Link>
+    : <span className={className}>{children}</span>
+}
 
 /** Coloured amount for a ledger cell — muted dash when zero. */
 export function money(v: number, hue: Hue) {
@@ -375,6 +411,94 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
         </div>,
         document.body,
       )}
+    </>
+  )
+}
+
+/** A corrected payment field → its label and display format. `changes` stores
+ *  raw display strings; dates and money get the report's own format, a channel
+ *  code its label. */
+const CHANGE_LABEL: Record<string, string> = {
+  amount: 'Amount', method: 'Channel', reference: 'Reference',
+  note: 'Note', paid_at: 'Time paid', created_at: 'Recorded',
+}
+const METHOD_NAME: Record<string, string> = {
+  mpesa: 'M-Pesa', cash: 'Cash', visa: 'Visa', bank: 'Bank transfer',
+  other: 'Other', later: 'Pay later', voucher: 'Voucher',
+}
+const changeValue = (field: string, v: string | null) => {
+  if (v == null || v === '') return '—'
+  if (field === 'amount') return formatMoney(v)
+  if (field === 'method') return METHOD_NAME[v] ?? v
+  if (field === 'paid_at' || field === 'created_at') return fmtDT(v)
+  return v
+}
+
+/** Payment corrections made inside the period — money records rewritten by
+ *  hand. A correction re-files the payment's money on the edit day, so the
+ *  strip lands beside the very amounts it moved. `rows` comes from
+ *  `bnb.paymentCorrections`, already bounded by the report's window. */
+export function CorrectionsPanel({ t, me, rows, multi = false }: {
+  t: WorkspaceTheme
+  me: Employee
+  rows: PaymentCorrection[]
+  /** Company-wide view — rows name their branch. */
+  multi?: boolean
+}) {
+  if (!rows.length) return null
+  const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
+  return (
+    <>
+      <p className={`border-t ${GRID} ${TXT.amber} ${BAND.amber} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
+        Payment corrections in this period · {rows.length}
+      </p>
+      <TableScroll>
+        <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+          <thead>
+            <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+              <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+              <th className={`${TH} ${t.muted}`}>Corrected</th>
+              <th className={`${TH} ${t.muted}`}>Guest</th>
+              <th className={`${TH} ${t.muted}`}>Room</th>
+              <th className={`${TH} ${t.muted}`}>Payment</th>
+              <th className={`${TH} ${t.muted}`}>Change</th>
+              <th className={`${TH} ${t.muted}`}>Reason · by</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c, i) => (
+              <tr key={c.id} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
+                <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(c.created_at)}</td>
+                <td className={`${TD} text-xs font-semibold`}>
+                  <CellLink to={clientDest(me, c.ckey)} title="Open client portal">{c.guest_name}</CellLink>
+                </td>
+                <td className={`${TD} font-medium`}>
+                  <CellLink to={roomDest(me, c.room)} title="Open room">{c.room_name ?? dash}</CellLink>
+                  {multi && <span className={`block text-[10px] font-normal ${t.muted}`}>{c.branch_name}</span>}
+                </td>
+                <td className={`${TD} whitespace-nowrap`}>
+                  <span className="font-mono">{c.receipt_number || dash}</span>
+                  <span className={`block text-[10px] ${t.muted}`}>{c.method_label} · {formatMoney(c.amount)}</span>
+                </td>
+                <td className={TD}>
+                  {Object.entries(c.changes).map(([field, [old, nw]]) => (
+                    <span key={field} className="block whitespace-nowrap">
+                      <span className={`font-medium ${TXT.amber}`}>{CHANGE_LABEL[field] ?? field}</span>{' '}
+                      <span className={t.muted}>{changeValue(field, old)} → {changeValue(field, nw)}</span>
+                    </span>
+                  ))}
+                  <span className={`block text-[10px] ${t.muted}`}>money files under {fmtD(c.created_at)}</span>
+                </td>
+                <td className={`${TD} ${t.muted}`}>
+                  <span className="italic">{c.reason || '—'}</span>
+                  {c.corrected_by_name && <span className="block text-[10px]">by {c.corrected_by_name}</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
     </>
   )
 }

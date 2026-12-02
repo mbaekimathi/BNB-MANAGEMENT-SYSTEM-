@@ -1046,7 +1046,6 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         },
       ])
       onSaved()
-      window.location.reload()
     } catch (err) {
       const { message } = parseApiError(err)
       bot([

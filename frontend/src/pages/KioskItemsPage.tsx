@@ -315,7 +315,6 @@ function ItemFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
           file,
         ))
       }
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -457,7 +456,6 @@ function StockMoveForm({ t, move, onClose, onDone }: {
         const mv = await bnb.moveKioskStock({ item: item.id, kind, reason, quantity: qty, note })
         onDone(item.id, mv.balance_after, `${item.name} — ${mv.quantity} stocked ${mv.kind === 'in' ? 'in' : 'out'} (${mv.reason_label}). Now ${mv.balance_after} in stock.`)
       }
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -610,7 +608,6 @@ function StockInForm({ t, items, seed, onClose, onDone }: {
         note,
         stock_lines: rows.map((r) => ({ item: r.item, quantity: Number(r.quantity), unit_price: r.cost })),
       }))
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -827,7 +824,6 @@ function SaleForm({ t, items, onClose, onDone }: { t: WorkspaceTheme; items: Kio
     setMessage('')
     try {
       onDone(await bnb.sellKiosk({ method, note, sale_lines: lines }))
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -943,7 +939,6 @@ function ConfirmDelete({ t, item, onClose, onDeleted }: { t: WorkspaceTheme; ite
       await bnb.deleteKioskItem(item.id)
       onDeleted(item.id)
       onClose()
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

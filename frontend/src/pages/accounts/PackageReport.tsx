@@ -1,11 +1,11 @@
 import { PackageSearch, ReceiptText, ShoppingBag, Tags, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
-import { bnb } from '../../lib/bnb'
+import { bnb, clientKey } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, sum, useReportRange,
+  CellLink, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtDT, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -151,8 +151,12 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(p.created_at)}</td>
                           <td className={`${TD} text-xs font-semibold`}>{p.name}</td>
                           <td className={`${TD} font-medium`}>{p.payer}</td>
-                          <td className={TD}>{b.guest_name}</td>
-                          <td className={`${TD} font-medium`}>{b.room_name ?? '—'}</td>
+                          <td className={TD}>
+                            <CellLink to={clientDest(me, clientKey(b))} title="Open client portal">{b.guest_name}</CellLink>
+                          </td>
+                          <td className={`${TD} font-medium`}>
+                            <CellLink to={roomDest(me, b.room)} title="Open room">{b.room_name ?? '—'}</CellLink>
+                          </td>
                           <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(p.amount)}</td>
                         </tr>
                       ))}

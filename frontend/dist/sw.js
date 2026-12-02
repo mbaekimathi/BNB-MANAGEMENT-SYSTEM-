@@ -10,7 +10,7 @@
  *  - /api, /site-admin, /media, /static and Vite's dev-module paths are never
  *    cached — they're live, authed or unhashed dev responses.
  * Bump VERSION to force a clean cache on the next load. */
-const VERSION = 'v2'
+const VERSION = 'v3'
 const SHELL_CACHE = `haven-shell-${VERSION}`
 const ASSET_CACHE = `haven-assets-${VERSION}`
 const PAGE_CACHE = `haven-pages-${VERSION}`
@@ -19,7 +19,11 @@ const SHELL = ['/', '/index.html', '/chat.html', '/manifest.json', '/manifest-ch
 const NEVER_CACHE = /^\/(api|site-admin|media|static|src|node_modules|@vite|@fs|@react-refresh|__vite)(\/|$)/
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))
+  // addAll aborts the whole install if any one file is missing (e.g. a
+  // deployment without chat.html) — fetch each entry independently.
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((c) => Promise.allSettled(SHELL.map((url) => c.add(url)))).then(() => self.skipWaiting()),
+  )
 })
 
 self.addEventListener('activate', (event) => {
@@ -35,7 +39,8 @@ async function networkFirst(request, cacheName, fallback) {
     if (res.ok) cache.put(request, res.clone())
     return res
   } catch {
-    return (await cache.match(request)) ?? (fallback ? await cache.match(fallback) : Response.error())
+    // The fallback shell lives in SHELL_CACHE — match across all caches.
+    return (await cache.match(request)) ?? (fallback ? await caches.match(fallback) : Response.error())
   }
 }
 

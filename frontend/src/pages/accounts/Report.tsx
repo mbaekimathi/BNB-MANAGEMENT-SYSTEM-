@@ -1,11 +1,11 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
-import { bnb, type PaymentMethod } from '../../lib/bnb'
+import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, sum, useReportRange,
+  CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -30,6 +30,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const purchases = useApi(() => bnb.purchases({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch, redeemed_from: fromISO, redeemed_to: toISO }), [branch, fromISO, toISO])
   const tills = useApi(() => bnb.tills({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const roomById = useMemo(() => new Map((rooms.data ?? []).map((r) => [r.id, r])), [rooms.data])
 
@@ -231,14 +232,14 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                                 {initials(r.b.guest_name)}
                               </span>
                               <span>
-                                <span className="block text-xs font-medium">{r.b.guest_name}</span>
+                                <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className="block text-xs font-medium">{r.b.guest_name}</CellLink>
                                 <span className={t.muted}>{r.b.guest_phone || '—'}</span>
                                 {r.receipts ? <span className={`block font-mono text-[10px] ${t.muted}`}>{r.receipts}</span> : null}
                               </span>
                             </span>
                           </td>
                           <td className={`${TD} whitespace-nowrap`}>
-                            <span className="block text-xs font-semibold">{r.b.room_name ?? '—'}</span>
+                            <CellLink to={roomDest(me, r.b.room)} title="Open room" className="block text-xs font-semibold">{r.b.room_name ?? '—'}</CellLink>
                             <span className={`text-[10px] ${t.muted}`}>
                               {[room?.type_label, multi ? r.b.branch_name : null].filter(Boolean).join(' · ') || '—'}
                             </span>
@@ -257,13 +258,13 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                               <>
                                 {r.b.referral && (
                                   <span className="block whitespace-nowrap font-mono">
-                                    <span className={`font-semibold ${TXT.fuchsia}`}>{r.b.referral.voucher_code}</span>
+                                    <CellLink to={referralDest(me, r.b.referral.id)} title="Open voucher" className={`font-semibold ${TXT.fuchsia}`}>{r.b.referral.voucher_code}</CellLink>
                                     <span className={t.muted}> {formatMoney(r.b.referral.commission)}</span>
                                   </span>
                                 )}
                                 {(r.b.vouchers ?? []).map((v) => (
                                   <span key={v.id} className="block whitespace-nowrap font-mono">
-                                    <span className={`font-semibold ${TXT.teal}`}>{v.code}</span>
+                                    <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className={`font-semibold ${TXT.teal}`}>{v.code}</CellLink>
                                     <span className={t.muted}> {formatMoney(v.amount)}</span>
                                   </span>
                                 ))}
@@ -301,6 +302,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </table>
               </TableScroll>
             )}
+            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
           </SheetFrame>
         </>
       )}

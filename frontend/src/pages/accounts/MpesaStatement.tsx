@@ -4,8 +4,8 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, payTime, sum, useReportRange,
+  CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -14,10 +14,14 @@ import type { AccountPageProps } from './types'
 interface Row {
   key: number
   booking: number
+  /** Client key — links the guest cell to their portal. */
+  ckey: string
   when: string
   guest: string
   payer: string
   room: string
+  /** Room id — links the room cell to its live page. */
+  roomId: number | null
   receipt: string
   reference: string
   statusLabel: string
@@ -49,8 +53,8 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
     for (const p of b.payments ?? []) {
       if (p.method !== 'mpesa' || !inRange(payTime(p))) continue
       rows.push({
-        key: p.id, booking: b.id, when: payTime(p), guest: b.guest_name, payer: p.payer,
-        room: b.room_name ?? 'Not allocated', receipt: p.receipt_number || '—', reference: p.reference || '—',
+        key: p.id, booking: b.id, ckey: clientKey(b), when: payTime(p), guest: b.guest_name, payer: p.payer,
+        room: b.room_name ?? 'Not allocated', roomId: b.room, receipt: p.receipt_number || '—', reference: p.reference || '—',
         statusLabel: b.status_label, amount: Number(p.amount),
       })
     }
@@ -160,7 +164,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                                 {initials(c.name)}
                               </span>
                               <span>
-                                <span className="block text-xs font-medium">{c.name}</span>
+                                <CellLink to={clientDest(me, c.key)} title="Open client portal" className="block text-xs font-medium">{c.name}</CellLink>
                                 <span className={t.muted}>{c.phone || '—'}</span>
                               </span>
                             </span>
@@ -204,9 +208,13 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <tr key={r.key} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                           <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.when)}</td>
-                          <td className={`${TD} text-xs font-semibold`}>{r.guest}</td>
+                          <td className={`${TD} text-xs font-semibold`}>
+                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal">{r.guest}</CellLink>
+                          </td>
                           <td className={TD}>{r.payer}</td>
-                          <td className={`${TD} font-medium`}>{r.room}</td>
+                          <td className={`${TD} font-medium`}>
+                            <CellLink to={roomDest(me, r.roomId)} title="Open room">{r.room}</CellLink>
+                          </td>
                           <td className={`${TD} font-mono ${t.muted}`}>{r.receipt}</td>
                           <td className={`${TD} font-mono`}>{r.reference}</td>
                           <td className={`${TD} ${t.muted}`}>{r.statusLabel}</td>

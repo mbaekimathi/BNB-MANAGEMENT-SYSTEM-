@@ -2,12 +2,13 @@ import { Award, Banknote, Gift, Hourglass, Search, TrendingUp, Wallet } from 'lu
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
-import { bnb, type Referral } from '../../lib/bnb'
+import type { Employee } from '../../lib/api'
+import { bnb, clientKeyOf, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import {
-  GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useReportRange,
+  CellLink, GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtDT, initials, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -213,7 +214,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </thead>
                   <tbody>
                     {report.rows.map((r, i) => (
-                      <ReferralRow key={r.id} t={t} r={r} i={i} highlight={r.id === highlight} />
+                      <ReferralRow key={r.id} t={t} me={me} r={r} i={i} highlight={r.id === highlight} to={referralDest(me, r.id)} />
                     ))}
                   </tbody>
                   <tfoot>
@@ -239,7 +240,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 }
 
 /** One voucher row — `highlight` rings the row and scrolls it into view (deep link target). */
-function ReferralRow({ t, r, i, highlight }: { t: WorkspaceTheme; r: Referral; i: number; highlight?: boolean }) {
+function ReferralRow({ t, me, r, i, highlight, to }: { t: WorkspaceTheme; me: Employee; r: Referral; i: number; highlight?: boolean; to: string | null }) {
   const rowRef = useRef<HTMLTableRowElement>(null)
   useEffect(() => {
     if (highlight) rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -253,7 +254,7 @@ function ReferralRow({ t, r, i, highlight }: { t: WorkspaceTheme; r: Referral; i
     >
       <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
       <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>
-        {r.voucher_code}
+        <CellLink to={to} title="Open voucher">{r.voucher_code}</CellLink>
         <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>Booking #{r.booking}</span>
       </td>
       <td className={TD}>
@@ -268,7 +269,13 @@ function ReferralRow({ t, r, i, highlight }: { t: WorkspaceTheme; r: Referral; i
         </span>
       </td>
       <td className={TD}>
-        <span className="block font-medium">{r.guest_name}</span>
+        <CellLink
+          to={clientDest(me, clientKeyOf({ name: r.guest_name, phone: r.guest_phone, email: '', id_number: '' }))}
+          title="Open client portal"
+          className="block font-medium"
+        >
+          {r.guest_name}
+        </CellLink>
         <span className={t.muted}>{r.guest_phone ? `${r.guest_phone} · ` : ''}{r.booking_status_label}</span>
       </td>
       <td className={`${TD} font-medium`}>{r.room_name ?? '—'}</td>

@@ -133,12 +133,17 @@ def _guest_dict(g):
 
 def _payment_dict(p):
     """BookingPaymentSerializer's read shape (write-only `guest` omitted)."""
+    # Corrections are ordered newest-first — the latest one's stamp is the
+    # payment's report filing day: correcting a record re-files its money on
+    # the edit day, as though it had been registered then.
+    corrections = p.corrections.all()
     return {
         "id": p.pk, "companion": p.companion_id,
         "payer": p.companion.name if p.companion_id else p.booking.guest_name,
         "amount": _dec(p.amount), "method": p.method,
         "method_label": p.get_method_display(), "receipt_number": p.receipt_number,
         "reference": p.reference, "note": p.note, "paid_at": _iso(p.paid_at),
+        "filed_at": _iso(corrections[0].created_at) if corrections else None,
         "prepayment": p.prepayment, "created_at": _iso(p.created_at),
     }
 
@@ -149,6 +154,29 @@ def _package_dict(p):
         "id": p.pk, "package": p.package_id,
         "payer": p.companion.name if p.companion_id else p.booking.guest_name,
         "name": p.name, "amount": _dec(p.amount), "created_at": _iso(p.created_at),
+    }
+
+
+def _correction_dict(c):
+    """One payment correction — the audit row reports show beside the money.
+    A correction re-files the payment's money on the edit day, so the row
+    lands on the same report the money moved to. The payment fields read as
+    they stand *after* the edit; `changes` holds {field: [old, new]} display
+    strings."""
+    p = c.payment
+    b = p.booking
+    return {
+        "id": c.pk, "payment": p.pk, "booking": b.pk,
+        "ckey": b.client_key, "guest_name": b.guest_name,
+        "room": b.room_id, "room_name": b.room.name if b.room_id else None,
+        "branch_name": b.branch.name,
+        "receipt_number": p.receipt_number,
+        "amount": _dec(p.amount), "method": p.method,
+        "method_label": p.get_method_display(),
+        "paid_at": _iso(p.paid_at), "payment_created": _iso(p.created_at),
+        "changes": c.changes, "reason": c.reason,
+        "corrected_by_name": c.corrected_by.get_full_name() if c.corrected_by_id else None,
+        "created_at": _iso(c.created_at),
     }
 
 

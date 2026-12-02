@@ -220,6 +220,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
         }
       }
       onDone(next, `${next.guest_name}'s transaction was updated.`)
+      onClose()
     } catch (e2) {
       const p = parseApiError(e2)
       setErr([p.message, ...Object.values(p.fields)].join(' '))

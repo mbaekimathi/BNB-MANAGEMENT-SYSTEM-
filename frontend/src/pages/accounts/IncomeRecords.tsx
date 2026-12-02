@@ -5,9 +5,11 @@ import {
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../components/hr/ui'
-import { bnb, stayLength, type Booking, type BookingStatus, type Room, type RoomAccountRow } from '../../lib/bnb'
+import type { Employee } from '../../lib/api'
+import { bnb, clientKey, stayLength, type Booking, type BookingStatus, type Room, type RoomAccountRow } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
+import { CellLink, clientDest, roomDest } from './reportTools'
 import type { AccountPageProps } from './types'
 
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
@@ -29,7 +31,7 @@ const TABS: { key: TabKey; label: string; icon: LucideIcon; soon?: boolean }[] =
   { key: 'refunds', label: 'Refunds & discounts', icon: Undo2 },
 ]
 
-export default function IncomeRecords({ t }: AccountPageProps) {
+export default function IncomeRecords({ t, me }: AccountPageProps) {
   const rooms = useApi(bnb.rooms)
   const accounts = useApi(bnb.roomAccounts)
   const bookings = useApi(() => bnb.bookings({ limit: 500 }))
@@ -102,9 +104,9 @@ export default function IncomeRecords({ t }: AccountPageProps) {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
           >
-            {tab === 'revenue' && <RoomRevenue t={t} rooms={rooms.data ?? []} accounts={accounts.data ?? []} />}
-            {tab === 'deposits' && <Deposits t={t} bookings={live} />}
-            {tab === 'advance' && <AdvancePayments t={t} bookings={bookings.data ?? []} />}
+            {tab === 'revenue' && <RoomRevenue t={t} me={me} rooms={rooms.data ?? []} accounts={accounts.data ?? []} />}
+            {tab === 'deposits' && <Deposits t={t} me={me} bookings={live} />}
+            {tab === 'advance' && <AdvancePayments t={t} me={me} bookings={bookings.data ?? []} />}
             {tab === 'extra' && (
               <Panel t={t}>
                 <Empty
@@ -125,7 +127,7 @@ export default function IncomeRecords({ t }: AccountPageProps) {
                 />
               </Panel>
             )}
-            {tab === 'refunds' && <Refunds t={t} cancelled={cancelled} live={live} />}
+            {tab === 'refunds' && <Refunds t={t} me={me} cancelled={cancelled} live={live} />}
           </motion.div>
         </AnimatePresence>
       )}
@@ -137,7 +139,7 @@ const th = (t: WorkspaceTheme) => `px-3 py-2.5 text-left text-[11px] font-medium
 
 /* ---------------- Room revenue — per-room expandable ledger ---------------- */
 
-function RoomRevenue({ t, rooms, accounts }: { t: WorkspaceTheme; rooms: Room[]; accounts: RoomAccountRow[] }) {
+function RoomRevenue({ t, me, rooms, accounts }: { t: WorkspaceTheme; me: Employee; rooms: Room[]; accounts: RoomAccountRow[] }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<Set<number>>(new Set())
   /** Per-room booking lists, fetched lazily the first time a room is expanded. */
@@ -202,7 +204,7 @@ function RoomRevenue({ t, rooms, accounts }: { t: WorkspaceTheme; rooms: Room[];
             </thead>
             <tbody>
               {list.map((r) => (
-                <RoomAccount key={r.room.id} t={t} r={r} open={open.has(r.room.id)} bookings={details[r.room.id]} onToggle={() => toggle(r.room.id)} />
+                <RoomAccount key={r.room.id} t={t} me={me} r={r} open={open.has(r.room.id)} bookings={details[r.room.id]} onToggle={() => toggle(r.room.id)} />
               ))}
             </tbody>
           </table>
@@ -216,7 +218,7 @@ type RoomRow = { room: Room; acc?: RoomAccountRow }
 
 const ROOM_COLS = 7
 
-function RoomAccount({ t, r, open, bookings, onToggle }: { t: WorkspaceTheme; r: RoomRow; open: boolean; bookings?: Booking[]; onToggle: () => void }) {
+function RoomAccount({ t, me, r, open, bookings, onToggle }: { t: WorkspaceTheme; me: Employee; r: RoomRow; open: boolean; bookings?: Booking[]; onToggle: () => void }) {
   const { room, acc } = r
   const nights = acc?.nights ?? 0
   const billed = Number(acc?.billed ?? 0)
@@ -237,7 +239,7 @@ function RoomAccount({ t, r, open, bookings, onToggle }: { t: WorkspaceTheme; r:
                 <BedDouble className="size-4" />
               </span>
             )}
-            <span className="truncate text-sm font-medium">{room.name}</span>
+            <CellLink to={roomDest(me, room.id)} title="Open room" className="truncate text-sm font-medium">{room.name}</CellLink>
           </span>
         </td>
         <td className={`px-3 py-2.5 ${t.muted}`}>{room.type_label}</td>
@@ -279,7 +281,7 @@ function RoomAccount({ t, r, open, bookings, onToggle }: { t: WorkspaceTheme; r:
                       {bookings.map((b) => (
                         <tr key={b.id} className="border-t border-slate-900/5 dark:border-white/5">
                           <td className="py-2 pr-3">
-                            <span className="block font-medium">{b.guest_name}</span>
+                            <CellLink to={clientDest(me, clientKey(b))} title="Open client portal" className="block font-medium">{b.guest_name}</CellLink>
                             <span className={t.muted}>{b.guest_phone || '—'}</span>
                           </td>
                           <td className={`py-2 pr-3 ${t.muted}`}>{fmtD(b.start)} → {fmtD(b.end)}</td>
@@ -304,7 +306,7 @@ function RoomAccount({ t, r, open, bookings, onToggle }: { t: WorkspaceTheme; r:
 
 /* ---------------- Deposits — bookings holding a deposit ---------------- */
 
-function Deposits({ t, bookings }: { t: WorkspaceTheme; bookings: Booking[] }) {
+function Deposits({ t, me, bookings }: { t: WorkspaceTheme; me: Employee; bookings: Booking[] }) {
   const rows = bookings.filter((b) => Number(b.deposit ?? 0) > 0)
   return (
     <Panel t={t} title="Deposits held">
@@ -326,10 +328,12 @@ function Deposits({ t, bookings }: { t: WorkspaceTheme; bookings: Booking[] }) {
               {rows.map((b) => (
                 <tr key={b.id} className="border-t border-slate-900/5 dark:border-white/5">
                   <td className="px-3 py-2.5">
-                    <span className="block text-sm font-medium">{b.guest_name}</span>
+                    <CellLink to={clientDest(me, clientKey(b))} title="Open client portal" className="block text-sm font-medium">{b.guest_name}</CellLink>
                     <span className={t.muted}>{b.guest_phone || '—'}</span>
                   </td>
-                  <td className="px-3 py-2.5">{b.room_name ?? 'Not allocated'}</td>
+                  <td className="px-3 py-2.5">
+                    <CellLink to={roomDest(me, b.room)} title="Open room">{b.room_name ?? 'Not allocated'}</CellLink>
+                  </td>
                   <td className={`px-3 py-2.5 ${t.muted}`}>{fmtD(b.start)} → {fmtD(b.end)}</td>
                   <td className="px-3 py-2.5 text-right font-medium">{formatMoney(b.deposit ?? 0)}</td>
                   <td className="px-3 py-2.5 text-right"><Pill tone={STATUS_TONE[b.status]}>{b.status_label}</Pill></td>
@@ -345,7 +349,7 @@ function Deposits({ t, bookings }: { t: WorkspaceTheme; bookings: Booking[] }) {
 
 /* ---------------- Advance payments — every payment row recorded on a booking ---------------- */
 
-function AdvancePayments({ t, bookings }: { t: WorkspaceTheme; bookings: Booking[] }) {
+function AdvancePayments({ t, me, bookings }: { t: WorkspaceTheme; me: Employee; bookings: Booking[] }) {
   const rows = bookings
     .flatMap((b) => b.payments.map((p) => ({ b, p })))
     .sort((a, z) => (z.p.paid_at ?? z.p.created_at).localeCompare(a.p.paid_at ?? a.p.created_at))
@@ -372,8 +376,11 @@ function AdvancePayments({ t, bookings }: { t: WorkspaceTheme; bookings: Booking
                   <td className={`px-3 py-2.5 ${t.muted}`}>{fmtDT(p.paid_at ?? p.created_at)}</td>
                   <td className="px-3 py-2.5 font-medium">{p.payer}</td>
                   <td className="px-3 py-2.5">
-                    <span className="block">{b.guest_name}</span>
-                    <span className={t.muted}>{b.room_name ?? 'Room not allocated'} · {fmtD(b.start)} → {fmtD(b.end)}</span>
+                    <CellLink to={clientDest(me, clientKey(b))} title="Open client portal" className="block">{b.guest_name}</CellLink>
+                    <span className={t.muted}>
+                      <CellLink to={roomDest(me, b.room)} title="Open room">{b.room_name ?? 'Room not allocated'}</CellLink>
+                      {' · '}{fmtD(b.start)} → {fmtD(b.end)}
+                    </span>
                   </td>
                   <td className="px-3 py-2.5">
                     {p.method_label}
@@ -397,7 +404,7 @@ function AdvancePayments({ t, bookings }: { t: WorkspaceTheme; bookings: Booking
 
 /* ---------------- Refunds & discounts — money owed back to guests ---------------- */
 
-function Refunds({ t, cancelled, live }: { t: WorkspaceTheme; cancelled: Booking[]; live: Booking[] }) {
+function Refunds({ t, me, cancelled, live }: { t: WorkspaceTheme; me: Employee; cancelled: Booking[]; live: Booking[] }) {
   const rows = [
     ...cancelled
       .filter((b) => paidIn(b) > 0)
@@ -432,10 +439,12 @@ function Refunds({ t, cancelled, live }: { t: WorkspaceTheme; cancelled: Booking
               {rows.map(({ b, reason, due }) => (
                 <tr key={`${b.id}-${reason}`} className="border-t border-slate-900/5 dark:border-white/5">
                   <td className="px-3 py-2.5">
-                    <span className="block text-sm font-medium">{b.guest_name}</span>
+                    <CellLink to={clientDest(me, clientKey(b))} title="Open client portal" className="block text-sm font-medium">{b.guest_name}</CellLink>
                     <span className={t.muted}>{b.guest_phone || '—'}</span>
                   </td>
-                  <td className="px-3 py-2.5">{b.room_name}</td>
+                  <td className="px-3 py-2.5">
+                    <CellLink to={roomDest(me, b.room)} title="Open room">{b.room_name}</CellLink>
+                  </td>
                   <td className={`px-3 py-2.5 ${t.muted}`}>{reason}</td>
                   <td className="px-3 py-2.5 text-right">{formatMoney(paidIn(b))}</td>
                   <td className="px-3 py-2.5 text-right font-medium">{formatMoney(due)}</td>

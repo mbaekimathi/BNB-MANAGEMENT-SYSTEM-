@@ -4,8 +4,8 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, sum, useReportRange, type Hue,
+  BAND, CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -14,11 +14,15 @@ import type { AccountPageProps } from './types'
 interface Row {
   key: number
   booking: number
+  /** Client key — links the guest cell to their portal. */
+  ckey: string
   /** The stay's check-out date — the range filter keys on it. */
   when: string
   guest: string
   phone: string
   room: string
+  /** Room id — links the room cell to its live page. */
+  roomId: number | null
   kind: string
   billed: number
   paid: number
@@ -54,10 +58,12 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
     .map((b) => ({
       key: b.id,
       booking: b.id,
+      ckey: clientKey(b),
       when: b.end,
       guest: b.guest_name,
       phone: b.guest_phone,
       room: b.room_name ?? 'Not allocated',
+      roomId: b.room,
       kind: b.kind_label,
       billed: Number(b.bill),
       paid: Number(b.paid),
@@ -195,7 +201,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                                     {initials(c.name)}
                                   </span>
                                   <span>
-                                    <span className="block text-xs font-medium">{c.name}</span>
+                                    <CellLink to={clientDest(me, c.key)} title="Open client portal" className="block text-xs font-medium">{c.name}</CellLink>
                                     <span className={t.muted}>{c.phone || '—'}</span>
                                   </span>
                                 </span>
@@ -251,9 +257,13 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <tr key={r.key} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                           <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.when)}</td>
-                          <td className={`${TD} text-xs font-semibold`}>{r.guest}</td>
+                          <td className={`${TD} text-xs font-semibold`}>
+                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal">{r.guest}</CellLink>
+                          </td>
                           <td className={`${TD} ${t.muted}`}>{r.phone || '—'}</td>
-                          <td className={`${TD} font-medium`}>{r.room}</td>
+                          <td className={`${TD} font-medium`}>
+                            <CellLink to={roomDest(me, r.roomId)} title="Open room">{r.room}</CellLink>
+                          </td>
                           <td className={`${TD} ${t.muted}`}>{r.kind}</td>
                           <td className={`${TD} text-right font-semibold ${TXT.teal}`}>{formatMoney(r.billed)}</td>
                           <td className={`${TD} text-right font-semibold ${TXT.emerald}`}>{formatMoney(r.paid)}</td>

@@ -4,8 +4,8 @@ import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../c
 import { bnb, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, money, payTime, sum, useReportRange,
+  CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
+  downloadCsv, esc, money, payTime, referralDest, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -28,6 +28,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const rooms = useApi(() => bnb.rooms({ branch }), [branch])
   const expenses = useApi(() => bnb.expenses({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -55,7 +56,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const billed = sum(stays.map((b) => Number(b.bill)))
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) + sum(pays.map((p) => Number(p.amount)))
         const commission = sum(payouts.filter((e) => e.referral != null && payoutRoom.get(e.referral) === room.id).map((e) => Number(e.amount)))
-        const referrers = [...new Set(stays.map((b) => b.referral?.referrer_name).filter((n): n is string => Boolean(n)))]
+        /** Who sent the room's guests — deduped referral vouchers for linking. */
+        const refs = [...new Map(stays.filter((b) => b.referral).map((b) => [b.referral!.id, b.referral!])).values()]
+        const referrers = [...new Set(refs.map((v) => v.referrer_name))]
         return {
           room,
           stays: stays.length,
@@ -77,6 +80,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           /** Credit owed — nights slept still past what's settled. */
           credit: sum(stays.map((b) => Number(b.due))),
           referrers,
+          refs,
           /** Each stay's agreed nightly rate in the period — deduped. */
           rates: [...new Set(stays.map((b) => Number(b.nightly)))],
           /** Expected room income — booked nights × the agreed nightly rate. */
@@ -105,16 +109,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Advance,Collected,Referred by,Commission,Commission due,Revenue,Credit')
+    lines.push('No,Room,Type,Status,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Advance,Collected,Referred by,Commission,Commission due,Revenue,Credit')
     report.rows.forEach((r, i) => {
       lines.push([
-        i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
+        i + 1, r.room.name, r.room.type_label, r.room.status_label, r.nights,
         r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.advance.toFixed(2), r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
         r.revenue.toFixed(2), r.credit.toFixed(2),
       ].map(esc).join(','))
     })
-    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.nights, '',
+    lines.push(['Total', '', '', '', report.nights, sum(report.rows.map((r) => sum(r.rates))).toFixed(2),
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
       sum(report.rows.map((r) => r.advance)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
@@ -162,7 +166,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} ${t.muted}`}>Room</th>
                       <th className={`${TH} ${t.muted}`}>Type</th>
                       <th className={`${TH} ${t.muted}`}>Status</th>
-                      <th className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th className={`${TH} text-right ${t.muted}`}>Nights</th>
                       <th className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th className={`${TH} text-right ${TXT.teal}`}>Billed</th>
@@ -183,12 +186,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <tr key={r.room.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                         <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                         <td className={`${TD} text-xs font-semibold`}>
-                          {r.room.name}
+                          <CellLink to={roomDest(me, r.room.id)} title="Open room" className="text-xs font-semibold">{r.room.name}</CellLink>
                           {scope === 'All branches' && <span className={`block text-[10px] font-normal ${t.muted}`}>{r.room.branch_name}</span>}
                         </td>
                         <td className={`${TD} font-medium`}>{r.room.type_label}</td>
                         <td className={TD}><Pill tone={ROOM_TONE[r.room.status] ?? 'slate'}>{r.room.status_label}</Pill></td>
-                        <td className={`${TD} text-right`}>{r.stays || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>{r.nights || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>
                           {r.rates.length
@@ -203,8 +205,12 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={`${TD} text-right`}>{money(r.advance, 'green')}</td>
                         <td className={`${TD} text-right`}>{money(r.paid, 'emerald')}</td>
                         <td className={TD}>
-                          {r.referrers.length
-                            ? r.referrers.map((n) => <span key={n} className="block text-xs font-medium">{n}</span>)
+                          {r.refs.length
+                            ? r.refs.map((v) => (
+                                <CellLink key={v.id} to={referralDest(me, v.id)} title={`Open voucher ${v.voucher_code}`} className="block text-xs font-medium">
+                                  {v.referrer_name}
+                                </CellLink>
+                              ))
                             : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                         <td className={`${TD} text-right`}>
@@ -219,9 +225,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.stays, 0)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.nights}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5`}></td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}>{formatMoney(sum(report.rows.map((r) => sum(r.rates))))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(sum(report.rows.map((r) => r.cash)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(sum(report.rows.map((r) => r.mpesa)))}</td>
@@ -244,6 +249,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <span className={`text-sm font-bold ${TXT.teal}`}>{formatMoney(report.expected)}</span>
               </p>
             )}
+            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
           </SheetFrame>
         </>
       )}

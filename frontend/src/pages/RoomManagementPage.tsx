@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Ban, BedDouble, Building2, CircleCheck, ImagePlus, Loader2, Pencil, Plus, Search, Star, Trash2, Users, Wrench, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
 import { bnb, ROOM_TYPES, SUSPEND_REASONS, type Branch, type Room, type RoomEdit, type RoomPhoto, type RoomStatus, type RoomType } from '../lib/bnb'
@@ -26,6 +26,13 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
   const [flash, setFlash] = useState({ text: '', bad: false })
   const navigate = useNavigate()
   const { pathname } = useLocation()
+  /** ?highlight=<room id> — a deep link (e.g. from a report's room cell) scrolls
+   *  to that room's row and rings it. */
+  const [params] = useSearchParams()
+  const highlight = Number(params.get('highlight'))
+  useEffect(() => {
+    if (highlight && data) document.querySelector(`[data-room="${highlight}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [highlight, data])
 
   /** Company roles (Admin/IT Support) manage rooms across every branch and
    *  pick a branch per room — branch staff are locked to their own. */
@@ -38,11 +45,13 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
 
   const rooms = useMemo(
     () =>
-      (data ?? []).filter(
-        (r) =>
-          (!branchFilter || r.branch === Number(branchFilter)) &&
-          (!q || `${r.name} ${r.type_label}`.toLowerCase().includes(q.toLowerCase())),
-      ),
+      (data ?? [])
+        .filter(
+          (r) =>
+            (!branchFilter || r.branch === Number(branchFilter)) &&
+            (!q || `${r.name} ${r.type_label}`.toLowerCase().includes(q.toLowerCase())),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })),
     [data, q, branchFilter],
   )
   const filteredBranch = branchFilter ? (branches.data ?? []).find((b) => b.id === Number(branchFilter)) : undefined
@@ -59,7 +68,6 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
       const next = await bnb.updateRoom(r.id, { status: 'active' })
       setData((l) => l?.map((x) => (x.id === r.id ? next : x)) ?? null)
       setFlash({ text: `${next.name} is now ${next.status_label.toLowerCase()}.`, bad: false })
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -153,11 +161,14 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
                       {rooms.map((r, i) => (
                         <motion.tr
                           key={r.id}
+                          data-room={r.id}
                           initial={{ opacity: 0, y: 8 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0 }}
                           transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-                          className={`border-b last:border-b-0 ${t.sidebarDivider} ${r.status === 'suspended' ? 'opacity-55' : ''}`}
+                          className={`border-b last:border-b-0 ${t.sidebarDivider} ${r.status === 'suspended' ? 'opacity-55' : ''} ${
+                            r.id === highlight ? 'bg-sky-500/[0.07] outline-2 -outline-offset-2 outline-sky-400/60 dark:bg-sky-400/10' : ''
+                          }`}
                         >
                           <td className="max-w-0 px-3 py-3">
                             <div className="flex min-w-0 items-center gap-3">
@@ -244,7 +255,7 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
           if (view === 'register') navigate(listPath)
         }}
         onSaved={(r) => {
-          setData((l) => (editingRoom ? (l?.map((x) => (x.id === r.id ? r : x)) ?? null) : [...(l ?? []), r].sort((a, b) => a.name.localeCompare(b.name))))
+          setData((l) => (editingRoom ? (l?.map((x) => (x.id === r.id ? r : x)) ?? null) : [...(l ?? []), r].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))))
           setFormOpen(false)
           setEditing(null)
           if (view === 'register') navigate(listPath)
@@ -388,7 +399,6 @@ function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t
           images.map((i) => i.file!).filter(Boolean),
         ))
       }
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -563,7 +573,6 @@ function SuspendDialog({ t, room, onClose, onSaved }: { t: WorkspaceTheme; room:
     try {
       onSaved(await bnb.updateRoom(room.id, { status: 'suspended', status_reason: reason }))
       onClose()
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {
@@ -625,7 +634,6 @@ function ConfirmDelete({ t, room, onClose, onDeleted }: { t: WorkspaceTheme; roo
       await bnb.deleteRoom(room.id)
       onDeleted(room.id)
       onClose()
-      window.location.reload()
     } catch (e) {
       setErr(parseApiError(e).message)
     } finally {

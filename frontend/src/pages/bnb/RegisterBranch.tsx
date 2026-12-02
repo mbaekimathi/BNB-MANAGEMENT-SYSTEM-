@@ -102,7 +102,6 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
       } else {
         onSaved(await bnb.registerBranch(form, photo ?? null))
       }
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)

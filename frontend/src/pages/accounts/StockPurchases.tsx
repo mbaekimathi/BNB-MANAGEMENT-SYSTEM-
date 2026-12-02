@@ -67,7 +67,6 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
       setForm(EMPTY_FORM)
       setParams({})
       setFlash({ text: `Stock purchase “${purchase.item}” recorded — ${formatMoney(purchase.total)}.`, bad: false })
-      window.location.reload()
     } catch (err) {
       const parsed = parseApiError(err)
       setErrors(parsed.fields)
@@ -83,7 +82,6 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
     try {
       const next = await bnb.updatePurchase(row.id, { payment_status: row.payment_status === 'paid' ? 'pending' : 'paid' })
       setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -98,7 +96,6 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
       await bnb.deletePurchase(row.id)
       setData((l) => l?.filter((x) => x.id !== row.id) ?? null)
       setFlash({ text: `Purchase “${row.item}” deleted.`, bad: false })
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {

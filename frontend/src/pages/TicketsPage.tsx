@@ -98,7 +98,6 @@ export default function TicketsPage({ item, t, me, view = 'list' }: { item: NavI
     try {
       const next = await bnb.updateTicket(tk.id, patch)
       onStatusSaved(next)
-      window.location.reload()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -300,7 +299,6 @@ function RegisterTicketDialog({ t, me, rooms, staff, onClose, onSaved }: {
         assigned_to: form.assign_to ? Number(form.assign_to) : undefined,
       }, files)
       onSaved(ticket)
-      window.location.reload()
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)
@@ -513,7 +511,6 @@ function StatusDialog({ t, tk, status, staff, onClose, onSaved }: {
     setMessage('')
     try {
       onSaved(await bnb.updateTicket(tk.id, patch))
-      window.location.reload()
     } catch (err) {
       setMessage(parseApiError(err).message)
     } finally {

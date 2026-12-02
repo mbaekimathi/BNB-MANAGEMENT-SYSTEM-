@@ -4,8 +4,8 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CH_HUE, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, initials, payTime, sum, useReportRange, type Hue,
+  BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
+  clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -14,10 +14,14 @@ import type { AccountPageProps } from './types'
 interface Row {
   key: string
   booking: number
+  /** Client key — links the guest cell to their portal. */
+  ckey: string
   when: string
   guest: string
   payer: string
   room: string
+  /** Room id — links the room cell to its live page. */
+  roomId: number | null
   method: string
   /** Channel key for the colour band — 'deposit' gets its own slate tone. */
   methodKey: string
@@ -60,8 +64,8 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
     // Legacy deposits carry no payment row — list them as their own channel.
     if (Number(b.deposit) > 0 && inRange(b.created_at)) {
       rows.push({
-        key: `dep-${b.id}`, booking: b.id, when: b.created_at, guest: b.guest_name, payer: b.guest_name,
-        room: b.room_name ?? 'Not allocated', method: 'Deposit', methodKey: 'deposit',
+        key: `dep-${b.id}`, booking: b.id, ckey: clientKey(b), when: b.created_at, guest: b.guest_name, payer: b.guest_name,
+        room: b.room_name ?? 'Not allocated', roomId: b.room, method: 'Deposit', methodKey: 'deposit',
         receipt: '—', reference: '', status: b.status, statusLabel: b.status_label,
         balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(b.deposit),
       })
@@ -69,8 +73,8 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
     for (const p of b.payments ?? []) {
       if (!p.prepayment || !inRange(payTime(p))) continue
       rows.push({
-        key: `pay-${p.id}`, booking: b.id, when: payTime(p), guest: b.guest_name, payer: p.payer,
-        room: b.room_name ?? 'Not allocated', method: p.method_label, methodKey: p.method,
+        key: `pay-${p.id}`, booking: b.id, ckey: clientKey(b), when: payTime(p), guest: b.guest_name, payer: p.payer,
+        room: b.room_name ?? 'Not allocated', roomId: b.room, method: p.method_label, methodKey: p.method,
         receipt: p.receipt_number || '—', reference: p.reference, status: b.status, statusLabel: b.status_label,
         balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(p.amount),
       })
@@ -81,7 +85,10 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange } = useReportRange(me, branch)
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const rows = rowsOf(bookings.data ?? [], inRange)
@@ -276,9 +283,13 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                         <tr key={r.key} className="odd:bg-slate-50/70 dark:odd:bg-white/[0.02]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                           <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.when)}</td>
-                          <td className={`${TD} text-xs font-semibold`}>{r.guest}</td>
+                          <td className={`${TD} text-xs font-semibold`}>
+                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal">{r.guest}</CellLink>
+                          </td>
                           <td className={TD}>{r.payer}</td>
-                          <td className={`${TD} font-medium`}>{r.room}</td>
+                          <td className={`${TD} font-medium`}>
+                            <CellLink to={roomDest(me, r.roomId)} title="Open room">{r.room}</CellLink>
+                          </td>
                           <td className={`${TD} font-medium ${TXT[hue(r.methodKey)]}`}>{r.method}</td>
                           <td className={`${TD} ${t.muted}`}><span className="font-mono">{r.receipt}</span>{r.reference ? ` · ${r.reference}` : ''}</td>
                           <td className={TD}>{r.statusLabel}</td>
@@ -327,7 +338,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                                   {initials(c.name)}
                                 </span>
                                 <span>
-                                  <span className="block text-xs font-medium">{c.name}</span>
+                                  <CellLink to={clientDest(me, c.key)} title="Open client portal" className="block text-xs font-medium">{c.name}</CellLink>
                                   <span className={t.muted}>{c.phone || '—'}</span>
                                 </span>
                               </span>
@@ -389,7 +400,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                                       {initials(c.name)}
                                     </span>
                                     <span>
-                                      <span className="block text-xs font-medium">{c.name}</span>
+                                      <CellLink to={clientDest(me, c.key)} title="Open client portal" className="block text-xs font-medium">{c.name}</CellLink>
                                       <span className={t.muted}>{c.phone || '—'}</span>
                                     </span>
                                   </span>
@@ -414,6 +425,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                     </div>
                   ))
                 )}
+            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
             </>
           </SheetFrame>
         </>

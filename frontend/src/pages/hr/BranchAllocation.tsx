@@ -27,7 +27,6 @@ export default function BranchAllocation({ t }: HrPageProps) {
         text: branchId ? `${next.full_name} now works at ${next.branch_name}.` : `${next.full_name} was removed from their branch.`,
         bad: false,
       })
-      window.location.reload()
     } catch (e) {
       setFlash({ text: parseApiError(e).message, bad: true })
     } finally {

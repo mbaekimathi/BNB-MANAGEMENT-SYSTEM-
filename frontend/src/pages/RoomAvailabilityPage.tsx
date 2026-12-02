@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import { BedDouble, Building2, CalendarCheck, Clock, RefreshCw, Search, Users, Wrench } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
 import type { Employee } from '../lib/api'
 import { bnb, type Booking, type Room } from '../lib/bnb'
@@ -34,6 +35,10 @@ function stateOf(room: Room, occupied: Booking | undefined, next: Booking | unde
 export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const rooms = useApi(bnb.rooms)
   const bookings = useApi(() => bnb.bookings({ active: '1' }))
+  /** ?highlight=<room id> — a deep link (e.g. from a report's room cell) scrolls
+   *  to that room's card and rings it. */
+  const [params] = useSearchParams()
+  const highlight = Number(params.get('highlight'))
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<State | 'all'>('all')
 
@@ -62,7 +67,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
         (filter === 'all' || state === filter) &&
         (!q || `${room.name} ${room.type_label} ${occ?.guest_name ?? ''} ${next?.guest_name ?? ''}`.toLowerCase().includes(q.toLowerCase())),
     )
-    .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state])
+    .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
 
   const loading = (rooms.loading || bookings.loading) && !rooms.data
   const error = rooms.error || bookings.error
@@ -132,7 +137,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {list.map(({ room, occ, next, state }, i) => (
-                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} />
+                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} />
                 ))}
               </ul>
             )}
@@ -143,11 +148,18 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
   )
 }
 
-function RoomCard({ t, room, occ, next, state, i }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number }) {
+function RoomCard({ t, room, occ, next, state, i, highlight }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number; highlight?: boolean }) {
+  const cardRef = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (highlight) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [highlight])
   return (
     <motion.li
+      ref={cardRef}
       initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3) }}
-      className={`flex items-center gap-3 p-3 ${t.radius} ${t.card} ${t.cardHover}`}
+      className={`flex items-center gap-3 p-3 ${t.radius} ${t.card} ${t.cardHover} ${
+        highlight ? 'outline-2 -outline-offset-2 outline-sky-400/70 bg-sky-500/[0.07] dark:bg-sky-400/10' : ''
+      }`}
     >
       {room.photo ? (
         <img src={room.photo} alt="" loading="lazy" className={`size-14 shrink-0 object-cover ${t.radius}`} />

@@ -748,7 +748,6 @@ export function AllocateRoomDialog({ t, b, bookings, onAllocated, onCheckin, onC
         onCheckin(saved)
       } else {
         onAllocated(saved)
-        window.location.reload()
       }
     } catch (x) {
       setErr(parseApiError(x).message)
@@ -1537,7 +1536,6 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         reloadBookings?.()
       }
       onDone(again)
-      window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)

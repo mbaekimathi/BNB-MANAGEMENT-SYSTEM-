@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading, Select } from '../components/hr/ui'
@@ -53,6 +53,12 @@ const REGISTER_DONE: Record<RegisterMode, [dest: string, label: string]> = {
   reserve: ['guests-in-house', 'Back to guests in house'],
   stay: ['guests-in-house/in-house', 'Back to guests in house'],
   dayrest: ['guests-in-house', 'Back to guests in house'],
+}
+
+/** The clock in/out block embedded at the top of the manager's combined till page. */
+const TILL_CLOCK_ITEM: NavItem = {
+  slug: 'check-in', label: 'Clock in / out', icon: ConciergeBell,
+  description: 'Clock in, track your working time and clock out.',
 }
 
 /** Old report URLs under /accounts → the matching section in the new Reports module. */
@@ -387,7 +393,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
         const state: RoomState = occ ? 'occupied' : room.status !== 'active' ? 'unavailable' : next ? 'reserved' : 'free'
         return { room, occ, next, state }
       })
-      .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name))
+      .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
   }, [rooms.data, bookings.data, branch])
 
   const query = q.trim().toLowerCase()
@@ -857,7 +863,7 @@ export default function RolePage() {
         <AllTransactionsPage item={active} t={workspace.theme} me={user} />
       )
   else if (recep?.slug === 'clients') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/clients`} />
-  else if (recep?.slug === 'referrals' || mgr?.slug === 'referrals') content = <ReferralsPage item={active} t={workspace.theme} me={user} />
+  else if (recep?.slug === 'referrals') content = <ReferralsPage item={active} t={workspace.theme} me={user} />
   else if (mgr?.slug === 'guest-history') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/guest-history`} />
   else if (recep?.slug === 'tickets' || mgr?.slug === 'tickets')
     content = <TicketsPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
@@ -866,7 +872,7 @@ export default function RolePage() {
   else if (recep?.slug === 'till') content = <AccountsPage item={{ ...active, slug: 'counter' }} t={workspace.theme} me={user} />
   else if (recep?.slug === 'accounts' && subSlug in MOVED_REPORTS)
     content = <Navigate to={`${basePath}/reports/${MOVED_REPORTS[subSlug]}`} replace />
-  else if (recep?.slug === 'accounts') content = <AccountsPage item={active} t={workspace.theme} me={user} />
+  else if (recep?.slug === 'accounts' || mgr?.slug === 'accounts') content = <AccountsPage item={active} t={workspace.theme} me={user} />
   else if (recep?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
   /** Company roles get the same reports with a branch picker — all branches or one. */
   else if (module?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
@@ -897,7 +903,15 @@ export default function RolePage() {
         view={active.slug === 'register' ? 'register' : active.slug === 'tasks' ? 'tasks' : active.slug === 'pending-approval' ? 'pending' : 'list'}
       />
     )
-  else if (mgr?.slug === 'branch-till') content = <BranchTillPage item={active} t={workspace.theme} me={user} />
+  /** Till + clock in/out live on one page for the branch manager — the clock
+   *  panel on top, the branch's whole till history below. */
+  else if (mgr?.slug === 'branch-till')
+    content = (
+      <div className="space-y-8">
+        <CheckInPage item={TILL_CLOCK_ITEM} t={workspace.theme} />
+        <BranchTillPage item={active} t={workspace.theme} me={user} />
+      </div>
+    )
   else if (mgr?.slug === 'branch-transactions')
     content =
       active.slug === 'new' ? (

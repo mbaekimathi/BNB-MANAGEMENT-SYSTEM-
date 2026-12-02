@@ -399,7 +399,6 @@ function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Em
         note: note.trim(),
       })
       onSaved(`Till opened by ${me.first_name} — cash ${formatMoney(Number(cash) || 0)} · M-Pesa ${formatMoney(Number(mpesa) || 0)} · card ${formatMoney(Number(card) || 0)}.`)
-      window.location.reload()
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)
@@ -466,7 +465,6 @@ export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTh
       })))
       const summary = saved.map((d) => `${DRAWING_LABEL[d.method]} ${formatMoney(d.amount)}`).join(' · ')
       onSaved(`${saved.length === 1 ? 'Drawing' : 'Drawings'} registered — ${summary}${givenTo.trim() ? ` — ${givenTo.trim()}` : ''}.`)
-      window.location.reload()
     } catch (err) {
       if (axios.isAxiosError(err) && Array.isArray(err.response?.data)) {
         // Batch errors come back as a list — one object per submitted entry,
@@ -544,7 +542,6 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
         closing_note: note.trim(),
       })
       onSaved('Till closed — the session report is saved in the history below.')
-      window.location.reload()
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)

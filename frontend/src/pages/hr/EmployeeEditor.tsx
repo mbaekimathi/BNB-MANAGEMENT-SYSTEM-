@@ -86,7 +86,10 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
     setMessage('')
     try {
       onSaved(await hr.updateEmployee(u.id, changes, photo))
-      window.location.reload()
+      onClose()
+      // Editing your own account changes the workspace chrome (name, photo,
+      // role) — only that needs a fresh boot; other saves update in place.
+      if (self) window.location.reload()
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
