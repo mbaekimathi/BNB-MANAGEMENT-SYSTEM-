@@ -79,6 +79,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           referrers,
           /** Each stay's agreed nightly rate in the period — deduped. */
           rates: [...new Set(stays.map((b) => Number(b.nightly)))],
+          /** Expected room income — booked nights × the agreed nightly rate. */
+          expected: sum(stays.map((b) => b.nights * Number(b.nightly))),
         }
       })
       .sort((a, b) => a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
@@ -86,6 +88,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       rows,
       occupied: rows.filter((r) => r.stays > 0).length,
       nights: sum(rows.map((r) => r.nights)),
+      expected: sum(rows.map((r) => r.expected)),
       billed: sum(rows.map((r) => r.billed)),
       paid: sum(rows.map((r) => r.paid)),
       commissions: sum(payouts.map((e) => Number(e.amount))),
@@ -117,6 +120,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
       (report.paid - report.commissions).toFixed(2), (report.billed - report.paid).toFixed(2)].map(esc).join(','))
     lines.push('')
+    lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
     downloadCsv(`room-report-${fromD}-to-${toD}.csv`, lines)
   }
@@ -246,6 +250,12 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </tfoot>
                 </table>
               </div>
+            )}
+            {!!report.rows.length && (
+              <p className={`flex items-center justify-end gap-3 border-t ${GRID} px-4 py-2.5 text-[11px]`}>
+                <span className={t.muted}>Expected total — nights × agreed rates</span>
+                <span className={`text-sm font-bold ${TXT.teal}`}>{formatMoney(report.expected)}</span>
+              </p>
             )}
           </SheetFrame>
         </>
