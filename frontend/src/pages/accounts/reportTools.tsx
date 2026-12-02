@@ -1,5 +1,6 @@
 import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { formatDate, todayISO } from '../../lib/hr'
@@ -319,14 +320,21 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
       >
         {children}
       </div>
-      <div
-        ref={bar}
-        aria-hidden
-        onScroll={(e) => { if (box.current) box.current.scrollLeft = e.currentTarget.scrollLeft }}
-        className={`fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 h-4 overflow-y-hidden md:bottom-0 print:hidden ${float ? 'overflow-x-auto' : 'hidden'}`}
-      >
-        <div ref={track} className="h-px" />
-      </div>
+      {/* Portal — themed cards use backdrop-blur and the page wrapper animates
+       *  a transform, both of which would trap `position: fixed` inside the
+       *  card and clip it via overflow-hidden. Mounting on <body> keeps the
+       *  bar anchored to the real viewport. */}
+      {createPortal(
+        <div
+          ref={bar}
+          aria-hidden
+          onScroll={(e) => { if (box.current) box.current.scrollLeft = e.currentTarget.scrollLeft }}
+          className={`fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 h-4 overflow-y-hidden md:bottom-0 print:hidden ${float ? 'overflow-x-auto' : 'hidden'}`}
+        >
+          <div ref={track} className="h-px" />
+        </div>,
+        document.body,
+      )}
     </>
   )
 }
