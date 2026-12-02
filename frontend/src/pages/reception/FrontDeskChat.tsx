@@ -188,6 +188,9 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
     return () => { live = false }
   }, [creditKey])
   const creditTotal = credit ? Number(credit.total) : 0
+  // Still owed on earlier out-on-credit stays — the review flags it so the
+  // desk knows the account carries a balance.
+  const owedTotal = credit ? Number(credit.owed) : 0
 
   /** A draft's check-out — `units` are nights for stays/reserves, hours for day rests. */
   const endFor = (d: Draft) => (d.start ? new Date(d.start.getTime() + d.units * (d.mode === 'dayrest' ? 3_600_000 : 86_400_000)) : null)
@@ -421,6 +424,9 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'review':
         bot([
           { text: 'Here is the booking — check it over.', widget: { type: 'summary' } },
+          ...(owedTotal > 0
+            ? [{ text: `Flagged — ${d.guest_name.split(' ')[0] || 'they'} still owes ${formatMoney(owedTotal)} from an earlier stay (checked out on credit). The balance stays on their account.` }]
+            : []),
           ...(creditTotal > 0
             ? [{
                 text: applyCredit
@@ -437,7 +443,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me.first_name, rooms, activePackages, liveBookings, creditTotal, applyCredit])
+  }, [me.first_name, rooms, activePackages, liveBookings, creditTotal, owedTotal, applyCredit])
 
   /** Rooms offered to party position gi (-1 = main guest, n = companion n) —
    *  free rooms first, taken ones greyed at the bottom. */

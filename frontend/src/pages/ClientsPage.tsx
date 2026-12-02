@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
+  AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
   CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Equal, Globe, IdCard,
   LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea, type Tone } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
@@ -488,6 +489,11 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
   // A stay the client checked out of while still owing — live from the ledger
   // so the pill shows before the directory reloads.
   const hasCredit = c.has_credit || (bookings ?? []).some((b) => b.status === 'credit')
+  // What they still owe across those out-on-credit stays — the check-in
+  // dialog flags it so the desk knows there's a balance to collect.
+  const owed = (bookings ?? [])
+    .filter((b) => b.status === 'credit')
+    .reduce((s, b) => s + Math.max(0, Number(b.balance)), 0)
 
   /** The room record behind the live stay — gives the type label and capacity. */
   const roomInfo = current?.room != null ? rooms.find((r) => r.id === current.room) : undefined
@@ -594,9 +600,6 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                       <LogIn className="size-3.5" /> Check in
                     </Button>
                   )}
-                  <Button t={t} variant="ghost" onClick={() => setAdding(current)}>
-                    <PackagePlus className="size-3.5" /> Pay for package
-                  </Button>
                   <StayActions
                     t={t} b={current} busy={busy === current.id} credit={Number(c.credit)}
                     onEdit={() => setEditingStay(current)}
@@ -636,7 +639,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
           {/* RIGHT — the client, with contacts and account actions folded
               into a dropdown. */}
           <div className={`lg:border-l lg:pl-6 ${t.sidebarDivider}`}>
-            <ProfileHead t={t} c={c} live={live} current={current} hasCredit={hasCredit} bookingCount={bookings?.length ?? c.bookings} />
+            <ProfileHead t={t} c={c} live={live} current={current} hasCredit={hasCredit} owed={owed} bookingCount={bookings?.length ?? c.bookings} />
             <button
               type="button"
               onClick={() => setProfileOpen((o) => !o)}
@@ -747,7 +750,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       <AnimatePresence>
         {checkingIn && (
           <CheckInStay
-            t={t} b={checkingIn} rooms={rooms} credit={Number(c.credit)}
+            t={t} b={checkingIn} rooms={rooms} credit={Number(c.credit)} owed={owed}
             onClose={() => setCheckingIn(null)}
             onDone={(next) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -918,12 +921,14 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
  *  since and stay count, status pills. Money figures appear once: the centre
  *  column's strip when it covers the balance, a muted line for lifetime
  *  totals on multi-stay clients. */
-function ProfileHead({ t, c, live, current, hasCredit, bookingCount }: {
+function ProfileHead({ t, c, live, current, hasCredit, owed, bookingCount }: {
   t: WorkspaceTheme
   c: ClientRow
   live: { billed: number; paid: number; balance: number }
   current: Booking | null
   hasCredit: boolean
+  /** Still owed across out-on-credit stays — the pill carries the amount. */
+  owed: number
   bookingCount: number
 }) {
   return (
@@ -945,7 +950,7 @@ function ProfileHead({ t, c, live, current, hasCredit, bookingCount }: {
       )}
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {c.suspended && <Pill tone="red">Suspended</Pill>}
-        {hasCredit && <Pill tone="amber">Out on credit</Pill>}
+        {hasCredit && <Pill tone="amber">Out on credit{owed > 0 ? ` · owes ${formatMoney(owed)}` : ''}</Pill>}
         {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
         {live.balance > 0 && Number(current?.balance ?? 0) !== live.balance && (
           <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
@@ -1555,13 +1560,16 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, right: 0 })
   const box = useRef<HTMLSpanElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
   const ref = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
     const onDown = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) close()
+      const el = e.target as Node
+      if (box.current?.contains(el) || menu.current?.contains(el)) return
+      close()
     }
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
     document.addEventListener('pointerdown', onDown)
@@ -1590,13 +1598,15 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
     <span ref={box} className="inline-flex">
       <button
         type="button" ref={ref} onClick={toggle} aria-haspopup="menu" aria-expanded={open}
-        className={`inline-flex h-9 items-center justify-center gap-1.5 px-3.5 text-xs font-semibold transition ${t.radius} ${t.chip} hover:brightness-95 dark:hover:brightness-125`}
+        className={`inline-flex h-9 items-center justify-center gap-1.5 px-3.5 text-xs font-semibold transition ${t.radius} ${t.brandMark} hover:brightness-110`}
       >
         <Ellipsis className="size-3.5" /> Actions <ChevronDown className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      <AnimatePresence>
-        {open && (
+      {createPortal(
+        <AnimatePresence>
+          {open && (
           <motion.div
+            ref={menu}
             role="menu"
             initial={{ opacity: 0, y: -4, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1632,7 +1642,7 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
             )}
             {active && (
               <button type="button" role="menuitem" onClick={go(onAdd)} className={item}>
-                <PackagePlus className="size-3.5" /> Add package
+                <PackagePlus className="size-3.5" /> Pay for package
               </button>
             )}
             {active && (
@@ -1661,8 +1671,10 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
               </button>
             )}
           </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </span>
   )
 }
@@ -1670,12 +1682,15 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
 /** Check a reserved guest in — they take the room the reservation holds, or
  *  the desk swaps it for another free one on the spot. A reservation booked
  *  ahead without a room must pick one here before the check-in goes through. */
-function CheckInStay({ t, b, rooms, credit, onClose, onDone }: {
+function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   rooms: Room[]
   /** The client's outstanding house-held credit — offered to apply on check-in. */
   credit: number
+  /** Still owed on earlier stays checked out on credit — flagged here so the
+   *  desk knows to collect it before handing over the room. */
+  owed: number
   onClose: () => void
   onDone: (next: Booking) => void
 }) {
@@ -1797,6 +1812,20 @@ function CheckInStay({ t, b, rooms, credit, onClose, onDone }: {
                 </span>
               </span>
             </label>
+          )}
+
+          {owed > 0 && (
+            <p className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
+              <span>
+                <span className="block font-semibold text-amber-700 dark:text-amber-300">
+                  {b.guest_name.split(' ')[0]} still owes {formatMoney(owed)} — checked out on credit last time
+                </span>
+                <span className={`mt-0.5 block ${t.muted}`}>
+                  The balance stays on their account — settle it from the history row below once they're in.
+                </span>
+              </span>
+            </p>
           )}
 
           <section>

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, BedDouble, LogOut, Timer, Wallet, X } from 'lucide-react'
+import { AlarmClock, LogOut, Timer, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Pill } from '../hr/ui'
@@ -24,8 +24,8 @@ const overdueFor = (end: string, now: number) => {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h overdue` : h >= 1 ? `${h}h ${Math.floor((ms % 3_600_000) / 60_000)}m overdue` : `${Math.floor(ms / 60_000)} min overdue`
 }
 
-/** One overdue guest in a nag popup — name + room linked to their portal,
- *  why they're listed, and the confirm button. */
+/** One overdue guest in a nag popup — a bold room badge and the guest's name
+ *  linked to their portal, how overdue they are, and the confirm button. */
 function NagRow({ t, me, b, now, busy, action, onConfirm }: {
   t: WorkspaceTheme
   me: Employee
@@ -40,16 +40,18 @@ function NagRow({ t, me, b, now, busy, action, onConfirm }: {
   const due = Number(b.due)
   const covers = b.proceed_nights
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2">
-      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 flex-1 items-center gap-x-3">
-        <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
-        <p className={`flex shrink-0 items-center gap-1 text-[11px] ${t.muted}`}>
-          <BedDouble className="size-3 shrink-0" />{b.room_name ?? 'No room'}
-          <span className="text-rose-500">· {overdueFor(b.end, now)}</span>
-        </p>
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 py-2.5">
+      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 flex-1 items-center gap-3">
+        <span className={`grid h-10 min-w-10 shrink-0 place-items-center px-2 text-sm font-bold ${t.radius} ${t.iconBox}`}>
+          {b.room_name ?? '—'}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
+          <p className="truncate text-[11px] font-medium text-rose-500">{overdueFor(b.end, now)}</p>
+        </div>
       </Link>
       {action === 'proceed' ? (
-        <Pill tone="blue"><Wallet className="mr-0.5 inline size-3" />{formatMoney(held)} held · {covers} {covers === 1 ? 'night' : 'nights'}</Pill>
+        <Pill tone="blue">{formatMoney(held)} · {covers} {covers === 1 ? 'night' : 'nights'}</Pill>
       ) : due > 0 ? (
         <Pill tone="red">owes {formatMoney(due)}</Pill>
       ) : held > 0 ? (
@@ -57,12 +59,9 @@ function NagRow({ t, me, b, now, busy, action, onConfirm }: {
       ) : (
         <Pill tone="slate">settled</Pill>
       )}
-      <Button t={t} busy={busy} onClick={() => onConfirm(b)} className="h-8 px-2.5">
+      <Button t={t} busy={busy} onClick={() => onConfirm(b)} className="h-8 shrink-0 px-2.5">
         {action === 'proceed' ? <><Timer className="size-3.5" /> Proceeding</> : <><LogOut className="size-3.5" /> Checked out</>}
       </Button>
-      <Link to={portal} title={`Open ${b.guest_name}'s portal`} aria-label={`Open ${b.guest_name}'s portal`} className={`grid size-8 place-items-center ${t.radius} ${t.iconButton}`}>
-        <ArrowUpRight className="size-3.5" />
-      </Link>
     </li>
   )
 }
@@ -106,8 +105,8 @@ function NagDialog({ t, me, now, kind, list, busy, flash, settle, refundMethod, 
               <h3 className={`text-base ${t.heading}`}>{advance ? 'Staying on their advance?' : 'Past checkout — confirm'}</h3>
               <p className={`text-xs ${t.muted}`}>
                 {advance
-                  ? 'Checkout passed over an hour ago — confirm each guest is staying on, paid from their held advance.'
-                  : 'Checkout passed over an hour ago — confirm each guest has left.'}
+                  ? 'Checkout passed — confirm who is staying on their held advance.'
+                  : 'Checkout passed — confirm each guest has left.'}
               </p>
             </div>
           </div>
@@ -130,7 +129,7 @@ function NagDialog({ t, me, now, kind, list, busy, flash, settle, refundMethod, 
         <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
           {advance ? (
             <p className={`text-[11px] ${t.muted}`}>
-              {formatMoney(heldTotal)} of held advance across {list.length} {list.length === 1 ? 'guest' : 'guests'} — each confirm spends it on the nights still owed and reaches the next checkout.
+              {formatMoney(heldTotal)} held across {list.length} {list.length === 1 ? 'guest' : 'guests'} — each confirm spends it on the nights owed.
             </p>
           ) : (
             heldTotal > 0 && (
@@ -201,6 +200,9 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
   const { advance, checkout } = useMemo(() => {
     const a: Booking[] = [], c: Booking[] = []
     for (const b of bookings.data ?? []) {
+      // Only an occupied stay can still leave — a row confirmed here, or
+      // checked out elsewhere since the fetch, is stale, not due again.
+      if (b.status !== 'occupied') continue
       if (new Date(b.end).getTime() + GRACE_MS > now) continue
       ;(b.proceed_nights > 0 ? a : c).push(b)
     }
@@ -230,6 +232,9 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
       apply(showAdvance ? await bnb.proceedBooking(b.id) : await bnb.checkoutBooking(b.id, checkoutBody()))
     } catch (err) {
       setFlash(parseApiError(err).message)
+      // A refusal usually means the row was stale — already confirmed or
+      // checked out elsewhere; resync so it drops instead of nagging again.
+      bookings.reload()
     } finally {
       setBusy(0)
     }
@@ -248,6 +253,8 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
         firstErr ||= `${b.guest_name}: ${parseApiError(err).message}`
       }
     }
+    // Failures usually mean stale rows — resync so they drop off the list.
+    if (firstErr) bookings.reload()
     setFlash(firstErr)
     setBusy(0)
   }

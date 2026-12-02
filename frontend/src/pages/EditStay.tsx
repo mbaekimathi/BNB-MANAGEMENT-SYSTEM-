@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, Gift, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
+import { Check, ChevronDown, Gift, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button, Input, Pill, Select, Textarea } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
@@ -8,7 +8,7 @@ import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError } from '../lib/api'
 import {
   bnb, CHECKIN_METHODS, PAYMENT_METHODS, type Booking, type BookingEdit, type BookingPayment,
-  type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type Room,
+  type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type Room,
 } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
 import type { WorkspaceTheme } from '../lib/workspaces'
@@ -44,6 +44,13 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [room, setRoom] = useState(b.room == null ? '' : String(b.room))
   const [start, setStart] = useState(localDT(new Date(b.start)))
   const [end, setEnd] = useState(localDT(new Date(b.end)))
+  // The stay's length drives the end — days for a stay, hours for a day rest.
+  const dayRest = b.kind === 'day_rest'
+  const unitMs = dayRest ? 3_600_000 : 86_400_000
+  const [span, setSpan] = useState(() =>
+    String(Math.max(1, dayRest
+      ? Math.round((new Date(b.end).getTime() - new Date(b.start).getTime()) / 3_600_000)
+      : Math.ceil((new Date(b.end).getTime() - new Date(b.start).getTime()) / 86_400_000))))
   const [registered, setRegistered] = useState(localDT(new Date(b.created_at)))
   const [actualEnd, setActualEnd] = useState(b.actual_end ? localDT(new Date(b.actual_end)) : '')
   const [rate, setRate] = useState(b.rate == null ? '' : String(Number(b.rate)))
@@ -54,7 +61,11 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [refPhone, setRefPhone] = useState(b.referral?.referrer_phone ?? '')
   const [refCommission, setRefCommission] = useState(b.referral?.commission_override ?? '')
   const [refNote, setRefNote] = useState(b.referral?.note ?? '')
-  const [payoutBusy, setPayoutBusy] = useState(false)
+  // The commission payout — on pays the referrer through their channel; a
+  // smaller amount leaves the rest owed (a partial payout). Off pays nothing.
+  const [payoutOn, setPayoutOn] = useState(false)
+  const [payoutMethod, setPayoutMethod] = useState<ExpenseMethod>(b.referral?.payout_method ?? 'cash')
+  const [payoutAmount, setPayoutAmount] = useState('')
   // Selling another package — mirrors the check-in's package picks.
   const [pkgId, setPkgId] = useState('')
   const [pkgQty, setPkgQty] = useState('1')
@@ -73,8 +84,12 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [payBusy, setPayBusy] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  /** Which half of the sheet is showing — the stay or the guest's profile. */
-  const [tab, setTab] = useState<'stay' | 'profile'>('stay')
+  /** Which part of the sheet is showing — the stay's details, the guest's
+   *  profile, or the packages / referral / payments captured with it. */
+  const [tab, setTab] = useState<'stay' | 'profile' | 'extras'>('stay')
+  /** The audit stamps fold away until needed — they rarely change. A
+   *  recorded check-out opens them, since there's a stamp to review. */
+  const [stampsOpen, setStampsOpen] = useState(!!b.actual_end)
   /** The payment open in the correction sheet. */
   const [fixing, setFixing] = useState<BookingPayment | null>(null)
 
@@ -133,11 +148,39 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
     return p
   }, [b, referral, name, phone, email, nationality, idType, idNumber, notes, guests, room, start, end, registered, actualEnd, rate, deposit, taxRef, refName, refPhone, refCommission, refNote])
 
+  const spanN = Math.max(1, parseInt(span, 10) || 1)
+  /** The end is derived — editing the start keeps the stay's length, editing
+   *  the length slides the end. */
+  const onStart = (v: string) => {
+    setStart(v)
+    if (v) setEnd(localDT(new Date(new Date(v).getTime() + spanN * unitMs)))
+  }
+  const onSpan = (v: string) => {
+    setSpan(v)
+    const n = parseInt(v, 10)
+    if (start && n > 0) setEnd(localDT(new Date(new Date(start).getTime() + n * unitMs)))
+  }
+
+  /** Matured commission still owed to the referrer — payable through their channel. */
+  const payout = referral && !referral.redeemed_at && referral.maturity !== 'void'
+    ? Math.max(0, Number(referral.matured) - Number(referral.paid_out))
+    : 0
+  /** Where the voucher's payout stands — nothing handed over yet, part of the
+   *  matured commission settled, or all of it already paid to the referrer. */
+  const payoutState: 'not_paid' | 'partial' | 'paid' =
+    Number(referral?.paid_out ?? 0) <= 0 ? 'not_paid' : payout > 0 ? 'partial' : 'paid'
+  /** What the toggle hands over — a blank amount pays the whole outstanding. */
+  const payoutNow = payoutOn ? (payoutAmount.trim() === '' ? payout : Number(payoutAmount) || 0) : 0
+  const payoutBad = payoutOn && (payoutNow <= 0 || payoutNow > payout)
+  /** A payout queued for save — counts toward the form's "has changes" test. */
+  const payoutChange = payoutOn && !payoutBad && payoutNow > 0
+
   const endOk = !!start && !!end && new Date(end) > new Date(start)
   const guestsOk = Number(guests) >= 1 && Number(guests) <= 30
   /** A referral needs at least a name or a phone — a nameless one is no capture. */
   const refOk = !referral ? true : !!(refName.trim() || refPhone.trim())
-  const ok = name.trim().length > 0 && endOk && guestsOk && refOk && (Object.keys(payload).length > 0 || !!refPayload)
+  const ok = name.trim().length > 0 && endOk && guestsOk && refOk && !payoutBad
+    && (Object.keys(payload).length > 0 || !!refPayload || payoutChange)
 
   /** Rooms the guest can move to — active ones plus the room it already holds. */
   const roomPicks = rooms.filter((r) => r.status === 'active' || r.id === b.room)
@@ -155,6 +198,20 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
         const ref = await bnb.updateReferral(referral.id, refPayload)
         next = { ...next, referral: ref }
       }
+      if (referral && payoutChange) {
+        try {
+          const ref = await bnb.payReferral(referral.id, { amount: payoutNow, method: payoutMethod })
+          next = { ...next, referral: ref }
+        } catch (e2) {
+          // The edits above already saved — refresh the booking quietly and
+          // leave the sheet open on the payout's error.
+          onDone(next)
+          const p = parseApiError(e2)
+          setErr([p.message, ...Object.values(p.fields)].join(' '))
+          setBusy(false)
+          return
+        }
+      }
       onDone(next, `${next.guest_name}'s transaction was updated.`)
     } catch (e2) {
       const p = parseApiError(e2)
@@ -163,14 +220,13 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
     }
   }
 
-  /** Immediate actions — package sales/removals, new payments and commission
-   *  payouts are their own money flows, like the payment corrections. They
-   *  swap the booking in place and leave the sheet open. */
-  const act = async (work: () => Promise<Booking>, busyKey: number | 'pay' | 'payout') => {
-    if (busy || payBusy || payoutBusy || pkgBusy) return
+  /** Immediate actions — package sales/removals and new payments are their
+   *  own money flows, like the payment corrections. They swap the booking in
+   *  place and leave the sheet open. */
+  const act = async (work: () => Promise<Booking>, busyKey: number | 'pay') => {
+    if (busy || payBusy || pkgBusy) return
     setErr('')
     if (busyKey === 'pay') setPayBusy(true)
-    else if (busyKey === 'payout') setPayoutBusy(true)
     else setPkgBusy(busyKey)
     try {
       onDone(await work())
@@ -179,7 +235,6 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
       setErr([p.message, ...Object.values(p.fields)].join(' '))
     } finally {
       setPayBusy(false)
-      setPayoutBusy(false)
       setPkgBusy(0)
     }
   }
@@ -206,11 +261,6 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
       setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt('')
       return r.booking
     }, 'pay')
-
-  /** Matured commission still owed to the referrer — payable through their channel. */
-  const payout = referral && !referral.redeemed_at && referral.maturity !== 'void'
-    ? Math.max(0, Number(referral.matured) - Number(referral.paid_out))
-    : 0
 
   return (
     <motion.div
@@ -241,7 +291,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
         </header>
 
         <div className="flex flex-wrap gap-1.5 border-b border-slate-900/10 px-5 py-3 dark:border-white/10">
-          {([['stay', 'Stay & billing'], ['profile', 'Guest profile']] as const).map(([v, label]) => (
+          {([['stay', 'Stay & billing'], ['profile', 'Guest profile'], ['extras', 'Packages & payments']] as const).map(([v, label]) => (
             <button key={v} type="button" onClick={() => setTab(v)} className={`px-3 py-1.5 text-xs transition ${t.radius} ${tab === v ? t.navActive : t.chip}`}>
               {label}
             </button>
@@ -274,7 +324,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
               />
             </div>
           </section>
-          ) : (
+          ) : tab === 'stay' ? (
           <>
           <section>
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Stay</legend>
@@ -285,16 +335,38 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                   <option key={r.id} value={r.id}>{r.name} · {r.type_label}</option>
                 ))}
               </Select>
-              <Input t={t} label="Starts" type="datetime-local" required value={start} onChange={(e) => setStart(e.target.value)} error={!endOk ? '' : undefined} />
-              <Input t={t} label="Ends" type="datetime-local" required value={end} onChange={(e) => setEnd(e.target.value)} error={!endOk ? 'Check-out must be after the start.' : undefined} />
+              <Input t={t} label="Starts" type="datetime-local" required value={start} onChange={(e) => onStart(e.target.value)} error={!endOk ? '' : undefined} />
+              <Input
+                t={t} label={dayRest ? 'Hours' : 'Days'} type="number" min={1} max={dayRest ? 48 : 365} required
+                value={span} onChange={(e) => onSpan(e.target.value)}
+                error={!endOk ? 'Check-out must be after the start.' : undefined}
+              />
             </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <Input t={t} label="Registered" type="datetime-local" required value={registered} onChange={(e) => setRegistered(e.target.value)} />
-              <Input t={t} label="Checked out" type="datetime-local" value={actualEnd} onChange={(e) => setActualEnd(e.target.value)} />
-            </div>
-            <p className={`mt-2 text-[11px] ${t.muted}`}>
-              Registered is when the booking was entered — backdate a late entry. A blank Checked out clears a recorded check-out stamp.
-            </p>
+            {start && end && (
+              <p className={`mt-2 text-[11px] ${t.muted}`}>
+                {dayRest ? 'Room frees at' : 'Checks out'}{' '}
+                <b className="text-slate-700 dark:text-slate-200">
+                  {new Date(end).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                </b>
+              </p>
+            )}
+            <button
+              type="button" onClick={() => setStampsOpen((o) => !o)} aria-expanded={stampsOpen}
+              className={`mt-3 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${t.radius} ${t.chip} ${t.cardHover}`}
+            >
+              <ChevronDown className={`size-3.5 transition-transform ${stampsOpen ? 'rotate-180' : ''}`} /> Entry & check-out stamps
+            </button>
+            {stampsOpen && (
+              <>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Input t={t} label="Registered" type="datetime-local" required value={registered} onChange={(e) => setRegistered(e.target.value)} />
+                  <Input t={t} label="Checked out" type="datetime-local" value={actualEnd} onChange={(e) => setActualEnd(e.target.value)} />
+                </div>
+                <p className={`mt-2 text-[11px] ${t.muted}`}>
+                  Registered is when the booking was entered — backdate a late entry. A blank Checked out clears a recorded check-out stamp.
+                </p>
+              </>
+            )}
           </section>
 
           <section>
@@ -312,7 +384,9 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
               A blank rate bills the room's listed price. Raising the deposit counts as new money — the till must be open.
             </p>
           </section>
-
+          </>
+          ) : (
+          <>
           <section>
             <legend className={`mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
               <Package className="size-3.5" /> Extra packages{(b.packages ?? []).length > 0 && <span className="ml-1 normal-case">({b.packages.length})</span>}
@@ -385,16 +459,57 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                 <span className="font-mono font-semibold">{referral.voucher_code}</span>
                 <Pill tone={referral.maturity === 'matured' ? 'green' : referral.maturity === 'void' ? 'red' : 'amber'}>{referral.maturity_label}</Pill>
                 <span className={t.muted}>voucher {formatMoney(referral.commission)} · matured {formatMoney(referral.matured)} · paid out {formatMoney(referral.paid_out)}</span>
-                {payout > 0 && (
-                  <button
-                    type="button" disabled={payoutBusy}
-                    onClick={() => void act(() => bnb.payReferral(referral.id, { amount: payout, method: referral.payout_method }).then((ref) => ({ ...b, referral: ref })), 'payout')}
-                    title={`Pay ${formatMoney(payout)} to the referrer through ${referral.payout_method}`}
-                    className={`ml-auto inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline disabled:opacity-50 dark:text-sky-400`}
-                  >
-                    Pay out {formatMoney(payout)}
-                  </button>
+                {referral.maturity !== 'void' && (
+                  <Pill tone={payoutState === 'paid' ? 'green' : payoutState === 'partial' ? 'amber' : 'slate'}>
+                    {payoutState === 'paid' ? 'Paid' : payoutState === 'partial' ? 'Partially paid' : 'Not paid'}
+                  </Pill>
                 )}
+              </div>
+            )}
+            {referral && referral.maturity !== 'void' && (
+              <div className={`mb-2.5 px-3 py-2.5 ${t.radius} ${t.chip}`}>
+                <label className="flex items-center gap-2.5 text-xs font-semibold">
+                  <input
+                    type="checkbox" checked={payoutOn || payoutState === 'paid'} disabled={payout === 0 || refLocked}
+                    onChange={(e) => setPayoutOn(e.target.checked)}
+                    className="size-4 shrink-0 accent-sky-600"
+                  />
+                  Commission paid to {referral.referrer_name || 'the referrer'}
+                </label>
+                {payoutOn && payout > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-end gap-2">
+                    <div className="w-36">
+                      <Select t={t} label="Method" value={payoutMethod} onChange={(e) => setPayoutMethod(e.target.value as ExpenseMethod)}>
+                        {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      </Select>
+                    </div>
+                    <div className="w-36">
+                      <Input
+                        t={t} label="Pay out now" type="number" min={0} max={payout} step="0.01"
+                        value={payoutAmount} onChange={(e) => setPayoutAmount(e.target.value)}
+                        placeholder={payout.toFixed(2)}
+                        error={payoutBad ? `Up to ${formatMoney(payout)} is payable.` : undefined}
+                      />
+                    </div>
+                  </div>
+                )}
+                <p className={`mt-2 text-[11px] ${t.muted}`}>
+                  {refLocked
+                    ? 'The voucher was already redeemed — payouts are locked.'
+                    : payout === 0
+                      ? Number(referral.paid_out) > 0
+                        ? 'The commission was already paid out in full — payouts can’t be reversed.'
+                        : Number(referral.commission) <= 0
+                          ? 'This voucher carries no commission.'
+                          : 'Nothing has matured yet — the client hasn’t paid.'
+                      : !payoutOn
+                        ? referral.auto_payout
+                          ? 'Left unpaid — the commission settles automatically as the client pays.'
+                          : 'Left unpaid — the commission stays owed on the voucher.'
+                        : payoutNow >= payout
+                          ? `Pays the full ${formatMoney(payout)} through ${payoutMethod} — the till must be open.`
+                          : `Pays ${formatMoney(payoutNow)} now — the other ${formatMoney(payout - payoutNow)} stays owed.`}
+                </p>
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2">

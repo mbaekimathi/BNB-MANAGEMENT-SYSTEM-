@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucide-react'
+import { AlertTriangle, CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button, Input, Select } from '../components/hr/ui'
 import { parseApiError } from '../lib/api'
@@ -157,6 +157,9 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
 
   const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
   const creditTotal = credit ?? Number(creditQ.data?.total ?? 0)
+  // Flagged on their account — a balance still owed on an earlier stay the
+  // client checked out of on credit. The check-in goes ahead; the desk is told.
+  const owedTotal = Number(creditQ.data?.owed ?? 0)
   // A settled bill skips the pay form — there's simply nothing to collect.
   const collectable = due > 0
   const ready = !collectable || !tillOpen
@@ -257,6 +260,19 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
                 </span>
               </span>
             </label>
+          )}
+          {owedTotal > 0 && (
+            <p className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
+              <span>
+                <span className="block font-semibold text-amber-700 dark:text-amber-300">
+                  {b.guest_name.split(' ')[0]} still owes {formatMoney(owedTotal)} — checked out on credit last time
+                </span>
+                <span className={`mt-0.5 block ${t.muted}`}>
+                  The balance stays on their account — collect it from their client portal.
+                </span>
+              </span>
+            </p>
           )}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
         </div>

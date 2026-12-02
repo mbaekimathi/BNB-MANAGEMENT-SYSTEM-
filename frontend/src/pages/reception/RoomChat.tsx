@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
-import { bnb, CHECKIN_METHODS, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
 import { fmtD, fmtDT } from './wa-util'
 import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, wa } from './chat-ui'
@@ -164,7 +164,17 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
 
   /** Checking in a reservation collects on arrival first — the desk picks a
    *  channel, or the guest goes in pay-later when money can't move now. */
-  const startCheckin = (b: Booking) => {
+  const startCheckin = async (b: Booking) => {
+    // Flag what the client carries before the room changes hands — advance
+    // credit to redeem, or a balance still owed from an out-on-credit stay.
+    try {
+      const c = await bnb.clientCredit(clientKey(b))
+      const flags = [
+        Number(c.owed) > 0 ? `still owes ${formatMoney(Number(c.owed))} from an earlier stay — checked out on credit` : '',
+        Number(c.total) > 0 ? `has ${formatMoney(Number(c.total))} advance credit on their account` : '',
+      ].filter(Boolean)
+      if (flags.length) bot([{ text: `Heads up — ${b.guest_name} ${flags.join(' and ')}.` }])
+    } catch { /* A failed lookup doesn't hold the check-in. */ }
     const owing = Math.max(0, Number(b.balance))
     // Fully settled ahead — nothing to collect, the guest just takes the room.
     if (!(owing > 0)) return void act(() => bnb.checkinBooking(b.id).then((r) => r.booking), `${b.guest_name} checked into ${room.name}.`)

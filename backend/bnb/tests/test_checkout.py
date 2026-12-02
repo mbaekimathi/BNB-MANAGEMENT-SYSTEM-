@@ -177,6 +177,29 @@ class CheckoutTests(APITestCase):
         self.assertEqual(Decimal(self.get(b)["bill"]), Decimal("10000"))
         self.assertEqual(Decimal(self.get(b)["balance"]), Decimal("5000"))
 
+    def test_out_on_credit_flags_the_next_checkin_lookup(self):
+        """A client who left owing is flagged on the rollup-key lookup — the
+        client-credit call a check-in makes reports the balance still due,
+        and settling the stay clears the flag."""
+        b = self.book(start_offset_h=-26, end_offset_d=2)
+        self.assertEqual(self.pay(b, amount="5000", method="cash").status_code, 200)
+        self.assertEqual(self.checkout(b).status_code, 200)
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        self.assertEqual(r.status_code, 200, r.content)
+        j = r.json()
+        # 26h in = 2 nights slept of a 4-night booking — 5000 of 10000 paid.
+        self.assertEqual(Decimal(j["owed"]), Decimal("5000"))
+        self.assertEqual([o["id"] for o in j["owing"]], [b.pk])
+        self.assertEqual(Decimal(j["owing"][0]["balance"]), Decimal("5000"))
+        self.assertEqual(j["owing"][0]["room"], "Suite 9")
+        self.assertEqual(Decimal(j["total"]), Decimal("0"))
+        # Settling the balance flips the stay completed — the flag clears.
+        self.assertEqual(self.pay(b, amount="5000", method="cash").status_code, 200)
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        j = r.json()
+        self.assertEqual(Decimal(j["owed"]), Decimal("0"))
+        self.assertEqual(j["owing"], [])
+
     def test_late_checkout_keeps_billing(self):
         """A stay that ran past checkout bills the overrun once it closes —
         `actual_end` freezes the late nights onto the bill."""

@@ -987,19 +987,37 @@ class BookingViewSet(
     @action(detail=False, methods=["get"], url_path="client-credit")
     def client_credit(self, request):
         """A client's outstanding house-held credit — the unredeemed vouchers
-        on their rollup key. `?key=` takes the same key the clients rollup
-        reports (id:…/ph:…/em:…/nm:…), so a check-in can look the client up
-        before their booking exists."""
+        on their rollup key — plus what they still owe on stays checked out
+        on credit. `?key=` takes the same key the clients rollup reports
+        (id:…/ph:…/em:…/nm:…), so a check-in can look the client up and flag
+        both sides of their account before their booking exists."""
         key = (request.query_params.get("key") or "").strip()
         if not key:
             raise serializers.ValidationError({"key": "Send the client's rollup key."})
         qs = Voucher.objects.filter(key=key, redeemed_at__isnull=True).order_by("created_at")
+        # Stays the client left while still owing — flagged so the next
+        # check-in can warn the desk there's a balance to collect.
+        owing_qs = (
+            Booking.objects.filter(client_key=key, status=Booking.Status.CREDIT)
+            .select_related("room")
+            .prefetch_related("payments", "extra_packages", "companions")
+            .order_by("-actual_end")
+        )
         if request.user.role not in BNB_ROLES:
             qs = qs.filter(branch=request.user.branch)
+            owing_qs = owing_qs.filter(branch=request.user.branch)
         vouchers = list(qs)
         total = sum((v.amount for v in vouchers), Decimal(0))
+        owing = list(owing_qs)
         return Response({
             "total": str(total),
+            "owed": str(sum((b.due_total for b in owing), Decimal(0))),
+            "owing": [{
+                "id": b.id,
+                "room": b.room.name if b.room_id else None,
+                "checked_out": b.actual_end,
+                "balance": str(b.due_total),
+            } for b in owing],
             "vouchers": [{
                 "id": v.id, "code": v.code, "kind": v.kind,
                 "kind_label": v.get_kind_display(),

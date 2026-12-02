@@ -485,6 +485,17 @@ export interface CheckoutRequest {
 export interface ClientCredit {
   /** Sum of the unredeemed vouchers on the key. */
   total: string
+  /** Total still owed on stays the client checked out of on credit — the
+   *  flag a check-in shows so the desk collects the balance. */
+  owed: string
+  /** The out-on-credit stays the owed balance sits on, newest first. */
+  owing: {
+    id: number
+    room: string | null
+    /** When they actually left. */
+    checked_out: string | null
+    balance: string
+  }[]
   vouchers: {
     id: number
     code: string

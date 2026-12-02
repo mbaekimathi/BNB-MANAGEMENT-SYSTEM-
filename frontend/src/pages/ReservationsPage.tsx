@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Check, Clock, CreditCard, Gift, Hourglass, Lock, LogIn, Minus, Package, Phone, Plus, Receipt, RefreshCw, Search, Sparkles, Ticket, Users, Wallet, X, type LucideIcon } from 'lucide-react'
+import { AlarmClock, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Check, Clock, CreditCard, Gift, Hourglass, Lock, LogIn, Minus, Package, Phone, Plus, Receipt, RefreshCw, Search, Sparkles, Ticket, Users, Wallet, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState, type FocusEvent, type FormEvent, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
@@ -1096,6 +1096,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     return () => { live = false }
   }, [creditKey])
   const creditTotal = credit ? Number(credit.total) : 0
+  // What they still owe on earlier out-on-credit stays — flagged at the form
+  // so the desk knows the account carries a balance before registering them.
+  const owedTotal = credit ? Number(credit.owed) : 0
   const refMatch = phoneComplete(form.ref_phone) ? clients.find((c) => tail9(c.phone) === tail9(form.ref_phone)) : undefined
   // One referral per booking — offered when any member of the party is a new client.
   const partyNew = !sameDetails && companions.some((c) => phoneComplete(c.phone) && !clients.some((x) => tail9(x.phone) === tail9(c.phone)))
@@ -2179,6 +2182,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             {known && creditTotal > 0 && (
               <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-600 sm:col-span-2 dark:text-sky-400">
                 <Ticket className="size-3.5" /> {formatMoney(creditTotal)} advance credit on their account — applies to this bill on the payment card
+              </p>
+            )}
+            {known && owedTotal > 0 && (
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 sm:col-span-2 dark:text-amber-400">
+                <AlertTriangle className="size-3.5" /> Still owes {formatMoney(owedTotal)} — checked out on credit last time, the balance stays on their account
               </p>
             )}
             <div className="flex flex-wrap gap-2 sm:col-span-2">
