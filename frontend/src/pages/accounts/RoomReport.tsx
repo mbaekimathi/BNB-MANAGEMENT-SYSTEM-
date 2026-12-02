@@ -53,8 +53,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const pays = stays.flatMap((b) => (b.payments ?? []).filter((p) => inRange(p.created_at)))
         const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
         const billed = sum(stays.map((b) => Number(b.bill)))
-        /** Bill accrued to date — each occupied stay's elapsed nights only. */
-        const earned = sum(stays.map((b) => Number(b.earned)))
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) + sum(pays.map((p) => Number(p.amount)))
         const commission = sum(payouts.filter((e) => e.referral != null && payoutRoom.get(e.referral) === room.id).map((e) => Number(e.amount)))
         const referrers = [...new Set(stays.map((b) => b.referral?.referrer_name).filter((n): n is string => Boolean(n)))]
@@ -74,8 +72,10 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           commissionDue: sum(stays.map((b) => (b.referral ? Math.max(0, Number(b.referral.matured) - Number(b.referral.paid_out)) : 0))),
           /** Collected − commission — what the room's takings keep. */
           revenue: paid - commission,
-          /** Earned − paid; negative is money held ahead of the nights slept. */
-          balance: earned - paid,
+          /** Advance held — settled money ahead of the nights slept. */
+          advance: sum(stays.map((b) => Number(b.held))),
+          /** Credit owed — nights slept still past what's settled. */
+          credit: sum(stays.map((b) => Number(b.due))),
           referrers,
           /** Each stay's agreed nightly rate in the period — deduped. */
           rates: [...new Set(stays.map((b) => Number(b.nightly)))],
@@ -105,20 +105,21 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Balance (+ owed / - held)')
+    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Advance,Credit')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
         r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
-        r.revenue.toFixed(2), r.balance.toFixed(2),
+        r.revenue.toFixed(2), r.advance.toFixed(2), r.credit.toFixed(2),
       ].map(esc).join(','))
     })
     lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.nights, '',
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
       report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
-      (report.paid - report.commissions).toFixed(2), (report.billed - report.paid).toFixed(2)].map(esc).join(','))
+      (report.paid - report.commissions).toFixed(2), sum(report.rows.map((r) => r.advance)).toFixed(2),
+      sum(report.rows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
@@ -174,7 +175,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} ${t.muted}`}>Referred by</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Commission</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Revenue</th>
-                      <th className={`${TH} text-right ${TXT.rose}`}>Balance</th>
+                      <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
+                      <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -210,18 +212,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           {r.commissionDue > 0 && <span className={`block text-[10px] font-normal ${t.muted}`}>due {formatMoney(r.commissionDue)}</span>}
                         </td>
                         <td className={`${TD} text-right`}>{money(r.revenue, 'emerald')}</td>
-                        <td className={`${TD} text-right`}>
-                          {r.balance > 0 ? (
-                            <span className={`font-semibold ${TXT.rose}`}>{formatMoney(r.balance)}</span>
-                          ) : r.balance < 0 ? (
-                            <>
-                              <span className={`font-semibold ${TXT.green}`}>{formatMoney(-r.balance)}</span>
-                              <span className={`block text-[10px] font-normal ${t.muted}`}>held</span>
-                            </>
-                          ) : (
-                            <span className="text-slate-300 dark:text-slate-600">—</span>
-                          )}
-                        </td>
+                        <td className={`${TD} text-right`}>{money(r.advance, 'green')}</td>
+                        <td className={`${TD} text-right`}>{money(r.credit, 'rose')}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -240,12 +232,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(report.commissions)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid - report.commissions)}</td>
-                      <td className={`px-2 py-2.5 text-right`}>
-                        <span className={`block ${TXT.rose}`}>{formatMoney(sum(report.rows.map((r) => Math.max(0, r.balance))))}</span>
-                        {sum(report.rows.map((r) => Math.max(0, -r.balance))) > 0 && (
-                          <span className={`block text-[10px] font-semibold ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => Math.max(0, -r.balance))))} held</span>
-                        )}
-                      </td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => r.advance)))}</td>
+                      <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(sum(report.rows.map((r) => r.credit)))}</td>
                     </tr>
                   </tfoot>
                 </table>
