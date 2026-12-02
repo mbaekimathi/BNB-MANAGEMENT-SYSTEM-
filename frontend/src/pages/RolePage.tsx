@@ -540,8 +540,8 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
   const dayRest = occ?.kind === 'day_rest'
   const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
   const guest = occ ?? next
-  /** The desk note left on the guest's latest payment — shown under the
-   *  check-out line so 'paid through a relative' reads on the board. */
+  /** The desk note left on the guest's latest payment — pinned under the
+   *  countdown chip so 'paid through a relative' reads on the board. */
   const payNote = (guest?.payments ?? []).map((p) => p.note?.trim()).filter(Boolean).pop()
   /** Free rooms jump straight into check-in (a new reservation for the
    *  manager) with the room pre-picked — carried as router state, still
@@ -574,6 +574,15 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
               {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
             </span>
             <RoomTimer occ={occ} next={next} now={now} />
+            {payNote && (
+              <p
+                className="flex w-fit max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:text-sky-300"
+                title={payNote}
+              >
+                <NotepadText className="size-3.5 shrink-0" />
+                <span className="truncate">{payNote}</span>
+              </p>
+            )}
           </div>
         </div>
         <div className="min-w-0">
@@ -592,15 +601,6 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
             <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
           )}
         </p>
-        {payNote && (
-          <p
-            className="flex w-fit max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:text-sky-300"
-            title={payNote}
-          >
-            <NotepadText className="size-3.5 shrink-0" />
-            <span className="truncate">{payNote}</span>
-          </p>
-        )}
         {guest && <RoomBalance b={guest} />}
       </Link>
     </motion.div>

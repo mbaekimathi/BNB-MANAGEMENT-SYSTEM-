@@ -1,10 +1,10 @@
 import { PackageSearch, ReceiptText, ShoppingBag, Tags, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CellLink, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
+  CellLink, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -79,12 +79,12 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StatGroup t={t} cols="lg:grid-cols-4">
             <Stat t={t} i={0} icon={ShoppingBag} label="Packages sold" value={report.sales.length} hint={`${report.items.length} different items`} />
             <Stat t={t} i={1} icon={TrendingUp} label="Package revenue" value={formatMoney(report.total)} />
             <Stat t={t} i={2} icon={Tags} label="Catalogue" value={report.catalogueCount} hint="active packages" />
             <Stat t={t} i={3} icon={ReceiptText} label="Avg per sale" value={formatMoney(report.sales.length ? report.total / report.sales.length : 0)} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -97,7 +97,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <div className="p-5"><Empty t={t} icon={PackageSearch} title="No package sales in this period" text="Extra packages sold on bookings appear here." /></div>
             ) : (
               <>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -127,11 +127,11 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       </tr>
                     </tfoot>
                   </table>
-                </TableScroll>
+                </ListTable>
 
                 {/* Sales log — each sale with its guest and room */}
                 <p className={`border-t ${GRID} ${TXT.amber} bg-amber-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>Sales log</p>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -162,7 +162,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </TableScroll>
+                </ListTable>
               </>
             )}
           </SheetFrame>

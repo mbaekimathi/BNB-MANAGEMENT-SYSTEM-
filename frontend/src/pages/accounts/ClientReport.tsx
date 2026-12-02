@@ -1,10 +1,10 @@
 import { BedDouble, Search, TrendingUp, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   advanceUsed, clientDest, downloadCsv, esc, fmtD, initials, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -158,12 +158,12 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StatGroup t={t} cols="lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients" value={report.rows.length} hint="with bookings in period" />
             <Stat t={t} i={1} icon={BedDouble} label="Stays" value={report.rows.reduce((s, r) => s + r.stays, 0)} hint={`${report.rows.reduce((s, r) => s + r.nights, 0)} nights`} />
             <Stat t={t} i={2} icon={TrendingUp} label="Billed" value={formatMoney(report.billed)} />
             <Stat t={t} i={3} icon={Wallet} label="Collected" value={formatMoney(report.paid)} hint={`${formatMoney(report.advance)} held · ${formatMoney(report.credit)} owed`} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -212,7 +212,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 />
               </div>
             ) : (
-              <TableScroll>
+              <ListTable>
                 <table className="rtable w-full min-w-[62rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -329,7 +329,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </TableScroll>
+              </ListTable>
             )}
             <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
           </SheetFrame>

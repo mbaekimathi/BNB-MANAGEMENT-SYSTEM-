@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, Inbox, Loader2, type LucideIcon } from 'lucide-react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import { Children, cloneElement, isValidElement } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactElement, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { Link, type LinkProps } from 'react-router-dom'
 import type { Employee } from '../../lib/api'
 import type { EmployeeBrief } from '../../lib/hr'
@@ -41,7 +42,26 @@ export function Panel({ t, title, actions, children, className = '' }: T & { tit
   )
 }
 
-export function Stat({ t, icon: Icon, label, value, hint, i = 0 }: T & { icon: LucideIcon; label: string; value: ReactNode; hint?: string; i?: number }) {
+export function Stat({ t, icon: Icon, label, value, hint, i = 0, flat = false }: T & { icon: LucideIcon; label: string; value: ReactNode; hint?: string; i?: number; flat?: boolean }) {
+  if (flat) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.05 * i, duration: 0.35 }}
+        className="flex items-center gap-3 px-4 py-3"
+      >
+        <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className={`truncate text-xs ${t.muted}`}>{label}</p>
+          {hint && <p className={`truncate text-[11px] ${t.muted}`}>{hint}</p>}
+        </div>
+        <p className={`shrink-0 text-right text-sm font-semibold tabular-nums ${t.heading}`}>{value}</p>
+      </motion.div>
+    )
+  }
   return (
     <motion.div
       initial={{ opacity: 0, y: 14 }}
@@ -54,10 +74,24 @@ export function Stat({ t, icon: Icon, label, value, hint, i = 0 }: T & { icon: L
       </span>
       <div className="min-w-0">
         <p className={`truncate text-xs ${t.muted}`}>{label}</p>
-        <p className={`text-lg tabular-nums sm:text-2xl ${t.heading}`}>{value}</p>
+        <p className={`text-lg tabular-nums sm:text-xl ${t.heading}`}>{value}</p>
         {hint && <p className={`truncate text-[11px] ${t.muted}`}>{hint}</p>}
       </div>
     </motion.div>
+  )
+}
+
+/** A row of stat summaries — one divided list panel on phones, a card grid on
+ *  sm+. `cols` sets the extra grid columns at lg/xl. */
+export function StatGroup({ t, children, cols = 'lg:grid-cols-4' }: T & { children: ReactNode; cols?: string }) {
+  const items = Children.toArray(children)
+  return (
+    <>
+      <section className={`divide-y divide-slate-900/10 sm:hidden dark:divide-white/10 ${t.radius} ${t.card}`}>
+        {items.map((c) => (isValidElement(c) ? cloneElement(c as ReactElement<{ flat?: boolean }>, { flat: true }) : c))}
+      </section>
+      <div className={`hidden gap-3 sm:grid sm:grid-cols-2 sm:gap-4 ${cols}`}>{items}</div>
+    </>
   )
 }
 

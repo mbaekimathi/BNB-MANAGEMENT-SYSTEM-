@@ -1,5 +1,5 @@
 import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Children, Component, isValidElement, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Button, Panel } from '../../components/hr/ui'
@@ -589,6 +589,70 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
   )
 }
 
+/** Reads the text inside a node — used to spot label-less header cells. */
+const nodeText = (n: ReactNode): string =>
+  typeof n === 'string' || typeof n === 'number'
+    ? String(n)
+    : Array.isArray(n)
+      ? n.map(nodeText).join('')
+      : isValidElement(n)
+        ? nodeText((n.props as { children?: ReactNode }).children)
+        : ''
+
+/** A report table that stays a table on sm+ (inside TableScroll) but reads as
+ *  a stacked label:value list on phones — the mobile view is generated from
+ *  the table's own header cells, so every report converts without changing its
+ *  markup. Cells keep their elements, so links and pills still work. */
+export function ListTable({ children }: { children: ReactElement }) {
+  const sections = Children.toArray((children.props as { children?: ReactNode }).children).filter(isValidElement)
+  const part = (tag: string) => sections.find((s) => s.type === tag)
+  const headTr = part('thead') && Children.toArray((part('thead')!.props as { children?: ReactNode }).children).filter(isValidElement)[0]
+  const labels = headTr
+    ? Children.toArray((headTr.props as { children?: ReactNode }).children).map((c) =>
+        isValidElement(c) ? (c.props as { children?: ReactNode }).children : c,
+      )
+    : []
+  const rowsOf = (sec?: ReactElement) =>
+    sec ? Children.toArray((sec.props as { children?: ReactNode }).children).filter(isValidElement) : []
+  const bodyRows = rowsOf(part('tbody'))
+  const footRows = rowsOf(part('tfoot'))
+
+  const renderRow = (tr: ReactElement, footer: boolean, key: string | number | null) => {
+    const cells = Children.toArray((tr.props as { children?: ReactNode }).children).filter(isValidElement)
+    let col = 0
+    const lines = cells.map((td, i) => {
+      const p = td.props as { children?: ReactNode; colSpan?: number }
+      const span = p.colSpan ?? 1
+      const label = labels[col]
+      col += span
+      if (p.children == null || p.children === '') return null
+      if (span > 1) {
+        return <div key={i} className={`py-0.5 text-xs ${footer ? 'font-bold' : 'font-semibold'}`}>{p.children}</div>
+      }
+      if (nodeText(label).trim() === '#') {
+        return <div key={i} className="text-[11px] font-medium text-slate-400 dark:text-slate-500">#{p.children}</div>
+      }
+      return (
+        <div key={i} className="flex items-baseline justify-between gap-3 py-0.5 text-xs">
+          <span className="shrink-0 text-slate-500 dark:text-slate-400">{label}</span>
+          <span className="min-w-0 text-right">{p.children}</span>
+        </div>
+      )
+    })
+    return <div key={key} className="px-4 py-3">{lines}</div>
+  }
+
+  return (
+    <>
+      <div className="hidden sm:block"><TableScroll>{children}</TableScroll></div>
+      <div className="divide-y divide-slate-900/10 sm:hidden dark:divide-white/10">
+        {bodyRows.map((tr, i) => renderRow(tr, false, tr.key ?? `b${i}`))}
+        {footRows.map((tr, i) => renderRow(tr, true, tr.key ?? `f${i}`))}
+      </div>
+    </>
+  )
+}
+
 /** A corrected payment field → its label and display format. `changes` stores
  *  raw display strings; dates and money get the report's own format, a channel
  *  code its label. */
@@ -626,7 +690,7 @@ export function CorrectionsPanel({ t, me, rows, multi = false }: {
       <p className={`border-t ${GRID} ${TXT.amber} ${BAND.amber} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
         Payment corrections in this period · {rows.length}
       </p>
-      <TableScroll>
+      <ListTable>
         <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
           <thead>
             <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -672,7 +736,7 @@ export function CorrectionsPanel({ t, me, rows, multi = false }: {
             ))}
           </tbody>
         </table>
-      </TableScroll>
+      </ListTable>
     </>
   )
 }

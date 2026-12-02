@@ -1,13 +1,13 @@
 import { Award, Banknote, Gift, Hourglass, Search, TrendingUp, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { bnb, clientKeyOf, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import {
-  CellLink, GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  CellLink, GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, initials, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -126,14 +126,14 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={Gift} label="Vouchers issued" value={report.rows.length} />
             <Stat t={t} i={1} icon={Hourglass} label="Maturing" value={report.partial} hint="awaiting full payment" />
             <Stat t={t} i={2} icon={Award} label="Matured" value={report.matured} hint="paid in full — ready" />
             <Stat t={t} i={3} icon={TrendingUp} label="To be paid" value={formatMoney(report.maturedTotal)} hint={`${formatMoney(report.commission)} full value`} />
             <Stat t={t} i={4} icon={Wallet} label="Paid to referrers" value={formatMoney(report.paidOut)} hint="commission handed out" />
             <Stat t={t} i={5} icon={Banknote} label="Balance due" value={formatMoney(report.balance)} hint="matured, still owed" />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -192,7 +192,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 />
               </div>
             ) : (
-              <TableScroll>
+              <ListTable>
                 <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -230,7 +230,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </TableScroll>
+              </ListTable>
             )}
           </SheetFrame>
         </>

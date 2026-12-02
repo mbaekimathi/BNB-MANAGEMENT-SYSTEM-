@@ -1,10 +1,10 @@
 import { BedDouble, CreditCard, HandCoins, LogOut, Users } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  BAND, CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -148,12 +148,12 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StatGroup t={t} cols="lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients owing" value={report.clients.length} hint={`${report.away.length} not in session`} />
             <Stat t={t} i={1} icon={BedDouble} label="In session" value={report.inHouse.length} hint="guests in their rooms now" />
             <Stat t={t} i={2} icon={LogOut} label="Credit check-outs" value={report.rows.length} hint="in the selected period" />
             <Stat t={t} i={3} icon={HandCoins} label="Outstanding" value={formatMoney(report.outstanding)} hint={`${formatMoney(report.billed)} billed · ${formatMoney(report.paid)} paid`} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -177,7 +177,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <p className={`border-t ${GRID} ${TXT[g.hue]} ${BAND[g.hue]} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
                       {g.label} · {g.rows.length} · {formatMoney(sum(g.rows.map((c) => c.balance)))}
                     </p>
-                    <TableScroll>
+                    <ListTable>
                       <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
                         <thead>
                           <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -226,7 +226,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </tr>
                         </tfoot>
                       </table>
-                    </TableScroll>
+                    </ListTable>
                   </div>
                 ))
               )}
@@ -237,7 +237,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               {!report.rows.length ? (
                 <p className={`px-4 py-4 text-xs ${t.muted}`}>No credit check-outs in this period — guests who left with a balance still due appear here. Widen the range to look further back.</p>
               ) : (
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -272,7 +272,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </TableScroll>
+                </ListTable>
               )}
             </>
           </SheetFrame>

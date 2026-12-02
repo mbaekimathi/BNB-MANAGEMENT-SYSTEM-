@@ -1,10 +1,10 @@
 import { Banknote, HandCoins, ReceiptText, Users } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -124,12 +124,12 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StatGroup t={t} cols="lg:grid-cols-4">
             <Stat t={t} i={0} icon={Banknote} label="M-Pesa payments" value={report.rows.length} />
             <Stat t={t} i={1} icon={HandCoins} label="Collected" value={formatMoney(report.collected)} />
             <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="reversed collections" />
             <Stat t={t} i={3} icon={Users} label="Clients" value={report.clients.length} hint="paid via M-Pesa" />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -143,7 +143,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
             ) : (
               <>
                 {/* M-Pesa per client — every reference they paid with, rolled up */}
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -184,11 +184,11 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       </tr>
                     </tfoot>
                   </table>
-                </TableScroll>
+                </ListTable>
 
                 {/* M-Pesa payments log — each collection with its reference */}
                 <p className={`border-t ${GRID} ${TXT.green} bg-green-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>M-Pesa payments log</p>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -223,7 +223,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </TableScroll>
+                </ListTable>
               </>
             )}
           </SheetFrame>

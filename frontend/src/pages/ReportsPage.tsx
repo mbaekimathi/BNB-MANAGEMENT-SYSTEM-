@@ -9,6 +9,7 @@ import { isBranchRole } from '../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import ClientReport from './accounts/ClientReport'
 import CreditReport from './accounts/CreditReport'
+import ExpensesReport from './accounts/ExpensesReport'
 import KraStatement from './accounts/KraStatement'
 import MoneyFlowReport from './accounts/MoneyFlowReport'
 import MpesaStatement from './accounts/MpesaStatement'
@@ -23,6 +24,7 @@ import type { AccountPageProps } from './accounts/types'
 const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   '': MoneyFlowReport,
   cash: Report,
+  expenses: ExpensesReport,
   rooms: RoomReport,
   clients: ClientReport,
   referrals: ReferralReport,

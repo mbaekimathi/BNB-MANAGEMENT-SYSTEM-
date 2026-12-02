@@ -1,10 +1,10 @@
 import { ArrowDownToLine, ArrowLeftRight, Banknote, HandCoins, Scale, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, type Tone } from '../../components/hr/ui'
 import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
+  BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
   advanceUsed, downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -226,13 +226,13 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-5">
             <Stat t={t} i={0} icon={TrendingUp} label="Sales" value={formatMoney(totalIn)} hint={`${report.payments.length} guest payments + deposits`} />
             <Stat t={t} i={1} icon={ArrowDownToLine} label="Expenses" value={formatMoney(totalOut)} hint="spending, commissions, stock & drawings" />
             <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint={report.commPending ? `${formatMoney(report.commPending)} still pending` : 'within expenses'} />
             <Stat t={t} i={3} icon={Scale} label="Banking" value={formatMoney(net)} hint={net < 0 ? 'more went out than came in' : undefined} />
             <Stat t={t} i={4} icon={Wallet} label="Credits" value={formatMoney(committed)} hint="pending spend + guest balances" />
-          </div>
+          </StatGroup>
 
           <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card}`}>
             <div data-sheet-head className="flex flex-wrap items-center justify-between gap-3 bg-slate-800 px-4 py-3.5 text-white sm:px-5 dark:bg-slate-900">
@@ -250,7 +250,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
             {/* ---- Money flow by channel — column view ---- */}
             <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.sky} ${TXT.sky}`}>Money flow by channel</p>
-            <TableScroll>
+            <ListTable>
               <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -288,7 +288,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </tr>
                 </tfoot>
               </table>
-            </TableScroll>
+            </ListTable>
             <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
               Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
@@ -304,7 +304,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases and till drawings in the selected dates appear here." />
               </div>
             ) : (
-              <TableScroll>
+              <ListTable>
                 <table className="rtable w-full min-w-[44rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -340,7 +340,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </TableScroll>
+              </ListTable>
             )}
             <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
           </section>

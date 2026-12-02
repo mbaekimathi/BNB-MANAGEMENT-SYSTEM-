@@ -1,10 +1,10 @@
 import { AlertTriangle, CalendarCheck, HandCoins, ReceiptText, Undo2, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
+  BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -204,7 +204,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={HandCoins} label="Advances" value={report.rows.length} hint={`${report.methods.length} channels`} />
             <Stat t={t} i={1} icon={Wallet} label="Collected" value={formatMoney(report.collected)} />
             <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="cancelled reservations" />
@@ -217,7 +217,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
               t={t} i={5} icon={AlertTriangle} label="Overdue" value={formatMoney(report.overdue)}
               hint={`${report.clients.length} ${report.clients.length === 1 ? 'client' : 'clients'} owing · ${report.inHouse.length} in session`}
             />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -231,7 +231,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
               <div className="p-5"><Empty t={t} icon={Wallet} title="No advance payments in this period" text="Money collected ahead on reservations appears here — taken at registration or topped up later." /></div>
             ) : (
               <>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[30rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -259,11 +259,11 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                       </tr>
                     </tfoot>
                   </table>
-                </TableScroll>
+                </ListTable>
 
                 {/* Advance payments log — each payment with its guest and room */}
                 <p className={`border-t ${GRID} ${TXT.amber} bg-amber-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>Advance payments log</p>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -298,7 +298,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                       ))}
                     </tbody>
                   </table>
-                </TableScroll>
+                </ListTable>
               </>
             )}
 
@@ -316,7 +316,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                   <p className={`border-t ${GRID} ${TXT[g.hue]} ${BAND[g.hue]} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
                     {g.label} · {g.rows.length} · {formatMoney(sum(g.rows.map((c) => c.balance)))}
                   </p>
-                  <TableScroll>
+                  <ListTable>
                     <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                       <thead>
                         <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -359,7 +359,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                         </tr>
                       </tfoot>
                     </table>
-                  </TableScroll>
+                  </ListTable>
                 </div>
               ))
             )}
@@ -378,7 +378,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                       <p className={`border-t ${GRID} ${TXT[g.hue]} ${BAND[g.hue]} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
                         {g.label} · {g.rows.length} · {formatMoney(sum(g.rows.map((c) => c.balance)))}
                       </p>
-                      <TableScroll>
+                      <ListTable>
                         <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                           <thead>
                             <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -421,7 +421,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                             </tr>
                           </tfoot>
                         </table>
-                      </TableScroll>
+                      </ListTable>
                     </div>
                   ))
                 )}

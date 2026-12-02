@@ -1,11 +1,11 @@
 import { Banknote, BedDouble, CalendarCheck, DoorOpen, HandCoins, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../components/hr/ui'
-import { bnb, type PaymentMethod } from '../../lib/bnb'
+import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, type Tone } from '../../components/hr/ui'
+import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
-  advanceUsed, downloadCsv, esc, money, payTime, referralDest, roomDest, sum, useReportRange,
+  CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
+  advanceUsed, clientDest, downloadCsv, esc, money, payTime, referralDest, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -58,6 +58,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const rows = (rooms.data ?? [])
       .map((room) => {
         const stays = live.filter((b) => b.room === room.id && overlaps(b.start, b.end))
+        /** Who's in the room right now — the name cell deep-links to their
+         *  client portal; an empty room falls through to the room's own page. */
+        const occ = live.find((b) => b.room === room.id && b.status === 'occupied')
         const pays = stays.flatMap((b) => (b.payments ?? []).filter((p) => inRange(payTime(p))))
         const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
         const billed = sum(stays.map((b) => Number(b.bill)))
@@ -68,6 +71,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const referrers = [...new Set(refs.map((v) => v.referrer_name))]
         return {
           room,
+          ckey: occ ? clientKey(occ) : null,
           stays: stays.length,
           nights: sum(stays.map((b) => b.nights)),
           billed,
@@ -149,14 +153,14 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={BedDouble} label="Rooms" value={report.rows.length} hint={`${report.occupied} occupied in period`} />
             <Stat t={t} i={1} icon={CalendarCheck} label="Nights sold" value={report.nights} />
             <Stat t={t} i={2} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />
             <Stat t={t} i={3} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commissions)} />
             <Stat t={t} i={4} icon={Wallet} label="Total revenue" value={formatMoney(report.paid - report.commissions)} hint={`${formatMoney(report.billed - report.paid)} outstanding`} />
             <Stat t={t} i={5} icon={Banknote} label="Expenses" value={formatMoney(report.expenses)} hint={`${report.expenseCount} paid · excl. commissions`} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -168,7 +172,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             {!report.rows.length ? (
               <div className="p-5"><Empty t={t} icon={DoorOpen} title="No rooms registered" text="Rooms appear here once the manager registers them." /></div>
             ) : (
-              <TableScroll>
+              <ListTable>
                 <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -197,7 +201,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <tr key={r.room.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                         <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                         <td className={`${TD} text-xs font-semibold`}>
-                          <CellLink to={roomDest(me, r.room.id)} title="Open room" className="text-xs font-semibold">{r.room.name}</CellLink>
+                          <CellLink to={r.ckey ? clientDest(me, r.ckey) : roomDest(me, r.room.id)} title={r.ckey ? 'Open client portal' : 'Open room'} className="text-xs font-semibold">{r.room.name}</CellLink>
                           {scope === 'All branches' && <span className={`block text-[10px] font-normal ${t.muted}`}>{r.room.branch_name}</span>}
                         </td>
                         <td className={`${TD} font-medium`}>{r.room.type_label}</td>
@@ -254,7 +258,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </TableScroll>
+              </ListTable>
             )}
             {!!report.rows.length && (
               <p className={`flex items-center justify-end gap-3 border-t ${GRID} px-4 py-2.5 text-[11px]`}>

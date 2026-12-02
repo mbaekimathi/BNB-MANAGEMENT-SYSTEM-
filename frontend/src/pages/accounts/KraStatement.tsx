@@ -1,10 +1,10 @@
 import { BookOpen, HandCoins, Receipt, Users } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   clientDest, downloadCsv, esc, fmtDT, initials, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -137,12 +137,12 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <StatGroup t={t} cols="lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients" value={report.clients.length} hint="with a KRA reference" />
             <Stat t={t} i={1} icon={BookOpen} label="Bookings" value={report.rows.length} hint="carrying a reference" />
             <Stat t={t} i={2} icon={Receipt} label="References" value={new Set(report.rows.map((r) => r.reference)).size} hint="distinct tax references" />
             <Stat t={t} i={3} icon={HandCoins} label="Billed" value={formatMoney(report.billed)} hint={`${formatMoney(report.tax)} VAT · ${formatMoney(report.paid)} settled`} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -156,7 +156,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
             ) : (
               <>
                 {/* Clients with KRA references — every reference they registered */}
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -197,11 +197,11 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       </tr>
                     </tfoot>
                   </table>
-                </TableScroll>
+                </ListTable>
 
                 {/* KRA references log — each booking carrying a tax reference */}
                 <p className={`border-t ${GRID} ${TXT.teal} bg-teal-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>KRA references log</p>
-                <TableScroll>
+                <ListTable>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -238,7 +238,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </TableScroll>
+                </ListTable>
               </>
             )}
           </SheetFrame>

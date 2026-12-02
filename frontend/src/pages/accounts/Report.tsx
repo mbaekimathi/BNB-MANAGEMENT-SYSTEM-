@@ -1,10 +1,10 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
+  CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
   advanceUsed, clientDest, downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -194,14 +194,14 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={Banknote} label="Cash collected" value={formatMoney(report.cashIn)} />
             <Stat t={t} i={1} icon={Smartphone} label="M-Pesa collected" value={formatMoney(report.mpesaIn)} hint={`till ${formatMoney(mpesaNow)}`} />
             <Stat t={t} i={2} icon={CreditCard} label="Visa collected" value={formatMoney(report.visaIn)} hint={`card ${formatMoney(cardNow)}`} />
             <Stat t={t} i={3} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
             <Stat t={t} i={4} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint="referral payouts · within paid out" />
             <Stat t={t} i={5} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
-          </div>
+          </StatGroup>
 
           <SheetFrame t={t}>
             <SheetHead
@@ -215,7 +215,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <Empty t={t} icon={BedDouble} title="No stays in this period" text="Bookings overlapping the selected dates appear here with their payment breakdown." />
               </div>
             ) : (
-              <TableScroll>
+              <ListTable>
                 <table className="rtable w-full min-w-[58rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -314,7 +314,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </TableScroll>
+              </ListTable>
             )}
             <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
           </SheetFrame>
