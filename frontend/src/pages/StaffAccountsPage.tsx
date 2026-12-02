@@ -80,7 +80,7 @@ export default function StaffAccountsPage({ item, t, me }: { item: NavItem; t: W
     <div className="space-y-5">
       <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
 
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={Users} label="Staff accounts" value={data?.length ?? '—'} />
         <Stat t={t} i={1} icon={CircleCheck} label="Active" value={data ? count('active') : '—'} />
         <Stat t={t} i={2} icon={UserCheck} label="Pending activation" value={data ? count('pending') : '—'} />

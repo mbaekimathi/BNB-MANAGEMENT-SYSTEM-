@@ -7,6 +7,7 @@ router = DefaultRouter(trailing_slash=True)
 router.include_root_view = False
 router.register("branches", views.BranchViewSet, basename="bnb-branch")
 router.register("rooms", views.RoomViewSet, basename="bnb-room")
+router.register("room-activities", views.RoomActivityViewSet, basename="bnb-room-activity")
 router.register("packages", views.PackageViewSet, basename="bnb-package")
 router.register("bookings", views.BookingViewSet, basename="bnb-booking")
 router.register("referrals", views.ReferralViewSet, basename="bnb-referral")

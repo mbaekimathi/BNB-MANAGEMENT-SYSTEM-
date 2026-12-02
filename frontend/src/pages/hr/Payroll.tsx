@@ -70,7 +70,7 @@ export default function Payroll({ t }: HrPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={Wallet} label={`Net pay · ${label}`} value={formatMoney(sum((r) => r.net_pay))} hint={`${data?.length ?? 0} payslips`} />
         <Stat t={t} i={1} icon={CheckCircle2} label="Paid" value={formatMoney((data ?? []).filter((r) => r.status === 'paid').reduce((a, r) => a + Number(r.net_pay), 0))} hint={`${data?.filter((r) => r.status === 'paid').length ?? 0} paid`} />
         <Stat t={t} i={2} icon={Banknote} label="Still to pay" value={formatMoney((data ?? []).filter((r) => r.status === 'draft').reduce((a, r) => a + Number(r.net_pay), 0))} hint={`${data?.filter((r) => r.status === 'draft').length ?? 0} drafts`} />

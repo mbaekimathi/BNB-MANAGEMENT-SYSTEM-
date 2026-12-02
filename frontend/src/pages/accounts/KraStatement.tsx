@@ -131,7 +131,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients" value={report.clients.length} hint="with a KRA reference" />
             <Stat t={t} i={1} icon={BookOpen} label="Bookings" value={report.rows.length} hint="carrying a reference" />
             <Stat t={t} i={2} icon={Receipt} label="References" value={new Set(report.rows.map((r) => r.reference)).size} hint="distinct tax references" />

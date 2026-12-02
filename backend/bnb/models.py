@@ -242,6 +242,83 @@ def _delete_room_photo_files(sender, instance, **kwargs):
             field.delete(save=False)
 
 
+class RoomActivity(models.Model):
+    """Work carried out on rooms — a cleaning, repair, fumigation or setup job
+    the branch manager logs with the rooms it touched and its total price."""
+
+    class Category(models.TextChoices):
+        CLEANING = "cleaning", "Cleaning"
+        MAINTENANCE = "maintenance", "Maintenance & repairs"
+        RENOVATION = "renovation", "Renovation"
+        PEST_CONTROL = "pest_control", "Pest control"
+        INSPECTION = "inspection", "Inspection"
+        SETUP = "setup", "Room setup"
+        OTHER = "other", "Other"
+
+    class PaymentStatus(models.TextChoices):
+        PENDING = "pending", "Not paid"
+        PAID = "paid", "Paid"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="room_activities")
+    category = models.CharField(max_length=20, choices=Category.choices, default=Category.OTHER)
+    name = models.CharField("activity name", max_length=120)
+    description = models.TextField(blank=True)
+    rooms = models.ManyToManyField(Room, related_name="activities")
+    amount = models.DecimalField("total price", max_digits=12, decimal_places=2)
+    # 'paid' doubles the activity as a branch expense; 'pending' is a plain activity record.
+    payment_status = models.CharField(
+        "payment status", max_length=10, choices=PaymentStatus.choices, default=PaymentStatus.PENDING
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="room_activities_recorded",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["branch", "-created_at"], name="ract_branch_created"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} · {self.branch.name}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        self.sync_expense()
+
+    def sync_expense(self):
+        """A paid activity doubles as a branch expense — the 'Room activity'
+        category, named after the activity itself. An unpaid one keeps no
+        expense record, so it never shows on the Expense page."""
+        expense = self.expenses.first()
+        if self.payment_status == self.PaymentStatus.PAID:
+            if expense is None:
+                # Tie the spend to the branch's open till session when there is one.
+                session = TillSession.objects.filter(branch=self.branch, closed_at__isnull=True).first()
+                Expense.objects.create(
+                    branch=self.branch,
+                    session=session,
+                    activity=self,
+                    category=Expense.Category.ACTIVITY,
+                    name=self.name,
+                    amount=self.amount,
+                    payment_status=Expense.PaymentStatus.PAID,
+                    created_by=self.created_by,
+                )
+            else:
+                expense.name = self.name
+                expense.amount = self.amount
+                if expense.branch_id != self.branch_id:
+                    expense.branch = self.branch
+                    expense.session = None  # a till session belongs to the old branch
+                expense.save(update_fields=["name", "amount", "branch", "session"])
+        elif expense is not None:
+            expense.delete()
+
+
 class Booking(models.Model):
     """A guest reservation or an active stay against a room of a BnB branch."""
 
@@ -1116,6 +1193,7 @@ class Expense(models.Model):
         MARKETING = "marketing", "Marketing"
         FOOD_BEVERAGE = "food_beverage", "Food & beverage"
         COMMISSION = "commission", "Referral commission"
+        ACTIVITY = "activity", "Room activity"
         OTHER = "other", "Other"
 
     class PaymentStatus(models.TextChoices):
@@ -1138,6 +1216,11 @@ class Expense(models.Model):
     # The referral a commission payout settles — null on every ordinary expense.
     referral = models.ForeignKey(
         Referral, on_delete=models.SET_NULL, null=True, blank=True, related_name="payouts"
+    )
+    # The room activity a 'Room activity' expense was generated from — null on
+    # ordinary expenses; deleting the activity takes its expense with it.
+    activity = models.ForeignKey(
+        RoomActivity, on_delete=models.CASCADE, null=True, blank=True, related_name="expenses"
     )
     category = models.CharField(max_length=20, choices=Category.choices, default=Category.OTHER)
     name = models.CharField("expense name", max_length=160)

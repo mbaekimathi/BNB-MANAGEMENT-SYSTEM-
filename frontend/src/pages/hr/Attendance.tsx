@@ -61,7 +61,7 @@ export default function Attendance({ t }: HrPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={CalendarCheck} label="Present" value={count('present')} />
         <Stat t={t} i={1} icon={CalendarCheck} label="Late" value={count('late')} />
         <Stat t={t} i={2} icon={CalendarCheck} label="Absent" value={count('absent')} />

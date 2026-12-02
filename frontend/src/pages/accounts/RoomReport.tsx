@@ -129,7 +129,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <Stat t={t} i={0} icon={BedDouble} label="Rooms" value={report.rows.length} hint={`${report.occupied} occupied in period`} />
             <Stat t={t} i={1} icon={CalendarCheck} label="Nights sold" value={report.nights} />
             <Stat t={t} i={2} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />

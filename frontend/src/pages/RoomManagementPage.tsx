@@ -94,7 +94,7 @@ export default function RoomManagementPage({ item, t, me, view = 'list' }: { ite
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={BedDouble} label="Rooms" value={data?.length ?? '—'} />
             <Stat t={t} i={1} icon={CircleCheck} label="Active" value={data ? active : '—'} />
             <Stat t={t} i={2} icon={Wrench} label="Under maintenance" value={data ? maintenance : '—'} />

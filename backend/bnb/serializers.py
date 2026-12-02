@@ -11,7 +11,7 @@ from rest_framework import serializers
 
 from accounts.models import User, six_digit_code
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
 from .permissions import TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -800,6 +800,59 @@ class RoomSerializer(serializers.ModelSerializer):
             if p.position != i:
                 p.position = i
                 p.save(update_fields=["position"])
+
+
+class RoomActivitySerializer(serializers.ModelSerializer):
+    """A logged room activity — the rooms it touched must belong to its branch."""
+
+    branch = serializers.PrimaryKeyRelatedField(
+        queryset=Branch.objects.all(), required=False, allow_null=True, default=_UserBranchDefault()
+    )
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    category_label = serializers.CharField(source="get_category_display", read_only=True)
+    payment_status_label = serializers.CharField(source="get_payment_status_display", read_only=True)
+    rooms = serializers.PrimaryKeyRelatedField(queryset=Room.objects.all(), many=True)
+    room_names = serializers.SerializerMethodField()
+    created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
+
+    class Meta:
+        model = RoomActivity
+        fields = [
+            "id", "branch", "branch_name", "category", "category_label",
+            "name", "description", "rooms", "room_names", "amount",
+            "payment_status", "payment_status_label", "created_by_name", "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    def get_room_names(self, obj):
+        return [room.name for room in obj.rooms.all()]
+
+    def validate_name(self, value):
+        return value.strip()
+
+    def validate_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("The total price can't be negative.")
+        return value
+
+    def validate_rooms(self, value):
+        if not value:
+            raise serializers.ValidationError("Tick at least one room.")
+        return value
+
+    def validate(self, attrs):
+        # The branch the activity will actually be saved under — the caller's own
+        # for branch roles, the chosen/existing one for company roles.
+        user_branch = self.context.get("user_branch")
+        if self.instance:
+            branch = self.instance.branch if user_branch else (attrs.get("branch") or self.instance.branch)
+        else:
+            branch = user_branch or attrs.get("branch")
+        rooms = attrs.get("rooms")
+        if branch and rooms is not None:
+            if any(room.branch_id != branch.id for room in rooms):
+                raise serializers.ValidationError({"rooms": "Every room must belong to this branch."})
+        return attrs
 
 
 class BookingGuestSerializer(serializers.ModelSerializer):
@@ -2261,6 +2314,8 @@ class TillSessionSerializer(serializers.ModelSerializer):
     mpesa_in_count = serializers.SerializerMethodField()
     card_in = serializers.SerializerMethodField()
     card_in_count = serializers.SerializerMethodField()
+    advance_in = serializers.SerializerMethodField()
+    credit_due = serializers.SerializerMethodField()
     expected = serializers.SerializerMethodField()
     expected_mpesa = serializers.SerializerMethodField()
     expected_card = serializers.SerializerMethodField()
@@ -2277,6 +2332,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
             "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
+            "advance_in", "credit_due",
             "expected", "expected_mpesa", "expected_card",
             "over_short", "over_short_mpesa", "over_short_card",
         ]
@@ -2401,6 +2457,43 @@ class TillSessionSerializer(serializers.ModelSerializer):
 
     def get_card_in_count(self, obj):
         return self._channel_count(obj, "card", BookingPayment.Method.VISA)
+
+    def get_advance_in(self, obj):
+        """Advance money collected inside the session — prepayment-flagged
+        payments plus legacy deposits recorded in the window. A memo column:
+        the money already sits inside the channel totals."""
+        if hasattr(obj, "_advance_in"):
+            return str(Decimal(obj._advance_in))
+        end = obj.closed_at or timezone.now()
+        prepaid = BookingPayment.objects.filter(
+            booking__branch=obj.branch, prepayment=True,
+            created_at__gte=obj.opened_at, created_at__lt=end,
+        ).aggregate(s=Sum("amount"))["s"] or Decimal(0)
+        dep = Booking.objects.filter(
+            branch=obj.branch, deposit__gt=0,
+            created_at__gte=obj.opened_at, created_at__lt=end,
+        ).aggregate(s=Sum("deposit"))["s"] or Decimal(0)
+        return str(prepaid + dep)
+
+    def _credit_bookings(self, obj):
+        """Stays the session checked out — a `credit` status means the guest
+        left still owing; their `due` is the client credit the session never
+        collected. A balance settled since flips back to completed and drops
+        off, like the credit report."""
+        end = obj.closed_at or timezone.now()
+        return (
+            Booking.objects.filter(
+                branch=obj.branch, status=Booking.Status.CREDIT,
+                actual_end__gte=obj.opened_at, actual_end__lt=end,
+            )
+            .select_related("room")
+            .prefetch_related("payments", "extra_packages", "companions__room")
+        )
+
+    def get_credit_due(self, obj):
+        if hasattr(obj, "_credit_due"):
+            return str(Decimal(obj._credit_due))
+        return str(sum((b.due_total for b in self._credit_bookings(obj)), Decimal(0)))
 
     def _expected(self, obj):
         """The drawer only holds cash — M-Pesa/card spending doesn't touch it.

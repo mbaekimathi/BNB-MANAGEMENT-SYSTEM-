@@ -1160,7 +1160,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       setRateEdit(null)
     }
     return (
-      <div className={`mt-1 min-w-[240px] rounded-lg border px-3 py-2 ${wa.divider}`}>
+      <div className={`mt-1 min-w-[min(15rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>
         {rows.map((row) => {
           const eff = row.rate ?? listed(row.room)
           const editing = rateEdit?.key === row.key
@@ -1247,7 +1247,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       d.ref_name ? ['Gift voucher', `${formatMoney(d.ref_commission === '' ? refAutoFor(d) : Number(d.ref_commission))}${d.ref_commission === '' ? ' · auto' : ''}`] : null,
     ].filter(Boolean) as [string, ReactNode][]
     return (
-      <div className={`mt-1 min-w-[250px] rounded-lg border px-3 py-2 ${wa.divider}`}>
+      <div className={`mt-1 min-w-[min(15.625rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>
         {rows.map(([k, v], i) => (
           <div key={i} className="flex items-baseline justify-between gap-4 py-0.5">
             <span className={`shrink-0 text-[12px] ${wa.muted}`}>{k}</span>
@@ -1314,7 +1314,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   const receiptWidget = (w: Extract<Widget, { type: 'receipt' }>) => {
     const b = w.booking
     return (
-      <div className={`mt-1 min-w-[250px] rounded-lg border px-3 py-2 ${wa.divider}`}>
+      <div className={`mt-1 min-w-[min(15.625rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>
         <div className="flex items-center justify-between">
           <span className={`text-[13px] font-bold ${wa.text}`}>{b.kind_label} #{b.id}</span>
           <span className="rounded-full bg-[#00a884]/15 px-2 py-0.5 text-[11px] font-semibold text-[#00a884]">{b.status_label}</span>

@@ -19,9 +19,9 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .models import Booking, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -194,6 +194,43 @@ class RoomViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         # Branch roles can't move a room to another branch.
+        if self.request.user.role not in BNB_ROLES:
+            serializer.validated_data.pop("branch", None)
+        serializer.save()
+
+
+class RoomActivityViewSet(viewsets.ModelViewSet):
+    """Logged room activities (cleaning, repairs, setups…) are scoped to the
+    caller's branch; Admin/IT Support see every branch's."""
+
+    permission_classes = [CanManageRooms]
+    serializer_class = RoomActivitySerializer
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = RoomActivity.objects.select_related("branch", "created_by").prefetch_related("rooms")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(branch_id=branch)
+            return qs
+        return qs.filter(branch=user.branch)
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx["user_branch"] = self.request.user.branch
+        return ctx
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        branch = serializer.validated_data.get("branch") if user.role in BNB_ROLES else user.branch
+        if branch is None:
+            detail = "Pick a branch for this activity." if user.role in BNB_ROLES else "Your account isn't allocated to a branch yet."
+            raise serializers.ValidationError({"branch": detail})
+        serializer.save(branch=branch, created_by=user)
+
+    def perform_update(self, serializer):
+        # Branch roles can't move an activity to another branch.
         if self.request.user.role not in BNB_ROLES:
             serializer.validated_data.pop("branch", None)
         serializer.save()
@@ -1638,15 +1675,37 @@ class TillViewSet(
         for branch_id, group in by_branch.items():
             group.sort(key=lambda s: s.opened_at)
             first_open = group[0].opened_at
+            # All methods load — the advances memo also counts prepaid money
+            # that arrived outside the till channels (bank/other).
             pays = sorted(
                 BookingPayment.objects.filter(
                     booking__branch_id=branch_id,
-                    method__in=[m for m, _ in self._CHANNELS],
                     created_at__gte=first_open,
-                ).values_list("method", "created_at", "amount"),
+                ).values_list("method", "created_at", "amount", "prepayment"),
                 key=lambda p: p[1],
             )
             times = [p[1] for p in pays]
+            # Legacy deposits recorded in the period — the other half of
+            # advances collected, like the money-flow report's.
+            deps = sorted(
+                Booking.objects.filter(
+                    branch_id=branch_id, deposit__gt=0, created_at__gte=first_open,
+                ).values_list("created_at", "deposit"),
+                key=lambda d: d[0],
+            )
+            dep_times = [d[0] for d in deps]
+            # Stays checked out still owing — the client credit each session
+            # left unpaid (a settled balance flips back to completed).
+            owed = sorted(
+                (b.actual_end, b.due_total)
+                for b in Booking.objects.filter(
+                    branch_id=branch_id, status=Booking.Status.CREDIT,
+                    actual_end__gte=first_open,
+                ).select_related("room").prefetch_related(
+                    "payments", "extra_packages", "companions__room"
+                )
+            )
+            owed_times = [o[0] for o in owed]
             for s in group:
                 # Sessions don't overlap, so each window is one slice of the
                 # sorted payments — bisect it instead of scanning every row.
@@ -1656,6 +1715,13 @@ class TillViewSet(
                     sel = [p for p in window if p[0] == method]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
+                dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
+                s._advance_in = (
+                    sum((p[2] for p in window if p[3]), Decimal(0))
+                    + sum((d[1] for d in dep_slice), Decimal(0))
+                )
+                owed_slice = owed[bisect_left(owed_times, s.opened_at):bisect_left(owed_times, end)]
+                s._credit_due = sum((o[1] for o in owed_slice), Decimal(0))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

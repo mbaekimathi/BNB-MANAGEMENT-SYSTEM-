@@ -55,7 +55,7 @@ export default function IncomeRecords({ t }: AccountPageProps) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
         <Stat t={t} i={0} icon={Wallet} label="Room revenue" value={bookings.data ? formatMoney(totals.billed) : '—'} hint="billed across live bookings" />
         <Stat t={t} i={1} icon={CalendarCheck} label="Deposits held" value={bookings.data ? formatMoney(totals.deposits) : '—'} />
         <Stat t={t} i={2} icon={CreditCard} label="Advance payments" value={bookings.data ? formatMoney(totals.advance) : '—'} hint="received on top of deposits" />

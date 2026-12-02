@@ -119,7 +119,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <Stat t={t} i={0} icon={Gift} label="Vouchers issued" value={report.rows.length} />
             <Stat t={t} i={1} icon={Hourglass} label="Maturing" value={report.partial} hint="awaiting full payment" />
             <Stat t={t} i={2} icon={Award} label="Matured" value={report.matured} hint="paid in full — ready" />

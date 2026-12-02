@@ -22,7 +22,7 @@ const empty: SignupPayload = {
   photo: null,
 }
 
-const isPin = (pw: string) => /^\d{6}$/.test(pw)
+const isPin = (pw: string) => /^\d{6,}$/.test(pw)
 
 function passwordScore(pw: string) {
   if (isPin(pw)) return 2
@@ -75,9 +75,8 @@ export default function SignupPage() {
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) errs.email = 'Enter a valid email address.'
     if (!/^\+?[\d\s-]{9,20}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number.'
     if (!/^\d{6}$/.test(form.code)) errs.code = 'Choose a 6-digit code. You will use it to sign in.'
-    if (isPin(form.password)) {
-      if (form.password === form.code) errs.password = "Your 6-digit password can't be the same as your sign-in code."
-    } else if (form.password.length < 8) errs.password = 'Use a 6-digit number or at least 8 characters.'
+    if (!isPin(form.password) && form.password.length < 8)
+      errs.password = 'Use a 6+ digit number or at least 8 characters.'
     if (form.confirm_password !== form.password) errs.confirm_password = 'Passwords do not match.'
     return errs
   }
@@ -128,7 +127,7 @@ export default function SignupPage() {
               onError={(m) => setFields((prev) => ({ ...prev, photo: m }))}
             />
           </motion.div>
-          <motion.div custom={4} variants={section} className="grid gap-4 sm:grid-cols-2">
+          <motion.div custom={4} variants={section} className="grid gap-3 sm:gap-4 sm:grid-cols-2">
             <Field label="First name" icon={User} autoComplete="given-name" value={form.first_name} onChange={text('first_name')} error={fields.first_name} />
             <Field label="Last name" icon={User} autoComplete="family-name" value={form.last_name} onChange={text('last_name')} error={fields.last_name} />
           </motion.div>
@@ -143,7 +142,7 @@ export default function SignupPage() {
             <div>
               <Field label="Password" icon={LockKeyhole} type="password" autoComplete="new-password" value={form.password} onChange={text('password')} error={fields.password} />
               {!form.password && !fields.password && (
-                <p className="px-1 pt-1.5 text-[11px] text-slate-400 dark:text-slate-500">Use a 6-digit number or at least 8 characters.</p>
+                <p className="px-1 pt-1.5 text-[11px] text-slate-400 dark:text-slate-500">Use a 6+ digit number or at least 8 characters — it may match your sign-in code.</p>
               )}
               {form.password && (
                 <div className="mt-2 flex items-center gap-3 px-1">
@@ -152,7 +151,7 @@ export default function SignupPage() {
                       <span key={i} className={`h-1 flex-1 rounded-full transition-colors duration-300 ${i < score ? strength[score].color : 'bg-slate-200 dark:bg-white/10'}`} />
                     ))}
                   </div>
-                  <span className="w-20 text-right text-[11px] text-slate-500 dark:text-slate-400">{isPin(form.password) ? '6-digit PIN' : strength[score].label}</span>
+                  <span className="w-20 text-right text-[11px] text-slate-500 dark:text-slate-400">{isPin(form.password) ? 'Numeric PIN' : strength[score].label}</span>
                 </div>
               )}
             </div>

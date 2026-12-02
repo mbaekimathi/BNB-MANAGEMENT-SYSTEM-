@@ -224,7 +224,7 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
           )}
         </div>
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
             <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
             <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
           </div>

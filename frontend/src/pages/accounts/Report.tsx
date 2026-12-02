@@ -182,7 +182,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <Stat t={t} i={0} icon={Banknote} label="Cash collected" value={formatMoney(report.cashIn)} />
             <Stat t={t} i={1} icon={Smartphone} label="M-Pesa collected" value={formatMoney(report.mpesaIn)} hint={`till ${formatMoney(mpesaNow)}`} />
             <Stat t={t} i={2} icon={CreditCard} label="Visa collected" value={formatMoney(report.visaIn)} hint={`card ${formatMoney(cardNow)}`} />

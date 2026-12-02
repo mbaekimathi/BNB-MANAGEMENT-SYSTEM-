@@ -142,7 +142,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients owing" value={report.clients.length} hint={`${report.away.length} not in session`} />
             <Stat t={t} i={1} icon={BedDouble} label="In session" value={report.inHouse.length} hint="guests in their rooms now" />
             <Stat t={t} i={2} icon={LogOut} label="Credit check-outs" value={report.rows.length} hint="in the selected period" />

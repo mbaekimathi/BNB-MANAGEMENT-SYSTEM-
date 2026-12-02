@@ -34,7 +34,7 @@ export function PageLoader({ label = 'Haven Stays' }: { label?: string }) {
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className="relative grid min-h-screen place-items-center overflow-hidden bg-[#f5f2ec] dark:bg-ink-950"
+      className="relative grid min-h-dvh place-items-center overflow-hidden bg-[#f5f2ec] dark:bg-ink-950"
     >
       {/* ambient glows */}
       <div aria-hidden className="pointer-events-none absolute inset-0">

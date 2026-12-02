@@ -204,7 +204,7 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
         }
       />
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={Contact} label="Clients" value={data ? scoped.length : '—'} />
         <Stat t={t} i={1} icon={Users} label="Repeat clients" value={data ? scoped.filter((c) => c.stays > 1).length : '—'} />
         <Stat t={t} i={2} icon={BedDouble} label="In house now" value={data ? scoped.filter((c) => c.in_house).length : '—'} />

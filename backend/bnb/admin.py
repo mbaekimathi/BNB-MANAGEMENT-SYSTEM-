@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, Expense, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, Expense, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 
 
 class BranchSettingsInline(admin.StackedInline):
@@ -51,6 +51,20 @@ class RoomAdmin(admin.ModelAdmin):
     list_filter = ["status", "room_type", "branch"]
     search_fields = ["name", "branch__name"]
     readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(RoomActivity)
+class RoomActivityAdmin(admin.ModelAdmin):
+    ordering = ["-created_at"]
+    list_display = ["name", "branch", "category", "amount", "payment_status", "rooms_touched", "created_by", "created_at"]
+    list_filter = ["category", "payment_status", "branch"]
+    search_fields = ["name", "branch__name", "rooms__name"]
+    readonly_fields = ["created_at", "updated_at"]
+    filter_horizontal = ["rooms"]
+
+    @admin.display(description="Rooms affected")
+    def rooms_touched(self, obj):
+        return ", ".join(obj.rooms.values_list("name", flat=True))
 
 
 class BookingGuestInline(admin.TabularInline):

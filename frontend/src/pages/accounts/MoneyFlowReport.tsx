@@ -221,7 +221,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Stat t={t} i={0} icon={TrendingUp} label="Sales" value={formatMoney(totalIn)} hint={`${report.payments.length} guest payments + deposits`} />
             <Stat t={t} i={1} icon={ArrowDownToLine} label="Expenses" value={formatMoney(totalOut)} hint="spending, commissions, stock & drawings" />
             <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint={report.commPending ? `${formatMoney(report.commPending)} still pending` : 'within expenses'} />

@@ -34,7 +34,7 @@ export default function BnbOverview({ t, base }: BnbPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
         <Stat t={t} i={0} icon={Building2} label="Registered branches" value={data?.length ?? '—'} />
         <Stat
           t={t} i={1} icon={MapPin} label="Latest branch"

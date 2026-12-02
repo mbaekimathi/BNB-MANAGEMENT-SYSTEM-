@@ -110,7 +110,7 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={CheckCircle2} label="Stock paid for" value={data ? formatMoney(totals.paid) : '—'} />
         <Stat t={t} i={1} icon={Hourglass} label="Pending payment" value={data ? formatMoney(totals.pending) : '—'} />
         <Stat t={t} i={2} icon={Truck} label="Purchases recorded" value={data ? rows.length : '—'} />

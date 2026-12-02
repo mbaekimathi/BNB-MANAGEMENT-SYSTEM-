@@ -79,7 +79,7 @@ export default function KioskItemsPage({ item, t, me, view = 'list' }: { item: N
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
             <Stat t={t} i={0} icon={Package} label="Kiosk items" value={data?.length ?? '—'} />
             <Stat t={t} i={1} icon={Boxes} label="Units in stock" value={data ? units : '—'} />
             <Stat t={t} i={2} icon={ReceiptText} label="Stock value" value={data ? formatMoney(stockValue) : '—'} />
@@ -108,7 +108,7 @@ export default function KioskItemsPage({ item, t, me, view = 'list' }: { item: N
                 text={data?.length ? 'Try a different search.' : 'Use the Register item button to add the first item the kiosk sells.'}
               />
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <AnimatePresence initial={false}>
                   {items.map((it, i) => (
                     <motion.div

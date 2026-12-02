@@ -174,7 +174,7 @@ function ReceiptsTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
   const total = sum(receipts.map((r) => Number(r.total)))
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <Stat t={t} i={0} icon={ReceiptText} label="Receipts" value={receipts.length} />
         <Stat t={t} i={1} icon={ShoppingCart} label="Items sold" value={sum(receipts.flatMap((r) => r.lines).map((l) => l.quantity))} />
         <Stat t={t} i={2} icon={TrendingUp} label="Sales total" value={formatMoney(total)} />
@@ -239,7 +239,7 @@ function SalesTab({ t, sales, receipts }: {
 }) {
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={ReceiptText} label="Receipts" value={receipts.length} />
         <Stat t={t} i={1} icon={ShoppingCart} label="Units sold" value={sales.units} />
         <Stat t={t} i={2} icon={TrendingUp} label="Kiosk revenue" value={formatMoney(sales.revenue)} />
@@ -304,7 +304,7 @@ function MovementsTab({ t, moves }: { t: WorkspaceTheme; moves: KioskMovement[] 
   const outCount = sum(moves.filter((m) => m.kind === 'out').map((m) => m.quantity))
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <Stat t={t} i={0} icon={ArrowDownToLine} label="Stocked in" value={`${inCount} units`} />
         <Stat t={t} i={1} icon={ArrowUpFromLine} label="Stocked out" value={`${outCount} units`} />
         <Stat t={t} i={2} icon={Boxes} label="Movements" value={moves.length} />
@@ -361,7 +361,7 @@ function StockTab({ t, stock }: {
 }) {
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={Package} label="Items" value={stock.rows.length} />
         <Stat t={t} i={1} icon={Boxes} label="Units on hand" value={stock.units} />
         <Stat t={t} i={2} icon={TrendingUp} label="Stock value" value={formatMoney(stock.value)} />

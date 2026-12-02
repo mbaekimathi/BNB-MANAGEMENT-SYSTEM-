@@ -14,20 +14,20 @@ export default function HrOverview({ t, base }: HrPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={Users} label="All employees" value={data.total} hint={`${data.joined_last_30_days} joined in the last 30 days`} />
         <Stat t={t} i={1} icon={UserCheck} label="Active" value={data.status.active} />
         <Stat t={t} i={2} icon={UserPlus} label="Pending activation" value={data.status.pending} />
         <Stat t={t} i={3} icon={UserX} label="Suspended" value={data.status.suspended} />
       </div>
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={4} icon={CalendarCheck} label="Clocked in today" value={a.present + a.late} hint={`${a.late} late · ${a.absent} absent`} />
         <Stat t={t} i={5} icon={CalendarDays} label="On leave today" value={data.on_leave_today} hint={`${data.leave_pending} requests waiting`} />
         <Stat t={t} i={6} icon={Banknote} label={`Payroll · ${month}`} value={formatMoney(data.payroll_month.net_total)} hint={`${data.payroll_month.paid} of ${data.payroll_month.entries} payslips paid`} />
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-3 sm:gap-4 lg:grid-cols-2">
         <Panel t={t} title="Staff by role">
           <ul className="space-y-2.5">
             {data.roles.map((r) => (

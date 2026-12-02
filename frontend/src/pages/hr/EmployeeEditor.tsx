@@ -178,7 +178,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
             <button type="button" onClick={() => setShowPw((s) => !s)} className={`inline-flex items-center gap-1.5 text-xs sm:col-span-2 ${t.muted}`}>
               {showPw ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}{showPw ? 'Hide passwords' : 'Show passwords'}
             </button>
-            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6-digit number (not the same as the sign-in code) or 8+ characters.</p>
+            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6+ digit number or 8+ characters — it may match the sign-in code.</p>
           </fieldset>
         </div>
 

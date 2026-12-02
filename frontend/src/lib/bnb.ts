@@ -1026,7 +1026,7 @@ export interface TicketQuery {
   limit?: number
 }
 
-export type ExpenseCategory = 'supplies' | 'utilities' | 'maintenance' | 'salaries' | 'transport' | 'marketing' | 'food_beverage' | 'commission' | 'other'
+export type ExpenseCategory = 'supplies' | 'utilities' | 'maintenance' | 'salaries' | 'transport' | 'marketing' | 'food_beverage' | 'commission' | 'activity' | 'other'
 
 export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'supplies', label: 'Supplies' },
@@ -1037,6 +1037,7 @@ export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'marketing', label: 'Marketing' },
   { value: 'food_beverage', label: 'Food & beverage' },
   { value: 'commission', label: 'Referral commission' },
+  { value: 'activity', label: 'Room activity' },
   { value: 'other', label: 'Other' },
 ]
 
@@ -1199,6 +1200,13 @@ export interface TillSession {
   mpesa_in_count: number
   card_in: string
   card_in_count: number
+  /** Advance money collected inside the session — prepayment-flagged payments
+   *  plus legacy deposits recorded in the window. A memo: it already sits
+   *  inside the channel totals. */
+  advance_in: string
+  /** Client balances the session checked out still owing — guests who left
+   *  unpaid in the window (a settled debt drops back off). */
+  credit_due: string
   /** What each channel should hold: opening + payments in − channel drawings. */
   expected: string
   expected_mpesa: string
@@ -1250,6 +1258,54 @@ export const ROOM_TYPES: { value: RoomType; label: string }[] = [
   { value: 'suite', label: 'Suite' },
   { value: 'family', label: 'Family' },
 ]
+
+export type ActivityCategory = 'cleaning' | 'maintenance' | 'renovation' | 'pest_control' | 'inspection' | 'setup' | 'other'
+
+export const ACTIVITY_CATEGORIES: { value: ActivityCategory; label: string }[] = [
+  { value: 'cleaning', label: 'Cleaning' },
+  { value: 'maintenance', label: 'Maintenance & repairs' },
+  { value: 'renovation', label: 'Renovation' },
+  { value: 'pest_control', label: 'Pest control' },
+  { value: 'inspection', label: 'Inspection' },
+  { value: 'setup', label: 'Room setup' },
+  { value: 'other', label: 'Other' },
+]
+
+/** Work logged on rooms — a cleaning, repair or setup job with the rooms it
+ *  touched and its total price. Registered by the branch manager. */
+export interface RoomActivity {
+  id: number
+  branch: number
+  branch_name: string | null
+  category: ActivityCategory
+  category_label: string
+  name: string
+  description: string
+  /** The rooms this activity affected. */
+  rooms: number[]
+  room_names: string[]
+  /** Total price of the activity. */
+  amount: string
+  /** 'paid' doubles the activity as a branch expense; 'pending' is a plain record. */
+  payment_status: PayStatus
+  payment_status_label: string
+  created_by_name: string | null
+  created_at: string
+}
+
+export interface ActivityRegister {
+  /** Company roles (Admin/IT Support) pick the branch — branch staff get their own. */
+  branch?: number
+  category: ActivityCategory
+  name: string
+  description?: string
+  rooms: number[]
+  amount: string
+  /** 'paid' logs a 'Room activity' expense too; 'pending' (default) stays a plain record. */
+  payment_status?: PayStatus
+}
+
+export type ActivityEdit = Partial<ActivityRegister>
 
 export type KioskCategory = 'drinks' | 'snacks' | 'food' | 'toiletries' | 'other'
 
@@ -1461,6 +1517,14 @@ export const bnb = {
     return api.patch<Room>(`/bnb/rooms/${id}/`, { ...data, ...extras }).then((r) => r.data)
   },
   deleteRoom: (id: number) => api.delete(`/bnb/rooms/${id}/`),
+
+  /** `branch` scopes the list — company roles only. */
+  roomActivities: share((params: { branch?: number } = {}) =>
+    api.get<RoomActivity[]>('/bnb/room-activities/', { params }).then((r) => r.data),
+  ),
+  registerActivity: (data: ActivityRegister) => api.post<RoomActivity>('/bnb/room-activities/', data).then((r) => r.data),
+  updateActivity: (id: number, data: ActivityEdit) => api.patch<RoomActivity>(`/bnb/room-activities/${id}/`, data).then((r) => r.data),
+  deleteActivity: (id: number) => api.delete(`/bnb/room-activities/${id}/`),
 
   /** `branch` scopes the list — company roles only. */
   packages: share((params: { branch?: number } = {}) => api.get<ExtraPackage[]>('/bnb/packages/', { params }).then((r) => r.data)),

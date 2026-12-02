@@ -30,10 +30,16 @@
 @layer base {
   html { color-scheme: light; }
   html.dark { color-scheme: dark; }
+  /* A stray over-wide child can never push the page sideways — clip (unlike
+     hidden) doesn't become a scroll container, so sticky headers keep working. */
+  #root { overflow-x: clip; }
   /* Mobile (<768px): everything is rem-based, so one rule scales
      fonts — and the spacing around them — down ~12% on phones. */
   @media (max-width: 767.98px) {
     html { font-size: 14px; }
+    /* iOS zooms the viewport when a focused field is under 16px — pin form
+       controls at 16px on phones so tapping an input never jumps the layout. */
+    input, select, textarea { font-size: 16px !important; }
   }
   body {
     @apply bg-[#f5f2ec] font-sans text-slate-800 antialiased dark:bg-ink-950 dark:text-slate-100;
@@ -62,19 +68,20 @@
 }
 
 /* ---------- Responsive tables ----------
-   Below lg a .rtable flattens into one card per row — the header row is
-   dropped and each cell becomes a line inside the card. From lg up the
-   normal table layout applies (including its min-width + scroll wrapper).
-   A cell can set data-th="Label" to prefix its column name. */
-@media screen and (max-width: 1023.98px) {
+   Tablets and desktops keep the dense list format — the normal table inside
+   its overflow-x-auto scroll wrapper. Only phones (<768px) flatten a .rtable
+   into one compact card per row: the header row is dropped and each cell
+   becomes a slim line inside the card. A cell can set data-th="Label" to
+   prefix its column name. */
+@media screen and (max-width: 767.98px) {
   .rtable { display: block; width: 100%; min-width: 0 !important; }
   .rtable thead { display: none; }
-  .rtable tbody { display: grid; gap: 0.75rem; }
+  .rtable tbody { display: grid; gap: 0.5rem; }
   .rtable tbody tr {
     display: block;
     overflow: hidden;
     border: 1px solid rgb(148 163 184 / 0.28);
-    border-radius: 0.9rem;
+    border-radius: 0.75rem;
     background: rgb(148 163 184 / 0.06);
   }
   .rtable tbody tr > td,
@@ -82,6 +89,11 @@
     display: block;
     width: auto !important;
     max-width: none;
+    padding: 0.45rem 0.7rem;
+    /* Grid borders meant for the table read as stray lines inside a card —
+       the td+td rule below is the only separator. */
+    border-right: 0 !important;
+    border-bottom: 0 !important;
   }
   .rtable tbody tr > td + td,
   .rtable tbody tr > th + td { border-top: 1px solid rgb(148 163 184 / 0.14); }
@@ -94,6 +106,25 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     opacity: 0.55;
+  }
+  /* Totals footers keep their band styling but wrap as a flex row — cells
+     can't overflow the card, and colSpans dissolve into the wrap. */
+  .rtable tfoot { display: block; margin-top: 0.5rem; }
+  .rtable tfoot tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 1rem;
+    overflow: hidden;
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.7rem;
+  }
+  .rtable tfoot tr > td {
+    display: block;
+    width: auto !important;
+    max-width: 100%;
+    border: 0 !important;
+    padding: 0;
   }
 }
 
@@ -193,6 +224,20 @@ input:-webkit-autofill:focus {
     border-top: 1px solid #e2e8f0;
     font-size: 8.5px; color: #94a3b8;
   }
+
+  /* ---- Guest lists (guestListDoc.ts) ----
+     A plain numbered table — the simple client list the boards print. */
+  #report-print .gl-table { border-collapse: collapse; font-size: 9.5px; }
+  #report-print .gl-table th {
+    padding: 5px 8px; text-align: left;
+    font-size: 7.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+    color: #475569; border-bottom: 1.5px solid #0f172a;
+  }
+  #report-print .gl-table td { padding: 5px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  #report-print .gl-num { width: 24px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+  #report-print .gl-name { font-weight: 600; }
+  #report-print .gl-sub { margin-top: 1px; font-size: 8px; color: #64748b; }
+  #report-print .gl-due { color: #b91c1c; font-weight: 600; }
 
   /* ---- Guest / payment receipts (receiptDoc.ts) ----
      A monochrome till-receipt strip: fills 58/80 mm thermal paper edge to

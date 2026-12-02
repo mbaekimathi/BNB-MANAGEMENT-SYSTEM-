@@ -27,7 +27,7 @@ const blankSignup: MemberSignup = {
   role: 'branch_employee', password: '', confirm_password: '',
 }
 
-const isPin = (pw: string) => /^\d{6}$/.test(pw)
+const isPin = (pw: string) => /^\d{6,}$/.test(pw)
 
 export default function TeamShiftsPage({ item, t, me, view = 'list' }: { item: NavItem; t: WorkspaceTheme; me: Employee; view?: 'list' | 'register' | 'tasks' | 'pending' }) {
   const { data, error, loading, reload, setData } = useApi(() => hr.team({ sort: 'name' }))
@@ -132,7 +132,7 @@ export default function TeamShiftsPage({ item, t, me, view = 'list' }: { item: N
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Team members" value={data?.length ?? '—'} />
             <Stat t={t} i={1} icon={CircleCheck} label="Active" value={count('active')} />
             <Stat t={t} i={2} icon={UserCheck} label="Pending activation" value={count('pending')} />
@@ -563,7 +563,7 @@ function EditorPanel({ t, employee: u, onClose, onSaved }: { t: WorkspaceTheme; 
             <button type="button" onClick={() => setShowPw((s) => !s)} className={`inline-flex items-center gap-1.5 text-xs sm:col-span-2 ${t.muted}`}>
               {showPw ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}{showPw ? 'Hide passwords' : 'Show passwords'}
             </button>
-            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6-digit number (not the same as the sign-in code) or 8+ characters.</p>
+            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6+ digit number or 8+ characters — it may match the sign-in code.</p>
           </fieldset>
         </div>
 
@@ -628,9 +628,8 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
     if (!/^\S+@\S+\.\S+$/.test(form.email.trim())) errs.email = 'Enter a valid email address.'
     if (!/^\+?[\d\s-]{9,20}$/.test(form.phone.trim())) errs.phone = 'Enter a valid phone number.'
     if (!/^\d{6}$/.test(form.code)) errs.code = 'Choose a 6-digit code — the employee uses it to sign in.'
-    if (isPin(form.password)) {
-      if (form.password === form.code) errs.password = "The 6-digit password can't be the same as the sign-in code."
-    } else if (form.password.length < 8) errs.password = 'Use a 6-digit number or at least 8 characters.'
+    if (!isPin(form.password) && form.password.length < 8)
+      errs.password = 'Use a 6+ digit number or at least 8 characters.'
     if (form.confirm_password !== form.password) errs.confirm_password = 'Passwords do not match.'
     return errs
   }
@@ -729,7 +728,7 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
             <button type="button" onClick={() => setShowPw((s) => !s)} className={`inline-flex items-center gap-1.5 text-xs sm:col-span-2 ${t.muted}`}>
               {showPw ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}{showPw ? 'Hide passwords' : 'Show passwords'}
             </button>
-            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6-digit number (not the same as the sign-in code) or 8+ characters.</p>
+            <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>A 6+ digit number or 8+ characters — it may match the sign-in code.</p>
           </fieldset>
         </div>
 

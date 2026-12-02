@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, ChevronDown, Gift, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
+import { Check, ChevronDown, Gift, NotepadText, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Button, Input, Pill, Select, Textarea } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
@@ -92,6 +92,13 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [stampsOpen, setStampsOpen] = useState(!!b.actual_end)
   /** The payment open in the correction sheet. */
   const [fixing, setFixing] = useState<BookingPayment | null>(null)
+  /** The payment the room card's note line is read from — the latest with a
+   *  desk note, else the latest correctable one so a note can be attached
+   *  where none was captured at check-in. */
+  const notePay = useMemo(() => {
+    const pays = [...(b.payments ?? [])].reverse()
+    return pays.find((p) => p.note?.trim()) ?? pays.find((p) => p.method !== 'later' && p.method !== 'voucher')
+  }, [b.payments])
 
   const referral = b.referral
   /** A redeemed voucher is handed over — the referrer's details are locked. */
@@ -383,6 +390,24 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
             <p className={`mt-2 text-[11px] ${t.muted}`}>
               A blank rate bills the room's listed price. Raising the deposit counts as new money — the till must be open.
             </p>
+            {notePay && (
+              <div className={`mt-2.5 flex items-center gap-x-3 gap-y-1 px-3 py-2 text-xs ${t.radius} ${t.chip}`}>
+                <NotepadText className="size-3.5 shrink-0 text-sky-600 dark:text-sky-300" />
+                <span className={`shrink-0 ${t.muted}`}>Payment note</span>
+                <span className={`min-w-0 flex-1 truncate font-medium ${notePay.note?.trim() ? '' : t.muted}`}>
+                  {notePay.note?.trim() || 'None captured'}
+                </span>
+                {notePay.method !== 'later' && notePay.method !== 'voucher' && (
+                  <button
+                    type="button" onClick={() => setFixing(notePay)}
+                    title={`Correct payment ${notePay.receipt_number}`} aria-label="Correct the payment's note"
+                    className={`inline-grid size-7 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}
+                  >
+                    <Pencil className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </section>
           </>
           ) : (

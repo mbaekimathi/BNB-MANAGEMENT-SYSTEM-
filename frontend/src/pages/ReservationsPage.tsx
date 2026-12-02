@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Check, Clock, CreditCard, Gift, Hourglass, Lock, LogIn, Minus, Package, Phone, Plus, Receipt, RefreshCw, Search, Sparkles, Ticket, Users, Wallet, X, type LucideIcon } from 'lucide-react'
+import { AlarmClock, AlertTriangle, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Check, Clock, CreditCard, Gift, Hourglass, Lock, LogIn, Minus, Package, Phone, Plus, Printer, Receipt, RefreshCw, Search, Sparkles, Ticket, Users, Wallet, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useState, type FocusEvent, type FormEvent, type ReactNode, type TextareaHTMLAttributes } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
@@ -9,6 +9,7 @@ import { PhoneInput } from '../components/hr/PhoneInput'
 import { CheckinPayDialog } from './CheckinPay'
 import { PayState } from './GuestsInHousePage'
 import { printReceipt, type ReceiptLine } from './receiptDoc'
+import { printGuestList } from './guestListDoc'
 import { clientPath } from '../lib/roles'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
 import { bnb, CHECKIN_METHODS, clientKey, clientKeyOf, dayRestHours, PAYMENT_METHODS, stayLength, type Booking, type BookingStatus, type ClientCredit, type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room } from '../lib/bnb'
@@ -139,7 +140,7 @@ export default function ReservationsPage({ item, t, me }: { item: NavItem; t: Wo
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={CalendarCheck} label="Reservations" value={data ? upcoming.length : '—'} />
             <Stat t={t} i={1} icon={Clock} label="Arriving today" value={data ? arrivingToday : '—'} />
             <Stat t={t} i={2} icon={CalendarClock} label="Arriving this week" value={data ? arrivingWeek : '—'} />
@@ -158,6 +159,15 @@ export default function ReservationsPage({ item, t, me }: { item: NavItem; t: Wo
             </div>
             <Button t={t} variant="ghost" onClick={reload} className="sm:ml-auto">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
+            <Button
+              t={t} variant="ghost" disabled={!upcomingList.length}
+              onClick={() => void printGuestList({
+                title: item.label, me, bookings: upcomingList,
+                windowHead: 'Stay', windowText: (b) => `${fmtD(b.start)} → ${fmtD(b.end)} · ${stayLength(b)}`,
+              })}
+            >
+              <Printer className="size-3.5" /> Print list
             </Button>
           </div>
 
@@ -417,7 +427,7 @@ export function DayRestPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Hourglass} label="Resting now" value={data ? live.length : '—'} />
             <Stat t={t} i={1} icon={Users} label="Guests resting" value={data ? live.reduce((n, b) => n + b.guests, 0) : '—'} />
             <Stat t={t} i={2} icon={CalendarCheck} label="Day rests today" value={data ? today : '—'} />
@@ -436,6 +446,15 @@ export function DayRestPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
             </div>
             <Button t={t} variant="ghost" onClick={reload} className="sm:ml-auto">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
+            <Button
+              t={t} variant="ghost" disabled={!list.length}
+              onClick={() => void printGuestList({
+                title: item.label, me, bookings: list,
+                windowHead: 'Session', windowText: (b) => `${fmtDT(b.start)} → ${fmtDT(b.end)} · ${dayRestHours(b)} ${dayRestHours(b) === 1 ? 'hour' : 'hours'}`,
+              })}
+            >
+              <Printer className="size-3.5" /> Print list
             </Button>
           </div>
 
@@ -1816,7 +1835,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 </div>
                 {c!.ownDates && c!.room && cStay && (
                   <>
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
                       <Input t={t} label="Check-in — date & time" type="datetime-local" value={c!.start} onChange={(e) => setC(editing, 'start', e.target.value)} />
                       <Stepper
                         t={t} label={dayRest ? 'Hours to occupy' : 'Length of stay'}
@@ -1928,7 +1947,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           </p>
         ) : (
           <>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
               <div className="relative" onFocus={() => setSuggest('rp')} onBlur={blurSuggest}>
                 <PhoneInput t={t} label="Referrer's phone (optional)" value={form.ref_phone} onChange={(v) => { put('ref_phone', v); clearErr('referrer_phone') }} error={errors.referrer_phone} />
                 {suggest === 'rp' && <SuggestList t={t} items={phoneSug(form.ref_phone, referrers)} onPick={pickReferrer} />}
@@ -1938,7 +1957,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 {suggest === 'rn' && <SuggestList t={t} items={nameSug(form.ref_name, referrers)} onPick={pickReferrer} />}
               </div>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
               <Input
                 t={t} label="Voucher commission (optional)" type="number" min={0} step="0.01"
                 value={form.ref_commission}
@@ -1964,7 +1983,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         />
         {refFull > 0 && (
           <div className="space-y-3">
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
               <Select
                 t={t} label="Commission payout" value={refStatus}
                 onChange={(e) => { put('ref_payout_status', e.target.value); clearErr('referrer_payout_status'); clearErr('referrer_payout_amount') }}
@@ -2024,7 +2043,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         sub="ID, email, nationality & special requests."
         onClose={() => setExtrasFor(null)}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
           <EmailInput
             t={t} label="Email address" value={main ? form.guest_email : c!.email}
             onChange={(v) => main ? (put('guest_email', v), clearErr('guest_email')) : (setC(i, 'email', v), clearErr(`c${i}email`))}
@@ -2139,7 +2158,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   /** Card 1 — the main guest's contact details under the party-size stepper. */
   const mainGuestCard = (
     <>
-      <div className="mb-4 grid gap-4 sm:grid-cols-2">
+      <div className="mb-4 grid gap-3 sm:gap-4 sm:grid-cols-2">
         <Stepper t={t} label="People in the party" value={guests} min={1} max={30} onChange={setGuests} error={errors.guests} suffix={guests === 1 ? 'guest' : 'guests'} />
         {guests > 1 && (
           <label className={`flex cursor-pointer items-start gap-2.5 px-3 py-2.5 text-xs sm:col-span-2 ${t.radius} ${t.chip}`}>
@@ -2165,7 +2184,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         )}
       </div>
       <div className={`overflow-hidden ${t.radius} ${t.chip}`}>
-        <div className="grid gap-4 p-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:gap-4 p-3 sm:grid-cols-2">
             <div className="relative" onFocus={() => setSuggest('p')} onBlur={blurSuggest}>
               <PhoneInput t={t} label="Phone number (optional)" value={form.guest_phone} onChange={(v) => { put('guest_phone', v); clearErr('guest_phone') }} error={errors.guest_phone} />
               {suggest === 'p' && <SuggestList t={t} items={phoneSug(form.guest_phone)} onPick={pickGuest} />}
@@ -2210,7 +2229,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     const cMatch = phoneComplete(c.phone) ? clients.find((x) => tail9(x.phone) === tail9(c.phone)) : undefined
     return (
       <div className={`overflow-hidden ${t.radius} ${t.chip}`}>
-        <div className="grid gap-4 p-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:gap-4 p-3 sm:grid-cols-2">
           <div className="relative" onFocus={() => setSuggest(`cp${i}`)} onBlur={blurSuggest}>
             <PhoneInput t={t} label="Phone number (optional)" value={c.phone} onChange={(v) => { setC(i, 'phone', v); clearErr(`c${i}phone`) }} error={errors[`c${i}phone`]} />
             {suggest === `cp${i}` && <SuggestList t={t} items={phoneSug(c.phone)} onPick={(g) => pickCompanion(i, g)} />}
@@ -2246,7 +2265,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           ? 'Rooms are optional on a reservation — pick them now if you know them, or leave them unallocated and assign rooms when the guests arrive. Every guest follows these dates unless you give them their own.'
           : 'Allocate each guest a different room — every room-holder becomes their own client, with their own bill and payments. Two guests can\'t share the same room. Every guest follows these dates unless you give them their own.'}
       </p>
-      <div className={`grid gap-4 p-3 sm:grid-cols-2 ${t.radius} ${t.chip}`}>
+      <div className={`grid gap-3 sm:gap-4 p-3 sm:grid-cols-2 ${t.radius} ${t.chip}`}>
         <Input
           t={t} label={mode === 'reserve' ? 'Moving in — date & time' : 'Check-in — date & time'}
           type="datetime-local" value={form.start} onChange={(e) => { set('start')(e); clearErr('start') }} error={errors.start} required
@@ -2389,7 +2408,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 <Wallet className="size-3.5 shrink-0" />
                 Recorded as a real payment on the reservation — it counts toward the bill when the guest pays and lands in the open till.
               </p>
-              <div className={`grid gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
+              <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                 <Input
                   t={t} label="Amount received" type="number" min={0} step="0.01"
                   value={preRow.amount} onChange={(e) => { setPreField('amount', e.target.value); clearErr('pre_amount') }}
@@ -2467,7 +2486,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                       {paid > 0 && bal < 0 && <span className="text-emerald-600 dark:text-emerald-400"> · overpaid {formatMoney(-bal)}</span>}
                     </span>
                   </p>
-                  <div className={`grid gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
+                  <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                     <Select
                       t={t} label="Method" value={row.method}
                       onChange={(e) => {

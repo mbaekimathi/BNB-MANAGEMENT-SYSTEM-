@@ -11,7 +11,7 @@ from bnb.models import Branch
 from .models import User, six_digit_code
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
-PIN_RE = re.compile(r"\d{6}")
+PIN_RE = re.compile(r"\d{6,}")
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -98,10 +98,6 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
         password = attrs["password"]
         if PIN_RE.fullmatch(password):
-            if password == attrs.get("code"):
-                raise serializers.ValidationError(
-                    {"password": "Your 6-digit password can't be the same as your sign-in code."}
-                )
             return attrs
         candidate = User(**{k: v for k, v in attrs.items() if k not in ("password", "photo")})
         try:

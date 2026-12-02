@@ -59,7 +59,7 @@ export default function CheckInPage({ item, t }: { item: NavItem; t: WorkspaceTh
     <div className="space-y-5">
       <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={LogIn} label="Clocked in" value={formatTime(record?.clock_in ?? null)} />
         <Stat t={t} i={1} icon={LogOut} label="Clocked out" value={formatTime(record?.clock_out ?? null)} />
         <Stat t={t} i={2} icon={Timer} label="Time on shift" value={start ? elapsed(worked) : '—'} hint={onShift ? 'Still counting' : undefined} />

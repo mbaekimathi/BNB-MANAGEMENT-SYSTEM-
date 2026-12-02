@@ -62,7 +62,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
             <Stat t={t} i={0} icon={Calculator} label="Sessions" value={data ? sessions.length : '—'} hint="opened at this branch" />
             <Stat
               t={t} i={1} icon={DoorOpen} label="Till now" value={data ? (live ? 'Open' : 'Closed') : '—'}

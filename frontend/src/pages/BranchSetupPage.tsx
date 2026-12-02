@@ -82,7 +82,7 @@ export default function BranchSetupPage({ item, t, me }: { item: NavItem; t: Wor
         }
       />
 
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={Building2} label="Registered branches" value={branches.data?.length ?? '—'} />
         <Stat t={t} i={1} icon={Users} label="Branch managers" value={staff.data ? managers.length : '—'} />
         <Stat t={t} i={2} icon={UserX} label="Branches without a manager" value={branches.data && staff.data ? unmanned.length : '—'} />
@@ -455,7 +455,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
                   {showPw ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}{showPw ? 'Hide passwords' : 'Show passwords'}
                 </button>
                 <p className={`text-[11px] sm:col-span-2 ${t.muted}`}>
-                  The account starts active — the manager signs in straight away with this code and password. A 6-digit number (not the same as the code) or 8+ characters.
+                  The account starts active — the manager signs in straight away with this code and password. A 6+ digit number or 8+ characters — it may match the code.
                 </p>
               </fieldset>
             </>

@@ -98,16 +98,11 @@ class EmployeeUpdateSerializer(serializers.ModelSerializer):
             else:
                 attrs["branch"] = None
         password = attrs.get("new_password")
-        if password:
-            code = attrs.get("code", self.instance.code)
-            if PIN_RE.fullmatch(password):
-                if password == code:
-                    raise serializers.ValidationError({"new_password": "A 6-digit password can't be the same as the sign-in code."})
-            else:
-                try:
-                    password_validation.validate_password(password, self.instance)
-                except DjangoValidationError as exc:
-                    raise serializers.ValidationError({"new_password": list(exc.messages)})
+        if password and not PIN_RE.fullmatch(password):
+            try:
+                password_validation.validate_password(password, self.instance)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError({"new_password": list(exc.messages)})
         return attrs
 
     def update(self, instance, validated_data):

@@ -58,7 +58,7 @@ export default function BranchAllocation({ t }: HrPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
         <Stat t={t} i={0} icon={Building2} label="Registered branches" value={branches.data?.length ?? '—'} />
         <Stat t={t} i={1} icon={Users} label="Staff in branches" value={staff.length - unallocated.length} />
         <Stat t={t} i={2} icon={UserX} label="Waiting for a branch" value={unallocated.length} hint="Branch staff not allocated yet" />

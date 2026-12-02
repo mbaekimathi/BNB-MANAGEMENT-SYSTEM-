@@ -75,14 +75,15 @@ class AuthFlowTests(APITestCase):
         self.assertFalse(User.objects.get(code="482913").photo)
         self.assertIsNone(res.data["user"]["photo"])
 
-    def test_six_digit_password_allowed_but_not_same_as_code(self):
+    def test_numeric_password_allowed_even_same_as_code(self):
         res = self.signup(password="739104", confirm_password="739104")
         self.assertEqual(res.status_code, 201, res.data)
         User.objects.filter(code="482913").update(status=User.Status.ACTIVE)
         self.assertEqual(self.login(password="739104").status_code, 200)
         res = self.signup(code="555123", email="b@mail.test", password="555123", confirm_password="555123")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("password", res.data)
+        self.assertEqual(res.status_code, 201, res.data)
+        res = self.signup(code="777888", email="c@mail.test", password="12345678", confirm_password="12345678")
+        self.assertEqual(res.status_code, 201, res.data)
 
     def test_short_non_pin_password_rejected(self):
         res = self.signup(password="abc123", confirm_password="abc123")

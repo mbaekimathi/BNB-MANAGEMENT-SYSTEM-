@@ -120,7 +120,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Stat t={t} i={0} icon={Banknote} label="M-Pesa payments" value={report.rows.length} />
             <Stat t={t} i={1} icon={HandCoins} label="Collected" value={formatMoney(report.collected)} />
             <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="reversed collections" />

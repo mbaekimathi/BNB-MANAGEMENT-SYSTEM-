@@ -52,7 +52,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
         <Stat t={t} i={0} icon={Award} label="Commission matured" value={data ? formatMoney(totals.earned) : '—'} hint="earned from client payments" />
         <Stat t={t} i={1} icon={Wallet} label="Paid out" value={data ? formatMoney(totals.paidOut) : '—'} hint="handed to referrers" />
         <Stat t={t} i={2} icon={Hourglass} label="Outstanding" value={data ? formatMoney(totals.outstanding) : '—'} hint="matured, still owed" />

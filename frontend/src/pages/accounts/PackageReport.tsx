@@ -79,7 +79,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Stat t={t} i={0} icon={ShoppingBag} label="Packages sold" value={report.sales.length} hint={`${report.items.length} different items`} />
             <Stat t={t} i={1} icon={TrendingUp} label="Package revenue" value={formatMoney(report.total)} />
             <Stat t={t} i={2} icon={Tags} label="Catalogue" value={report.catalogueCount} hint="active packages" />

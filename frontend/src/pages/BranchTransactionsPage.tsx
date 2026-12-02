@@ -104,7 +104,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
         <div data-report-root className="space-y-5">
           <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Branch transactions" me={me} item={item} allowFuture />
 
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Receipt} label="Transactions" value={bookings.data ? list.length : '—'} hint="stays, reservations & day rests" />
             <Stat t={t} i={1} icon={CalendarClock} label="Billed" value={bookings.data ? formatMoney(billed) : '—'} />
             <Stat t={t} i={2} icon={Wallet} label="Collected" value={bookings.data ? formatMoney(paid) : '—'} />

@@ -132,7 +132,7 @@ export default function TicketsPage({ item, t, me, view = 'list' }: { item: NavI
     <div className="space-y-5">
       <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} />
 
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Stat t={t} i={0} icon={item.icon} label="Open & reopened" value={data ? openCount : '—'} />
         <Stat t={t} i={1} icon={RefreshCw} label="In progress" value={data ? working : '—'} />
         <Stat t={t} i={2} icon={AlarmClock} label="Urgent & high" value={data ? urgent : '—'} />

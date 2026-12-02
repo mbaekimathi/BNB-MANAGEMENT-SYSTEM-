@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Clock, Globe, Hourglass, IdCard, LogIn, LogOut, Mail, MessageSquare, Phone, Receipt, RefreshCw, Search, Users, Wallet } from 'lucide-react'
+import { AlarmClock, ArrowUpRight, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Clock, Globe, Hourglass, IdCard, LogIn, LogOut, Mail, MessageSquare, Phone, Printer, Receipt, RefreshCw, Search, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
@@ -8,11 +8,13 @@ import { bnb, clientKey, PAYMENT_METHODS, stayLength, type Booking, type Payment
 import { clientPath, rolePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { CheckinPayDialog } from './CheckinPay'
+import { printGuestList } from './guestListDoc'
 import { formatMoney, useApi } from '../lib/hr'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 const sameDay = (iso: string, now: number) => {
   const a = new Date(iso), b = new Date(now)
@@ -85,7 +87,7 @@ export default function GuestsInHousePage({ item, t, me }: { item: NavItem; t: W
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Guests in house" value={data ? inHouse.reduce((n, b) => n + b.guests, 0) : '—'} />
             <Stat t={t} i={1} icon={BedDouble} label="Occupied rooms" value={data ? inHouse.length : '—'} />
             <Stat t={t} i={2} icon={LogOut} label="Checking out today" value={data ? leavingToday : '—'} />
@@ -104,6 +106,15 @@ export default function GuestsInHousePage({ item, t, me }: { item: NavItem; t: W
             </div>
             <Button t={t} variant="ghost" onClick={reload} className="sm:ml-auto">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
+            <Button
+              t={t} variant="ghost" disabled={!list.length}
+              onClick={() => void printGuestList({
+                title: item.label, me, bookings: list,
+                windowHead: 'Stay', windowText: (b) => `${fmtD(b.start)} → ${fmtD(b.end)} · ${stayLength(b)}`,
+              })}
+            >
+              <Printer className="size-3.5" /> Print list
             </Button>
           </div>
 
@@ -410,7 +421,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="In house" value={data ? count('In house') : '—'} />
             <Stat t={t} i={1} icon={CalendarCheck} label="Reserved" value={data ? count('Reserved') : '—'} />
             <Stat t={t} i={2} icon={Hourglass} label="Day rest" value={data ? count('Day rest') : '—'} />
@@ -786,7 +797,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={LogOut} label="Due out today" value={data ? due.length : '—'} />
             <Stat t={t} i={1} icon={AlarmClock} label="Overdue checkouts" value={data ? overdue : '—'} />
             <Stat t={t} i={2} icon={Wallet} label="Unpaid balances" value={data ? unpaid : '—'} />
@@ -805,6 +816,15 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
             </div>
             <Button t={t} variant="ghost" onClick={reload} className="sm:ml-auto">
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
+            <Button
+              t={t} variant="ghost" disabled={!list.length}
+              onClick={() => void printGuestList({
+                title: item.label, me, bookings: list,
+                windowHead: 'Checkout due', windowText: (b) => fmtDT(b.end),
+              })}
+            >
+              <Printer className="size-3.5" /> Print list
             </Button>
           </div>
 

@@ -128,7 +128,7 @@ export default function Counter({ t, me }: AccountPageProps) {
         <>
           {current && (
             <>
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-5">
                 <Stat t={t} i={0} icon={Wallet} label="Opening" value={formatMoney(Number(current.opening_float) + Number(current.opening_mpesa) + Number(current.opening_card))} hint="cash + M-Pesa + Visa" />
                 <Stat t={t} i={1} icon={ArrowUpFromLine} label="Received" value={formatMoney(Number(current.cash_in) + Number(current.mpesa_in) + Number(current.card_in))} hint={`${current.cash_in_count + current.mpesa_in_count + current.card_in_count} ${current.cash_in_count + current.mpesa_in_count + current.card_in_count === 1 ? 'payment' : 'payments'} on bookings`} />
                 <Stat t={t} i={2} icon={ArrowDownToLine} label="Money out" value={formatMoney(Number(current.drawings_total) + Number(current.expenses_total) + Number(current.stock_out))} hint={`${current.drawings.length} ${current.drawings.length === 1 ? 'drawing' : 'drawings'} + expenses & stock`} />
@@ -176,6 +176,10 @@ interface TillRow {
   mpesa: number | null
   cash: number | null
   visa: number | null
+  /** Client credit the session left unpaid — money owed, outside the drawer. */
+  credit?: number | null
+  /** Advance money collected — a memo: it already sits inside the channels. */
+  advance?: number | null
   /** `in` adds a green +, `out` a red −, `diff` colours over/short. */
   sign?: 'in' | 'out' | 'diff'
   strong?: boolean
@@ -193,7 +197,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     {
       label: 'Received',
       hint: `${payCount} ${payCount === 1 ? 'payment' : 'payments'} on bookings`,
-      mpesa: Number(s.mpesa_in), cash: Number(s.cash_in), visa: Number(s.card_in), sign: 'in',
+      mpesa: Number(s.mpesa_in), cash: Number(s.cash_in), visa: Number(s.card_in), advance: Number(s.advance_in), sign: 'in',
     },
     {
       label: 'Drawings',
@@ -212,7 +216,8 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     },
     {
       label: 'Expected',
-      mpesa: Number(s.expected_mpesa), cash: Number(s.expected), visa: Number(s.expected_card), strong: true,
+      hint: 'drawer · plus client credit still owed',
+      mpesa: Number(s.expected_mpesa), cash: Number(s.expected), visa: Number(s.expected_card), credit: Number(s.credit_due), strong: true,
     },
   ]
   if (s.closed_at) {
@@ -241,13 +246,15 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
       )
     return <>{formatMoney(v)}</>
   }
-  const rowTotal = (r: TillRow) => (r.mpesa ?? 0) + (r.cash ?? 0) + (r.visa ?? 0)
+  /** Row totals take the credit owed too — advances stay out: that money is
+   *  already counted in its channel. */
+  const rowTotal = (r: TillRow) => (r.mpesa ?? 0) + (r.cash ?? 0) + (r.visa ?? 0) + (r.credit ?? 0)
   const th = 'px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wider'
   const td = 'border-t border-slate-900/10 px-3 py-2.5 text-right text-sm dark:border-white/10'
   return (
     <Panel t={t} title={title}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[28rem] border-collapse">
+        <table className="w-full min-w-[36rem] border-collapse">
           <thead>
             <tr className={t.muted}>
               <th className={`${th} text-left`}> </th>
@@ -259,6 +266,12 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
               </th>
               <th className={th}>
                 <span className="inline-flex items-center gap-1.5"><CreditCard className="size-3.5" /> Visa</span>
+              </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><HandCoins className="size-3.5" /> Credits</span>
+              </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><ArrowUpFromLine className="size-3.5" /> Advances</span>
               </th>
               <th className={th}>Total</th>
             </tr>
@@ -273,6 +286,8 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                 <td className={td}>{cell(r.mpesa, r.sign)}</td>
                 <td className={td}>{cell(r.cash, r.sign)}</td>
                 <td className={td}>{cell(r.visa, r.sign)}</td>
+                <td className={td}>{r.credit ? <span className="text-teal-700 dark:text-teal-300">{formatMoney(r.credit)}</span> : dash}</td>
+                <td className={td}>{r.advance ? <span className="text-violet-700 dark:text-violet-300">{formatMoney(r.advance)}</span> : dash}</td>
                 <td className={td}>{cell(rowTotal(r), r.sign)}</td>
               </tr>
             ))}

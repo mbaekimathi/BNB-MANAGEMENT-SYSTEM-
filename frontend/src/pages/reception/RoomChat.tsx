@@ -376,7 +376,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       b.status === 'cancelled' ? 'text-rose-500 bg-rose-500/10' :
       'text-[#667781] bg-black/5 dark:text-[#8696a0] dark:bg-white/10'
     return (
-      <div className="min-w-[250px]">
+      <div className="min-w-[min(15.625rem,100%)]">
         <div className="flex items-center justify-between gap-3">
           <span className={`truncate text-[13.5px] font-bold ${wa.text}`}>{b.guest_name}</span>
           <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${tone}`}>{b.kind_label} · {b.status_label}</span>

@@ -83,7 +83,10 @@ class HRApiTests(APITestCase):
         self.assertFalse(self.emp.photo)
         self.assertEqual(self.client.patch(url, {"code": "300300"}).status_code, 400)
         self.assertEqual(self.client.patch(url, {"email": "300300@x.test"}).status_code, 400)
-        self.assertEqual(self.client.patch(url, {"new_password": "200201"}).status_code, 400)
+        r = self.client.patch(url, {"new_password": "200201"})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.emp.refresh_from_db()
+        self.assertTrue(self.emp.check_password("200201"))
         self.assertEqual(self.client.patch(url, {"new_password": "short"}).status_code, 400)
         self.assertEqual(self.client.patch(url, {"phone": "abc"}).status_code, 400)
 

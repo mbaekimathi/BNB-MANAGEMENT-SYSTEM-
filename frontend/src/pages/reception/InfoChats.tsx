@@ -402,7 +402,7 @@ function DepList({ list, now, page = 15 }: { list: Booking[]; now: number; page?
   const [all, setAll] = useState(false)
   const shown = all ? list : list.slice(0, page)
   return (
-    <div className="mt-1 min-w-[240px]">
+    <div className="mt-1 min-w-[min(15rem,100%)]">
       {shown.map((b) => {
         const overdue = !sameDay(b.end, now)
         const bal = Number(b.balance)

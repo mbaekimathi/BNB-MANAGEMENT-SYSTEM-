@@ -80,7 +80,7 @@ export default function ExtraPackagesPage({ item, t, me, view = 'list' }: { item
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
             <Stat t={t} i={0} icon={Package} label="Packages" value={data?.length ?? '—'} />
             <Stat t={t} i={1} icon={CircleCheck} label="Active" value={data ? active : '—'} />
             <Stat t={t} i={2} icon={Ban} label="Suspended" value={data ? suspended : '—'} />
@@ -109,7 +109,7 @@ export default function ExtraPackagesPage({ item, t, me, view = 'list' }: { item
                 text={data?.length ? 'Try a different search.' : 'Use the Register package button to add your first package.'}
               />
             ) : (
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <AnimatePresence initial={false}>
                   {packages.map((p, i) => (
                     <motion.div

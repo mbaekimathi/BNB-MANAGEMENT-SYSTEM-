@@ -149,7 +149,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
             <Stat t={t} i={0} icon={Users} label="Clients" value={report.rows.length} hint="with bookings in period" />
             <Stat t={t} i={1} icon={BedDouble} label="Stays" value={report.rows.reduce((s, r) => s + r.stays, 0)} hint={`${report.rows.reduce((s, r) => s + r.nights, 0)} nights`} />
             <Stat t={t} i={2} icon={TrendingUp} label="Billed" value={formatMoney(report.billed)} />

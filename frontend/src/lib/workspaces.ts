@@ -213,6 +213,13 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
+        slug: 'room-management', label: 'Room management', short: 'Rooms', icon: BedDouble, description: 'Every room across all branches — register, edit, suspend or remove them.',
+        children: [
+          { slug: '', label: 'All rooms', short: 'Rooms', icon: BedDouble, description: 'Every room across all branches — register, edit, suspend or remove them.' },
+          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work logged on rooms across all branches — cleaning, repairs, setups — the rooms it affected and what it cost.' },
+        ],
+      },
+      {
         slug: 'permissions', label: 'Permissions', short: 'Access', icon: ShieldCheck, description: 'Decide what each role can see and do.',
         children: [
           { slug: '', label: 'Permissions', short: 'Access', icon: ShieldCheck, description: 'Decide what each role can see and do.' },
@@ -608,6 +615,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
         children: [
           { slug: '', label: 'Rooms', short: 'Rooms', icon: BedDouble, description: 'Room status, prices and maintenance.' },
           { slug: 'register', label: 'Register room', short: 'Register', icon: Plus, description: 'Add a new room to your branch.' },
+          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work done on rooms — cleaning, repairs, setups — the rooms it affected and what it cost.' },
         ],
       },
       {

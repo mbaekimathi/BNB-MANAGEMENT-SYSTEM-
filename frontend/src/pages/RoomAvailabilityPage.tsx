@@ -82,7 +82,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
         </Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
             <Stat t={t} i={0} icon={BedDouble} label="Free now" value={rooms.data ? count('free') : '—'} />
             <Stat t={t} i={1} icon={Users} label="Occupied" value={rooms.data ? count('occupied') : '—'} />
             <Stat t={t} i={2} icon={CalendarCheck} label="Reserved" value={rooms.data ? count('reserved') : '—'} />

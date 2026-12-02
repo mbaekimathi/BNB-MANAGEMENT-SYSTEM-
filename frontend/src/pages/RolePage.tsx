@@ -1,8 +1,8 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Empty, Loading } from '../components/hr/ui'
+import { Empty, Loading, Select } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
 import { WorkspaceLayout } from '../components/workspace/WorkspaceLayout'
 import { useAuth } from '../context/AuthContext'
@@ -10,7 +10,7 @@ import type { Employee } from '../lib/api'
 import { clientPath, isBranchRole, rolePath } from '../lib/roles'
 import { greetingFor, useNow } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
-import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, type Booking, type Room, type RoomType } from '../lib/bnb'
+import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, type Booking, type Branch, type Room, type RoomType } from '../lib/bnb'
 import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
 
@@ -35,6 +35,7 @@ const ReservationsPage = lazy(() => import('./ReservationsPage'))
 const DayRestPage = lazy(() => import('./ReservationsPage').then((m) => ({ default: m.DayRestPage })))
 const RegisterClientPage = lazy(() => import('./ReservationsPage').then((m) => ({ default: m.RegisterClientPage })))
 const ReportsPage = lazy(() => import('./ReportsPage'))
+const RoomActivitiesPage = lazy(() => import('./RoomActivitiesPage'))
 const RoomAvailabilityPage = lazy(() => import('./RoomAvailabilityPage'))
 const RoomManagementPage = lazy(() => import('./RoomManagementPage'))
 const StaffAccountsPage = lazy(() => import('./StaffAccountsPage'))
@@ -52,15 +53,6 @@ const REGISTER_DONE: Record<RegisterMode, [dest: string, label: string]> = {
   reserve: ['guests-in-house', 'Back to guests in house'],
   stay: ['guests-in-house/in-house', 'Back to guests in house'],
   dayrest: ['guests-in-house', 'Back to guests in house'],
-}
-
-/** The room-management section embedded in the admin console — a synthetic
- *  nav item gives it a heading; it manages rooms across every branch. */
-const ADMIN_ROOMS_ITEM: NavItem = {
-  slug: 'room-management',
-  label: 'Room management',
-  icon: BedDouble,
-  description: 'Every room across all branches — register, edit, suspend or remove them.',
 }
 
 /** Old report URLs under /accounts → the matching section in the new Reports module. */
@@ -86,10 +78,20 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
   const t = workspace.theme
   const now = useNow(60_000)
   const modules = workspace.nav.slice(1)
-  /** Receptionists and branch managers land on the live front-desk board —
-   *  a greeting plus every room as a live tile. Other roles get the profile
-   *  hero and a grid of their workspace's tools. */
-  const desk = user.role === 'branch_receptionist' || user.role === 'branch_manager'
+  /** Receptionists, branch managers and the admin land on the live front-desk
+   *  board — a greeting plus every room as a live tile. Other roles get the
+   *  profile hero and a grid of their workspace's tools. */
+  const desk =
+    user.role === 'branch_receptionist' || user.role === 'branch_manager' || user.role === 'admin'
+  /** Company roles see every branch's rooms — the board gets an all/per-branch
+   *  filter; '' means all branches. */
+  const companyWide = !isBranchRole(user.role)
+  const branches = useApi(
+    () => (desk && companyWide ? bnb.branches() : Promise.resolve(null)),
+    [desk, companyWide],
+  )
+  const [branch, setBranch] = useState('')
+  const branchId = branch ? Number(branch) : undefined
   return (
     <div className="space-y-6">
       {desk ? (
@@ -100,9 +102,16 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
               {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
             </h2>
             <p className={`relative mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
-            <DeskRoomStats t={t} />
+            <DeskRoomStats t={t} branch={branchId} />
           </section>
-          <FrontDeskRooms t={t} me={user} basePath={basePath} />
+          <FrontDeskRooms
+            t={t}
+            me={user}
+            basePath={basePath}
+            branches={companyWide ? (branches.data ?? []) : undefined}
+            branch={branch}
+            onBranch={setBranch}
+          />
         </>
       ) : (
         <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
@@ -141,7 +150,7 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
 
       {!desk && <section>
         <h3 className={`mb-3 text-base ${t.heading}`}>Your tools</h3>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {modules.map((item, i) => (
             <motion.div
               key={item.slug}
@@ -264,15 +273,25 @@ const ROOM_VIEW_KEY = 'frontdesk-room-view'
 const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family']
 
 /** Where a guest-free tile lands — the receptionist jumps to check-in or the
- *  availability board; the manager to a new reservation or the room list. */
+ *  availability board; the manager to a new reservation or the room list;
+ *  company roles have no desk flows, so their tiles land on the room report. */
 const vacantDest = (me: Employee, basePath: string, free: boolean) =>
   me.role === 'branch_manager'
     ? free
       ? `${basePath}/branch-transactions/new`
       : `${basePath}/room-management`
-    : free
-      ? `${basePath}/register-client/check-in`
-      : `${basePath}/room-availability`
+    : me.role === 'branch_receptionist'
+      ? free
+        ? `${basePath}/register-client/check-in`
+        : `${basePath}/room-availability`
+      : `${basePath}/reports/rooms`
+
+/** Where a tile with a guest lands — branch staff open the client's portal;
+ *  company roles have no portal, so the client summary report stands in. */
+const guestDest = (me: Employee, basePath: string, b: Booking) =>
+  isBranchRole(me.role)
+    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`
+    : `${basePath}/reports/clients`
 
 /** The live countdown under a room's status chip — occupied rooms count down
  *  to check-out, reserved rooms to the guest's arrival. Free and out-of-service
@@ -296,7 +315,7 @@ function RoomTimer({ occ, next, now }: { occ?: Booking; next?: Booking; now: Dat
  *  reserved and suspended (out-of-service) rooms. Uses the same live state a
  *  tile gets on the board below, so each number matches what the grid shows.
  *  Shares the rooms + fortnight bookings fetch via in-flight dedupe. */
-function DeskRoomStats({ t }: { t: WorkspaceTheme }) {
+function DeskRoomStats({ t, branch }: { t: WorkspaceTheme; branch?: number }) {
   const rooms = useApi(bnb.rooms)
   const bookings = useApi(recentBookings)
   const counts = useMemo(() => {
@@ -305,9 +324,10 @@ function DeskRoomStats({ t }: { t: WorkspaceTheme }) {
     const reserved = new Set(live.filter((b) => b.status === 'reserved').map((b) => b.room))
     const c: Record<RoomState, number> = { occupied: 0, reserved: 0, free: 0, unavailable: 0 }
     for (const r of rooms.data ?? [])
-      c[occupied.has(r.id) ? 'occupied' : r.status !== 'active' ? 'unavailable' : reserved.has(r.id) ? 'reserved' : 'free'] += 1
+      if (branch == null || r.branch === branch)
+        c[occupied.has(r.id) ? 'occupied' : r.status !== 'active' ? 'unavailable' : reserved.has(r.id) ? 'reserved' : 'free'] += 1
     return c
-  }, [rooms.data, bookings.data])
+  }, [rooms.data, bookings.data, branch])
   const ready = !!rooms.data
   const order: RoomState[] = ['free', 'occupied', 'reserved', 'unavailable']
   return (
@@ -334,7 +354,15 @@ function DeskRoomStats({ t }: { t: WorkspaceTheme }) {
  *  the room type; the pulsing chip is who's in it right now. Occupied and
  *  reserved rooms open that guest's client portal, the rest open the
  *  availability board. Shares the fortnight bookings fetch — no extra request. */
-function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
+function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
+  t: WorkspaceTheme
+  me: Employee
+  basePath: string
+  /** Company-role extras — an all/per-branch picker on the toolbar. */
+  branches?: Branch[]
+  branch?: string
+  onBranch?: (v: string) => void
+}) {
   const rooms = useApi(bnb.rooms)
   const bookings = useApi(recentBookings)
   // Half-minute tick keeps the tiles' check-out countdowns current.
@@ -352,6 +380,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
     for (const b of live.filter((x) => x.status === 'reserved').sort((a, c) => a.start.localeCompare(c.start)))
       if (b.room != null && !reserved.has(b.room)) reserved.set(b.room, b)
     return (rooms.data ?? [])
+      .filter((r) => !branch || r.branch === Number(branch))
       .map((room) => {
         const occ = occupied.get(room.id)
         const next = reserved.get(room.id)
@@ -359,7 +388,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
         return { room, occ, next, state }
       })
       .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name))
-  }, [rooms.data, bookings.data])
+  }, [rooms.data, bookings.data, branch])
 
   const query = q.trim().toLowerCase()
   const list = query
@@ -367,6 +396,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
         [
           room.name,
           room.type_label,
+          room.branch_name,
           occ?.kind === 'day_rest' ? DAY_REST_LOOK.label : state === 'unavailable' ? room.status_label : ROOM_STATE_LOOKS[state].label,
           occ?.guest_name,
           next?.guest_name,
@@ -402,6 +432,16 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
         </span>
       </div>
       <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+        {branches?.length ? (
+          <div className="sm:w-56 sm:shrink-0">
+            <Select t={t} value={branch} onChange={(e) => onBranch?.(e.target.value)} aria-label="Filter rooms by branch">
+              <option value="">All branches</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </Select>
+          </div>
+        ) : null}
         <div className="relative sm:max-w-xs sm:flex-1">
           <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
           <input
@@ -435,7 +475,7 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
         <Empty
           t={t}
           icon={BedDouble}
-          title={rows.length ? 'No rooms match your search' : 'No rooms yet'}
+          title={rows.length ? 'No rooms match your search' : branch ? 'No rooms at this branch yet' : 'No rooms yet'}
           text={rows.length ? 'Try a different search.' : 'The branch manager can register rooms from Room management.'}
         />
       ) : (
@@ -477,8 +517,8 @@ function FrontDeskRooms({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; 
 }
 
 /** One room on the front desk grid — occupied and reserved tiles land on the
- *  guest's client portal; free and out-of-service rooms land on the
- *  availability board. */
+ *  guest's client portal (the client report for company roles); free and
+ *  out-of-service rooms land on the availability board or room report. */
 function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
   t: WorkspaceTheme
   me: Employee
@@ -494,17 +534,24 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
   const dayRest = occ?.kind === 'day_rest'
   const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
   const guest = occ ?? next
+  /** The desk note left on the guest's latest payment — shown under the
+   *  check-out line so 'paid through a relative' reads on the board. */
+  const payNote = (guest?.payments ?? []).map((p) => p.note?.trim()).filter(Boolean).pop()
   /** Free rooms jump straight into check-in (a new reservation for the
    *  manager) with the room pre-picked — carried as router state, still
    *  changeable in the form's room picker. */
   const to = guest
-    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
+    ? guestDest(me, basePath, guest)
     : vacantDest(me, basePath, state === 'free')
   return (
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.35 }}>
       <Link
         to={to}
-        state={state === 'free' ? { room: room.id } : undefined}
+        state={
+          isBranchRole(me.role)
+            ? state === 'free' ? { room: room.id } : undefined
+            : { branch: room.branch }
+        }
         className={`group flex h-full flex-col gap-3 bg-gradient-to-br p-4 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
       >
         <div className="flex items-start justify-between gap-2">
@@ -525,7 +572,10 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
         </div>
         <div className="min-w-0">
           <p className={`truncate text-lg sm:text-xl ${t.heading}`}>{room.name}</p>
-          <p className={`truncate text-xs sm:text-sm ${t.muted}`}>{room.type_label}</p>
+          <p className={`truncate text-xs sm:text-sm ${t.muted}`}>
+            {room.type_label}
+            {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
+          </p>
         </div>
         <p className={`mt-auto flex items-center gap-1.5 truncate text-xs ${guest ? '' : t.muted}`}>
           {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
@@ -536,6 +586,15 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
             <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
           )}
         </p>
+        {payNote && (
+          <p
+            className="flex w-fit max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:text-sky-300"
+            title={payNote}
+          >
+            <NotepadText className="size-3.5 shrink-0" />
+            <span className="truncate">{payNote}</span>
+          </p>
+        )}
         {guest && <RoomBalance b={guest} />}
       </Link>
     </motion.div>
@@ -579,13 +638,17 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
   const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
   const guest = occ ?? next
   const to = guest
-    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(guest))}`
+    ? guestDest(me, basePath, guest)
     : vacantDest(me, basePath, state === 'free')
   return (
     <motion.li initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}>
       <Link
         to={to}
-        state={state === 'free' ? { room: room.id } : undefined}
+        state={
+          isBranchRole(me.role)
+            ? state === 'free' ? { room: room.id } : undefined
+            : { branch: room.branch }
+        }
         className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
       >
         <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
@@ -593,7 +656,10 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
         </span>
         <div className="min-w-0 sm:w-40 sm:shrink-0">
           <p className={`truncate text-sm ${t.heading}`}>{room.name}</p>
-          <p className={`truncate text-[11px] ${t.muted}`}>{room.type_label}</p>
+          <p className={`truncate text-[11px] ${t.muted}`}>
+            {room.type_label}
+            {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
+          </p>
         </div>
         <p className={`hidden min-w-0 flex-1 items-center gap-1.5 truncate text-xs sm:flex ${guest ? '' : t.muted}`}>
           {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
@@ -684,7 +750,7 @@ function ModuleOverview({ workspace, module, basePath }: { workspace: Workspace;
           </div>
         </div>
       </section>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {pages.map((item, i) => (
           <motion.div key={item.slug} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 + i * 0.05, duration: 0.4 }}>
             <Link
@@ -805,7 +871,12 @@ export default function RolePage() {
   /** Company roles get the same reports with a branch picker — all branches or one. */
   else if (module?.slug === 'reports') content = <ReportsPage item={active} t={workspace.theme} me={user} />
   else if (mgr?.slug === 'room-management')
-    content = <RoomManagementPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+    content =
+      active.slug === 'activities' ? (
+        <RoomActivitiesPage item={active} t={workspace.theme} me={user} />
+      ) : (
+        <RoomManagementPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+      )
   else if (mgr?.slug === 'extra-packages')
     content = <ExtraPackagesPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
   else if (mgr?.slug === 'kiosk')
@@ -838,6 +909,13 @@ export default function RolePage() {
     content = <StaffAccountsPage item={active} t={workspace.theme} me={user} />
   else if (user.role === 'admin' && module?.slug === 'branch-setup')
     content = <BranchSetupPage item={active} t={workspace.theme} me={user} />
+  else if (user.role === 'admin' && module?.slug === 'room-management')
+    content =
+      active.slug === 'activities' ? (
+        <RoomActivitiesPage item={active} t={workspace.theme} me={user} />
+      ) : (
+        <RoomManagementPage item={active} t={workspace.theme} me={user} />
+      )
   else if (top === NOTIFICATIONS_ITEM) content = <NotificationsPage item={active} t={workspace.theme} me={user} />
   else if (module)
     content = active.slug
@@ -847,11 +925,6 @@ export default function RolePage() {
         : <Section workspace={workspace} item={module} />
   else content = active.slug ? (
     <Section workspace={workspace} item={active} />
-  ) : user.role === 'admin' ? (
-    <div className="space-y-6">
-      <Overview workspace={workspace} user={user} basePath={basePath} />
-      <RoomManagementPage item={ADMIN_ROOMS_ITEM} t={workspace.theme} me={user} />
-    </div>
   ) : (
     <Overview workspace={workspace} user={user} basePath={basePath} />
   )

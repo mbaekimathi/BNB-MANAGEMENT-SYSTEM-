@@ -197,7 +197,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={HandCoins} label="Advances" value={report.rows.length} hint={`${report.methods.length} channels`} />
             <Stat t={t} i={1} icon={Wallet} label="Collected" value={formatMoney(report.collected)} />
             <Stat t={t} i={2} icon={ReceiptText} label="Refunded" value={formatMoney(report.refunded)} hint="cancelled reservations" />
