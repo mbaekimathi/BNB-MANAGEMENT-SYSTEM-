@@ -105,21 +105,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Advance,Credit')
+    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Advance,Collected,Referred by,Commission,Commission due,Revenue,Credit')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
         r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
-        r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
-        r.revenue.toFixed(2), r.advance.toFixed(2), r.credit.toFixed(2),
+        r.advance.toFixed(2), r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
+        r.revenue.toFixed(2), r.credit.toFixed(2),
       ].map(esc).join(','))
     })
     lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.nights, '',
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
-      report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
-      (report.paid - report.commissions).toFixed(2), sum(report.rows.map((r) => r.advance)).toFixed(2),
-      sum(report.rows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
+      sum(report.rows.map((r) => r.advance)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
+      (report.paid - report.commissions).toFixed(2), sum(report.rows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
@@ -171,11 +170,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
                       <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
                       <th className={`${TH} text-right ${TXT[CH_HUE.other]}`}>Other</th>
+                      <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} ${t.muted}`}>Referred by</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Commission</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Revenue</th>
-                      <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
                       <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
                     </tr>
                   </thead>
@@ -201,6 +200,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={`${TD} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
                         <td className={`${TD} text-right`}>{money(r.visa, CH_HUE.visa)}</td>
                         <td className={`${TD} text-right`}>{money(r.other, CH_HUE.other)}</td>
+                        <td className={`${TD} text-right`}>{money(r.advance, 'green')}</td>
                         <td className={`${TD} text-right`}>{money(r.paid, 'emerald')}</td>
                         <td className={TD}>
                           {r.referrers.length
@@ -212,7 +212,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           {r.commissionDue > 0 && <span className={`block text-[10px] font-normal ${t.muted}`}>due {formatMoney(r.commissionDue)}</span>}
                         </td>
                         <td className={`${TD} text-right`}>{money(r.revenue, 'emerald')}</td>
-                        <td className={`${TD} text-right`}>{money(r.advance, 'green')}</td>
                         <td className={`${TD} text-right`}>{money(r.credit, 'rose')}</td>
                       </tr>
                     ))}
@@ -228,11 +227,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(sum(report.rows.map((r) => r.mpesa)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(sum(report.rows.map((r) => r.visa)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.other]}`}>{formatMoney(sum(report.rows.map((r) => r.other)))}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => r.advance)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(report.commissions)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid - report.commissions)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(sum(report.rows.map((r) => r.advance)))}</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(sum(report.rows.map((r) => r.credit)))}</td>
                     </tr>
                   </tfoot>
