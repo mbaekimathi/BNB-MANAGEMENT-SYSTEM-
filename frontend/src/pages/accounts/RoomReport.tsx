@@ -77,6 +77,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           /** Earned − paid; negative is money held ahead of the nights slept. */
           balance: earned - paid,
           referrers,
+          /** Each stay's agreed nightly rate in the period — deduped. */
+          rates: [...new Set(stays.map((b) => Number(b.nightly)))],
         }
       })
       .sort((a, b) => a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
@@ -104,7 +106,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
-        Number(r.room.price).toFixed(2), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
+        r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
         r.revenue.toFixed(2), r.balance.toFixed(2),
       ].map(esc).join(','))
@@ -183,7 +185,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={TD}><Pill tone={ROOM_TONE[r.room.status] ?? 'slate'}>{r.room.status_label}</Pill></td>
                         <td className={`${TD} text-right`}>{r.stays || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>{r.nights || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
-                        <td className={`${TD} text-right`}>{money(Number(r.room.price), 'slate')}</td>
+                        <td className={`${TD} text-right`}>
+                          {r.rates.length
+                            ? r.rates.map((n) => <span key={n} className={`block font-semibold ${TXT.slate}`}>{formatMoney(n)}</span>)
+                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                        </td>
                         <td className={`${TD} text-right`}>{money(r.billed, 'teal')}</td>
                         <td className={`${TD} text-right`}>{money(r.cash, CH_HUE.cash)}</td>
                         <td className={`${TD} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
