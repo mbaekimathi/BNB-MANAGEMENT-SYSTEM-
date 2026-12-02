@@ -157,7 +157,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
               <>
                 {/* Clients with KRA references — every reference they registered */}
                 <ListTable>
-                  <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
+                  <table className="sticky-col-2 w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                         <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -202,7 +202,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                 {/* KRA references log — each booking carrying a tax reference */}
                 <p className={`border-t ${GRID} ${TXT.teal} bg-teal-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>KRA references log</p>
                 <ListTable>
-                  <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+                  <table className="sticky-col-3 w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                         <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>

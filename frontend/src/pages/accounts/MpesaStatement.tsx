@@ -144,7 +144,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
               <>
                 {/* M-Pesa per client — every reference they paid with, rolled up */}
                 <ListTable>
-                  <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
+                  <table className="sticky-col-2 w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                         <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -189,7 +189,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                 {/* M-Pesa payments log — each collection with its reference */}
                 <p className={`border-t ${GRID} ${TXT.green} bg-green-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>M-Pesa payments log</p>
                 <ListTable>
-                  <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+                  <table className="sticky-col-3 w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                         <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>

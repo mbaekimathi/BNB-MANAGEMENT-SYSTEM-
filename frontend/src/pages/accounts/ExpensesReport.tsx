@@ -119,7 +119,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               </div>
             ) : (
               <ListTable>
-                <table className="rtable w-full min-w-[36rem] border-collapse text-left text-[11px]">
+                <table className="sticky-col w-full min-w-[36rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} ${t.muted}`}>Category</th>
@@ -159,7 +159,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <p className={`px-4 py-4 text-xs ${t.muted}`}>No expenses recorded in this period — paid and pending spending appear here. Widen the range to look further back.</p>
             ) : (
               <ListTable>
-                <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+                <table className="sticky-col-3 w-full min-w-[56rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>

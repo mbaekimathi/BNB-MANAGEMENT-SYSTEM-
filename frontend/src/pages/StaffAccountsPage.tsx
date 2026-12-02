@@ -129,7 +129,7 @@ export default function StaffAccountsPage({ item, t, me }: { item: NavItem; t: W
           <Empty t={t} icon={Users} title="No staff found" text="Try a different search or filter." />
         ) : (
           <div className="overflow-x-auto">
-            <table className="rtable w-full min-w-[820px] table-fixed border-collapse">
+            <table className="w-full min-w-[820px] table-fixed border-collapse">
               <thead>
                 <tr className={`border-b ${t.sidebarDivider}`}>
                   <th className={th}>Employee</th>

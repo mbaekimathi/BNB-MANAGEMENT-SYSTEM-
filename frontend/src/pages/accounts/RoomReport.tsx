@@ -1,6 +1,6 @@
-import { Banknote, BedDouble, CalendarCheck, DoorOpen, HandCoins, TrendingUp, Wallet } from 'lucide-react'
+import { Banknote, BedDouble, CalendarCheck, CreditCard, DoorOpen, HandCoins, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, type Tone } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, StatPair, type Tone } from '../../components/hr/ui'
 import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
@@ -110,11 +110,18 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       billed: sum(rows.map((r) => r.billed)),
       paid: sum(rows.map((r) => r.paid)),
       commissions: sum(payouts.map((e) => Number(e.amount))),
+      commissionDue: sum(rows.map((r) => r.commissionDue)),
+      credit: sum(rows.map((r) => r.credit)),
+      creditRooms: rows.filter((r) => r.credit > 0).length,
       expenses: sum(spends.map((e) => Number(e.amount))),
       expenseCount: spends.length,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings.data, rooms.data, expenses.data, fromD, toD])
+
+  /** Period length in days — nights sold ÷ room-nights available = occupancy. */
+  const days = Math.max(1, Math.round((+new Date(`${toD}T00:00:00`) - +new Date(`${fromD}T00:00:00`)) / 86400000) + 1)
+  const occupancy = report.rows.length ? Math.round((report.nights / (report.rows.length * days)) * 100) : 0
 
   const ready = Boolean(bookings.data && rooms.data && expenses.data)
   const error = bookings.error || rooms.error || expenses.error
@@ -135,8 +142,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(['Total', '', '', '', sum(report.rows.map((r) => r.stays)), report.nights, sum(report.rows.map((r) => sum(r.rates))).toFixed(2),
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
-      sum(report.rows.map((r) => r.advance)).toFixed(2), sum(report.rows.map((r) => r.used)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
-      (report.paid - report.commissions).toFixed(2), sum(report.rows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
+      sum(report.rows.map((r) => r.advance)).toFixed(2), sum(report.rows.map((r) => r.used)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), report.commissionDue.toFixed(2),
+      (report.paid - report.commissions).toFixed(2), report.credit.toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
@@ -154,11 +161,15 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       ) : (
         <>
           <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
-            <Stat t={t} i={0} icon={BedDouble} label="Rooms" value={report.rows.length} hint={`${report.occupied} occupied in period`} />
-            <Stat t={t} i={1} icon={CalendarCheck} label="Nights sold" value={report.nights} />
-            <Stat t={t} i={2} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />
-            <Stat t={t} i={3} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commissions)} />
-            <Stat t={t} i={4} icon={Wallet} label="Total revenue" value={formatMoney(report.paid - report.commissions)} hint={`${formatMoney(report.billed - report.paid)} outstanding`} />
+            <StatPair
+              t={t} i={0}
+              a={{ icon: BedDouble, label: 'Rooms', value: report.rows.length, hint: `${report.occupied} occupied` }}
+              b={{ icon: CalendarCheck, label: 'Nights sold', value: report.nights, hint: `${occupancy}% occupancy` }}
+            />
+            <Stat t={t} i={1} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />
+            <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commissions)} hint={`${formatMoney(report.commissionDue)} still due`} />
+            <Stat t={t} i={3} icon={Wallet} label="Total revenue" value={formatMoney(report.paid - report.commissions)} hint={`${formatMoney(report.billed - report.paid)} outstanding`} />
+            <Stat t={t} i={4} icon={CreditCard} label="Credit owed" value={formatMoney(report.credit)} hint={`${report.creditRooms} rooms owing`} />
             <Stat t={t} i={5} icon={Banknote} label="Expenses" value={formatMoney(report.expenses)} hint={`${report.expenseCount} paid · excl. commissions`} />
           </StatGroup>
 
@@ -173,7 +184,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <div className="p-5"><Empty t={t} icon={DoorOpen} title="No rooms registered" text="Rooms appear here once the manager registers them." /></div>
             ) : (
               <ListTable>
-                <table className="rtable w-full min-w-[70rem] border-collapse text-left text-[11px]">
+                <table className="sticky-col-2 w-full min-w-[70rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -257,7 +268,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(report.commissions)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid - report.commissions)}</td>
-                      <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(sum(report.rows.map((r) => r.credit)))}</td>
+                      <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(report.credit)}</td>
                     </tr>
                   </tfoot>
                 </table>

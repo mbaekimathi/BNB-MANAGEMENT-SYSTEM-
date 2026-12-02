@@ -187,7 +187,7 @@ function ReceiptsTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
           </div>
         ) : (
           <TableScroll>
-            <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
+            <table className="sticky-col w-full min-w-[48rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                   {['Receipt', 'Date', 'Items', 'Method', 'Served by', 'Total'].map((h, i) => (
@@ -253,7 +253,7 @@ function SalesTab({ t, sales, receipts }: {
           </div>
         ) : (
           <TableScroll>
-            <table className="rtable w-full min-w-[36rem] border-collapse text-left text-[11px]">
+            <table className="sticky-col w-full min-w-[36rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                   {['Item', 'Category', 'Units sold', 'Revenue'].map((h, i) => (
@@ -317,7 +317,7 @@ function MovementsTab({ t, moves }: { t: WorkspaceTheme; moves: KioskMovement[] 
           </div>
         ) : (
           <TableScroll>
-            <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
+            <table className="sticky-col-2 w-full min-w-[56rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                   {['Date', 'Item', 'Move', 'Reason', 'Qty', 'Cost/price', 'Balance', 'Ref', 'By', 'Note'].map((h, i) => (
@@ -375,7 +375,7 @@ function StockTab({ t, stock }: {
           </div>
         ) : (
           <TableScroll>
-            <table className="rtable w-full min-w-[52rem] border-collapse text-left text-[11px]">
+            <table className="sticky-col w-full min-w-[52rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                   {['Item', 'Category', 'Price', 'In (period)', 'Sold (period)', 'Other out', 'On hand', 'Stock value'].map((h, i) => (

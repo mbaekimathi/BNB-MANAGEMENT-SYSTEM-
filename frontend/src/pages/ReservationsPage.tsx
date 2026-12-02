@@ -188,7 +188,7 @@ export default function ReservationsPage({ item, t, me }: { item: NavItem; t: Wo
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="rtable w-full min-w-[60rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[60rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>
@@ -218,7 +218,7 @@ export default function ReservationsPage({ item, t, me }: { item: NavItem; t: Wo
           {history.length > 0 && (
             <Panel t={t} title="Recent history">
               <div className="overflow-x-auto">
-                <table className="rtable w-full min-w-[52rem] table-fixed border-collapse">
+                <table className="w-full min-w-[52rem] table-fixed border-collapse">
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={th}>Guest</th>
@@ -475,7 +475,7 @@ export function DayRestPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="rtable w-full min-w-[68rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[68rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>
@@ -505,7 +505,7 @@ export function DayRestPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
           {history.length > 0 && (
             <Panel t={t} title="Recent day rests">
               <div className="overflow-x-auto">
-                <table className="rtable w-full min-w-[60rem] table-fixed border-collapse">
+                <table className="w-full min-w-[60rem] table-fixed border-collapse">
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={th}>Guest</th>

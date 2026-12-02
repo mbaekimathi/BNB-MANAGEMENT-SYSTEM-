@@ -159,7 +159,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="rtable w-full min-w-[76rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[76rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>

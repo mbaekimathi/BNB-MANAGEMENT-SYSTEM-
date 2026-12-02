@@ -68,64 +68,48 @@
 }
 
 /* ---------- Responsive tables ----------
-   Tablets and desktops keep the dense list format — the normal table inside
-   its overflow-x-auto scroll wrapper. Only phones (<768px) flatten a .rtable
-   into one compact card per row: the header row is dropped and each cell
-   becomes a slim line inside the card. A cell can set data-th="Label" to
-   prefix its column name. */
-@media screen and (max-width: 767.98px) {
-  .rtable { display: block; width: 100%; min-width: 0 !important; }
-  .rtable thead { display: none; }
-  .rtable tbody { display: grid; gap: 0.5rem; }
-  .rtable tbody tr {
-    display: block;
-    overflow: hidden;
-    border: 1px solid rgb(148 163 184 / 0.28);
-    border-radius: 0.75rem;
-    background: rgb(148 163 184 / 0.06);
-  }
-  .rtable tbody tr > td,
-  .rtable tbody tr > th {
-    display: block;
-    width: auto !important;
-    max-width: none;
-    padding: 0.45rem 0.7rem;
-    /* Grid borders meant for the table read as stray lines inside a card —
-       the td+td rule below is the only separator. */
-    border-right: 0 !important;
-    border-bottom: 0 !important;
-  }
-  .rtable tbody tr > td + td,
-  .rtable tbody tr > th + td { border-top: 1px solid rgb(148 163 184 / 0.14); }
-  .rtable td[data-th]::before {
-    content: attr(data-th);
-    display: block;
-    margin-bottom: 0.15rem;
-    font-size: 0.65rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    opacity: 0.55;
-  }
-  /* Totals footers keep their band styling but wrap as a flex row — cells
-     can't overflow the card, and colSpans dissolve into the wrap. */
-  .rtable tfoot { display: block; margin-top: 0.5rem; }
-  .rtable tfoot tr {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.15rem 1rem;
-    overflow: hidden;
-    border-radius: 0.75rem;
-    padding: 0.5rem 0.7rem;
-  }
-  .rtable tfoot tr > td {
-    display: block;
-    width: auto !important;
-    max-width: 100%;
-    border: 0 !important;
-    padding: 0;
-  }
+   Tables keep their dense list format on every screen — on phones a wide
+   table scrolls sideways inside its overflow-x-auto wrapper (TableScroll
+   additionally pins a synced scrollbar to the viewport bottom on report
+   pages, so the table can be scrolled horizontally without reaching its
+   bottom edge first).
+
+   A table carrying .sticky-col keeps its main column floating on the left
+   edge while the other columns scroll beneath it; .sticky-col-2 / -3 pin the
+   2nd / 3rd column instead, for tables that lead with a # index or a date —
+   the pinned column slides in exactly as the leading columns scroll out.
+   Pinned cells get a solid background so scrolled columns can't bleed
+   through; header and totals cells match their band tint. */
+.sticky-col tr > :is(td, th):first-child:not([colspan]),
+.sticky-col-2 tr > :is(td, th):nth-child(2):not([colspan]),
+.sticky-col-3 tr > :is(td, th):nth-child(3):not([colspan]) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #fff;
+  box-shadow: inset -1px 0 0 rgb(15 23 42 / 0.12);
+}
+.sticky-col thead tr > :is(td, th):first-child:not([colspan]),
+.sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
+.sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]),
+.sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
+.sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
+.sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) {
+  background: #f1f5f9;
+}
+.dark .sticky-col tr > :is(td, th):first-child:not([colspan]),
+.dark .sticky-col-2 tr > :is(td, th):nth-child(2):not([colspan]),
+.dark .sticky-col-3 tr > :is(td, th):nth-child(3):not([colspan]) {
+  background: #111420;
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.12);
+}
+.dark .sticky-col thead tr > :is(td, th):first-child:not([colspan]),
+.dark .sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
+.dark .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]),
+.dark .sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
+.dark .sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
+.dark .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) {
+  background: #171c2e;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -182,6 +166,10 @@ input:-webkit-autofill:focus {
   #report-print tfoot { display: table-row-group; }
   #report-print tr, #report-print td, #report-print th { break-inside: avoid; }
   #report-print .fixed, #report-print .sticky { position: static !important; }
+  /* Pinned report columns release in the flat print layout. */
+  #report-print .sticky-col tr > :is(td, th):first-child,
+  #report-print .sticky-col-2 tr > :is(td, th):nth-child(2),
+  #report-print .sticky-col-3 tr > :is(td, th):nth-child(3) { position: static !important; }
   #report-print .rp-body > * + * { margin-top: 14px; }
   #report-print .rp-body section { break-inside: auto; }
 

@@ -133,7 +133,7 @@ export default function GuestsInHousePage({ item, t, me }: { item: NavItem; t: W
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="rtable w-full min-w-[68rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[68rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>
@@ -487,7 +487,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                   </AnimatePresence>
                 </div>
                 <div className="hidden overflow-x-auto lg:block">
-                  <table className="rtable w-full min-w-[74rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[74rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>

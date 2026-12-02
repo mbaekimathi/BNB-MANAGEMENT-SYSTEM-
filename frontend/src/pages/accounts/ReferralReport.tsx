@@ -193,7 +193,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               </div>
             ) : (
               <ListTable>
-                <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
+                <table className="sticky-col-2 w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>

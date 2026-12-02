@@ -287,7 +287,7 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="rtable w-full min-w-[40rem] table-fixed border-collapse">
+              <table className="w-full min-w-[40rem] table-fixed border-collapse">
                 <thead>
                   <tr className={`border-b ${t.sidebarDivider}`}>
                     <th className={`w-[30%] ${th}`}>Client</th>
@@ -1010,7 +1010,7 @@ function VouchersBody({ t, vouchers, loading, th }: {
     return <Empty t={t} icon={Ticket} title="No vouchers yet" text="Advance payments kept at checkout and credit from room changes appear here — they never expire and redeem on a future stay." />
   return (
     <div className="overflow-x-auto">
-      <table className="rtable w-full min-w-[40rem] border-collapse">
+      <table className="w-full min-w-[40rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
             <th className={th}>Code</th>
@@ -1057,7 +1057,7 @@ function TxnsBody({ t, txns, loading, th, onEdit }: {
     return <Empty t={t} icon={Wallet} title="No transactions yet" text="Deposits and payments recorded on this client's bookings will appear here." />
   return (
     <div className="overflow-x-auto">
-      <table className="rtable w-full min-w-[46rem] border-collapse">
+      <table className="w-full min-w-[46rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
             <th className={th}>Date</th>
@@ -1138,7 +1138,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, o
   if (loading) return <Loading t={t} />
   return (
     <div className="overflow-x-auto">
-      <table className="rtable w-full min-w-[60rem] border-collapse">
+      <table className="w-full min-w-[60rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
             <th className={th}>Room</th>

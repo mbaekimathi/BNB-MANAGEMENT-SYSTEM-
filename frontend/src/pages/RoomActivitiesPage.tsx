@@ -102,7 +102,7 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className="rtable w-full min-w-[52rem] table-fixed border-collapse">
+                <table className="w-full min-w-[52rem] table-fixed border-collapse">
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={th}>Activity</th>

@@ -67,16 +67,64 @@ export function Stat({ t, icon: Icon, label, value, hint, i = 0, flat = false }:
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.05 * i, duration: 0.35 }}
-      className={`stat-card flex items-center gap-4 p-4 ${t.radius} ${t.card}`}
+      className={`stat-card flex items-center gap-3 p-3 ${t.radius} ${t.card}`}
     >
-      <span className={`grid size-10 shrink-0 place-items-center sm:size-11 ${t.radius} ${t.iconBox}`}>
-        <Icon className="size-5" />
+      <span className={`grid size-9 shrink-0 place-items-center sm:size-10 ${t.radius} ${t.iconBox}`}>
+        <Icon className="size-4" />
       </span>
       <div className="min-w-0">
-        <p className={`truncate text-xs ${t.muted}`}>{label}</p>
-        <p className={`text-lg tabular-nums sm:text-xl ${t.heading}`}>{value}</p>
-        {hint && <p className={`truncate text-[11px] ${t.muted}`}>{hint}</p>}
+        <p className={`truncate text-[10px] ${t.muted}`}>{label}</p>
+        <p className={`truncate text-sm tabular-nums sm:text-base ${t.heading}`}>{value}</p>
+        {hint && <p className={`text-[10px] leading-tight ${t.muted}`}>{hint}</p>}
       </div>
+    </motion.div>
+  )
+}
+
+type StatSide = { icon: LucideIcon; label: string; value: ReactNode; hint?: string }
+
+/** Two stats merged into one compact card — label over value on each side of a
+ *  divider so related figures can be compared at a glance. Takes one grid cell
+ *  inside StatGroup; collapses to one combined row on phones. */
+export function StatPair({ t, a, b, i = 0, flat = false }: T & { a: StatSide; b: StatSide; i?: number; flat?: boolean }) {
+  const side = ({ label, value, hint }: StatSide, last: boolean) => (
+    <div className={`min-w-0 flex-1 ${last ? 'pl-3' : 'pr-3'}`}>
+      <p className={`truncate text-[10px] ${t.muted}`}>{label}</p>
+      <p className={`truncate text-sm tabular-nums sm:text-base ${t.heading}`}>{value}</p>
+      {hint && <p className={`text-[10px] leading-tight ${t.muted}`}>{hint}</p>}
+    </div>
+  )
+  if (flat) {
+    const Icon = a.icon
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.05 * i, duration: 0.35 }}
+        className="flex items-center gap-3 px-4 py-3"
+      >
+        <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className={`truncate text-xs ${t.muted}`}>{a.label} · {b.label}</p>
+          {(a.hint || b.hint) && <p className={`truncate text-[11px] ${t.muted}`}>{[a.hint, b.hint].filter(Boolean).join(' · ')}</p>}
+        </div>
+        <p className={`shrink-0 text-right text-sm font-semibold tabular-nums ${t.heading}`}>
+          {a.value} <span className={`font-normal ${t.muted}`}>·</span> {b.value}
+        </p>
+      </motion.div>
+    )
+  }
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.05 * i, duration: 0.35 }}
+      className={`stat-card flex items-center divide-x divide-slate-900/10 p-3 dark:divide-white/10 ${t.radius} ${t.card}`}
+    >
+      {side(a, false)}
+      {side(b, true)}
     </motion.div>
   )
 }

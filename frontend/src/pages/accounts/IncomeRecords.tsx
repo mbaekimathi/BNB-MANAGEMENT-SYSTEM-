@@ -190,7 +190,7 @@ function RoomRevenue({ t, me, rooms, accounts }: { t: WorkspaceTheme; me: Employ
         />
       ) : (
         <div className="overflow-x-auto">
-          <table className="rtable w-full min-w-[46rem] text-left text-xs">
+          <table className="w-full min-w-[46rem] text-left text-xs">
             <thead>
               <tr>
                 <th className={th(t)}>Room</th>
@@ -266,7 +266,7 @@ function RoomAccount({ t, me, r, open, bookings, onToggle }: { t: WorkspaceTheme
                   <p className={`py-2 text-xs ${t.muted}`}>No bookings or payments recorded for this room yet.</p>
                 ) : (
                   <div className="overflow-x-auto">
-                  <table className="rtable w-full min-w-[34rem] text-left text-xs">
+                  <table className="w-full min-w-[34rem] text-left text-xs">
                     <thead>
                       <tr className={t.muted}>
                         <th className="py-1.5 pr-3 font-medium">Guest</th>
@@ -314,7 +314,7 @@ function Deposits({ t, me, bookings }: { t: WorkspaceTheme; me: Employee; bookin
         <Empty t={t} icon={CalendarCheck} title="No deposits yet" text="Deposits taken on reservations and stays appear here automatically." />
       ) : (
         <div className="overflow-x-auto">
-          <table className="rtable w-full min-w-[38rem] text-left text-xs">
+          <table className="w-full min-w-[38rem] text-left text-xs">
             <thead>
               <tr>
                 <th className={th(t)}>Guest</th>
@@ -359,7 +359,7 @@ function AdvancePayments({ t, me, bookings }: { t: WorkspaceTheme; me: Employee;
         <Empty t={t} icon={CreditCard} title="No payments yet" text="Payments recorded on bookings appear here automatically." />
       ) : (
         <div className="overflow-x-auto">
-          <table className="rtable w-full min-w-[44rem] text-left text-xs">
+          <table className="w-full min-w-[44rem] text-left text-xs">
             <thead>
               <tr>
                 <th className={th(t)}>Received</th>
@@ -424,7 +424,7 @@ function Refunds({ t, me, cancelled, live }: { t: WorkspaceTheme; me: Employee; 
         />
       ) : (
         <div className="overflow-x-auto">
-          <table className="rtable w-full min-w-[40rem] text-left text-xs">
+          <table className="w-full min-w-[40rem] text-left text-xs">
             <thead>
               <tr>
                 <th className={th(t)}>Guest</th>
