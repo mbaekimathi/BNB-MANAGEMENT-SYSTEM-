@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, initials, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -139,7 +139,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
             ) : (
               <>
                 {/* M-Pesa per client — every reference they paid with, rolled up */}
-                <div className="overflow-x-auto">
+                <TableScroll>
                   <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -180,11 +180,11 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       </tr>
                     </tfoot>
                   </table>
-                </div>
+                </TableScroll>
 
                 {/* M-Pesa payments log — each collection with its reference */}
                 <p className={`border-t ${GRID} ${TXT.green} bg-green-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>M-Pesa payments log</p>
-                <div className="overflow-x-auto">
+                <TableScroll>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -215,7 +215,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               </>
             )}
           </SheetFrame>

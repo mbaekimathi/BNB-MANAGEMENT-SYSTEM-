@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../c
 import { bnb, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TH, TXT,
+  CH_HUE, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
   downloadCsv, esc, money, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -154,7 +154,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             {!report.rows.length ? (
               <div className="p-5"><Empty t={t} icon={DoorOpen} title="No rooms registered" text="Rooms appear here once the manager registers them." /></div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll>
                 <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -236,7 +236,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </TableScroll>
             )}
             {!!report.rows.length && (
               <p className={`flex items-center justify-end gap-3 border-t ${GRID} px-4 py-2.5 text-[11px]`}>

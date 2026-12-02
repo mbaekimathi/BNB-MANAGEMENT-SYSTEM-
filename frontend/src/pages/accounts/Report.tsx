@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  CH_HUE, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtD, fmtDT, initials, money, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -203,7 +203,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <Empty t={t} icon={BedDouble} title="No stays in this period" text="Bookings overlapping the selected dates appear here with their payment breakdown." />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll>
                 <table className="rtable w-full min-w-[58rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -299,7 +299,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </SheetFrame>
         </>

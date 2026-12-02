@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Pill, Stat } from '../../components/h
 import { bnb, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, initials, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -185,7 +185,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll>
                 <table className="rtable w-full min-w-[68rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -269,7 +269,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </SheetFrame>
         </>

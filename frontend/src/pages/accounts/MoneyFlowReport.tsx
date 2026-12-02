@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from '../../c
 import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, CH_HUE, GRID, RangePanel, SheetBoundary, TD, TH, TXT,
+  BAND, CH_HUE, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, money, sum, useRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -245,7 +245,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
             {/* ---- Money flow by channel — column view ---- */}
             <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.sky} ${TXT.sky}`}>Money flow by channel</p>
-            <div className="overflow-x-auto">
+            <TableScroll>
               <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -283,7 +283,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </tr>
                 </tfoot>
               </table>
-            </div>
+            </TableScroll>
             <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
               Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
@@ -298,7 +298,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases and till drawings in the selected dates appear here." />
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll>
                 <table className="rtable w-full min-w-[44rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -334,7 +334,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tfoot>
                 </table>
-              </div>
+              </TableScroll>
             )}
           </section>
         </>

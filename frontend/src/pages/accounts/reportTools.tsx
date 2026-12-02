@@ -1,5 +1,5 @@
 import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
-import { Component, useMemo, useState, type ReactNode } from 'react'
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { formatDate, todayISO } from '../../lib/hr'
@@ -271,6 +271,64 @@ export function SheetHead({ icon: Icon, title, sub, right }: { icon: LucideIcon;
 /** The card frame a report sheet lives inside. */
 export function SheetFrame({ t, children, className = '' }: { t: WorkspaceTheme; children: ReactNode; className?: string }) {
   return <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card} ${className}`}>{children}</section>
+}
+
+/** Horizontal scroll box for report tables. A wide table's own scrollbar sits
+ *  at the bottom of the table — below the fold on a tall report — so while the
+ *  table is on screen but its scrollbar isn't, a synced scrollbar is pinned to
+ *  the bottom of the viewport (above the mobile nav). */
+export function TableScroll({ children, className = '' }: { children: ReactNode; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const track = useRef<HTMLDivElement>(null)
+  const [float, setFloat] = useState(false)
+
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const update = () => {
+      const r = el.getBoundingClientRect()
+      const left = Math.max(0, r.left)
+      setFloat(el.scrollWidth > el.clientWidth + 1 && r.top < window.innerHeight && r.bottom > window.innerHeight + 4)
+      if (track.current) track.current.style.width = `${el.scrollWidth}px`
+      if (bar.current) {
+        bar.current.style.left = `${left}px`
+        bar.current.style.width = `${Math.min(r.width, window.innerWidth - left)}px`
+        bar.current.scrollLeft = el.scrollLeft
+      }
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  return (
+    <>
+      <div
+        ref={box}
+        className={`overflow-x-auto ${className}`}
+        onScroll={(e) => { if (bar.current) bar.current.scrollLeft = e.currentTarget.scrollLeft }}
+      >
+        {children}
+      </div>
+      <div
+        ref={bar}
+        aria-hidden
+        onScroll={(e) => { if (box.current) box.current.scrollLeft = e.currentTarget.scrollLeft }}
+        className={`fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 h-4 overflow-y-hidden md:bottom-0 print:hidden ${float ? 'overflow-x-auto' : 'hidden'}`}
+      >
+        <div ref={track} className="h-px" />
+      </div>
+    </>
+  )
 }
 
 /** Download an array of CSV lines as a file. */

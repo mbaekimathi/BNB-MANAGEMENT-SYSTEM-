@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  BAND, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TH, TXT,
+  BAND, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, initials, sum, useRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -171,7 +171,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <p className={`border-t ${GRID} ${TXT[g.hue]} ${BAND[g.hue]} px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>
                       {g.label} · {g.rows.length} · {formatMoney(sum(g.rows.map((c) => c.balance)))}
                     </p>
-                    <div className="overflow-x-auto">
+                    <TableScroll>
                       <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
                         <thead>
                           <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -220,7 +220,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </tr>
                         </tfoot>
                       </table>
-                    </div>
+                    </TableScroll>
                   </div>
                 ))
               )}
@@ -231,7 +231,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               {!report.rows.length ? (
                 <p className={`px-4 py-4 text-xs ${t.muted}`}>No credit check-outs in this period — guests who left with a balance still due appear here. Widen the range to look further back.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <TableScroll>
                   <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -262,7 +262,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               )}
             </>
           </SheetFrame>

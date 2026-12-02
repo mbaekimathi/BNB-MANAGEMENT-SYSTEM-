@@ -5,7 +5,7 @@ import type { Employee } from '../lib/api'
 import { bnb, type KioskItem, type KioskMovement, type KioskReceipt } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
-import { downloadCsv, esc, fmtDT, RangePanel, SheetBoundary, SheetFrame, SheetHead, sum, TD, TH, useRange } from './accounts/reportTools'
+import { downloadCsv, esc, fmtDT, RangePanel, SheetBoundary, SheetFrame, SheetHead, sum, TD, TableScroll, TH, useRange } from './accounts/reportTools'
 
 type KioskTab = 'receipts' | 'sales' | 'movements' | 'stock'
 
@@ -186,7 +186,7 @@ function ReceiptsTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
             <Empty t={t} icon={ReceiptText} title="No receipts in this period" text="Sales recorded on the Items & stock page issue a receipt here." />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <TableScroll>
             <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -221,7 +221,7 @@ function ReceiptsTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </TableScroll>
         )}
       </SheetFrame>
     </>
@@ -252,7 +252,7 @@ function SalesTab({ t, sales, receipts }: {
             <Empty t={t} icon={TrendingUp} title="No sales in this period" text="Item sales from receipts appear here once the kiosk sells something." />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <TableScroll>
             <table className="rtable w-full min-w-[36rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -279,7 +279,7 @@ function SalesTab({ t, sales, receipts }: {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </TableScroll>
         )}
         {/* Per-channel totals — cash, M-Pesa, Visa and other tenders. */}
         <div className="grid grid-cols-2 divide-x divide-slate-900/5 sm:grid-cols-4 dark:divide-white/5">
@@ -316,7 +316,7 @@ function MovementsTab({ t, moves }: { t: WorkspaceTheme; moves: KioskMovement[] 
             <Empty t={t} icon={Boxes} title="No movements in this period" text="Restocks, sales and write-offs appear here as they happen." />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <TableScroll>
             <table className="rtable w-full min-w-[56rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -344,7 +344,7 @@ function MovementsTab({ t, moves }: { t: WorkspaceTheme; moves: KioskMovement[] 
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}
       </SheetFrame>
     </>
@@ -374,7 +374,7 @@ function StockTab({ t, stock }: {
             <Empty t={t} icon={Package} title="No kiosk items" text="Register items on the Items & stock page first." />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <TableScroll>
             <table className="rtable w-full min-w-[52rem] border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -413,7 +413,7 @@ function StockTab({ t, stock }: {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </TableScroll>
         )}
       </SheetFrame>
     </>

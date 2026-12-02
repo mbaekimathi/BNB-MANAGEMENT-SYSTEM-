@@ -4,7 +4,7 @@ import { Empty, ErrorNote, Loading, Panel, Stat } from '../../components/hr/ui'
 import { bnb } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TH, TXT,
+  GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, TableScroll, TH, TXT,
   downloadCsv, esc, fmtDT, sum, useRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -97,7 +97,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               <div className="p-5"><Empty t={t} icon={PackageSearch} title="No package sales in this period" text="Extra packages sold on bookings appear here." /></div>
             ) : (
               <>
-                <div className="overflow-x-auto">
+                <TableScroll>
                   <table className="rtable w-full min-w-[40rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -127,11 +127,11 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       </tr>
                     </tfoot>
                   </table>
-                </div>
+                </TableScroll>
 
                 {/* Sales log — each sale with its guest and room */}
                 <p className={`border-t ${GRID} ${TXT.amber} bg-amber-500/10 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider`}>Sales log</p>
-                <div className="overflow-x-auto">
+                <TableScroll>
                   <table className="rtable w-full min-w-[48rem] border-collapse text-left text-[11px]">
                     <thead>
                       <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
@@ -158,7 +158,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </TableScroll>
               </>
             )}
           </SheetFrame>
