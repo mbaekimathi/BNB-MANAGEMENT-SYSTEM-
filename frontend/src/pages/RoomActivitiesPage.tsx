@@ -1,13 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { BedDouble, Building2, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Select, Stat, Textarea } from '../components/hr/ui'
+import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
-import { ACTIVITY_CATEGORIES, bnb, type ActivityCategory, type ActivityEdit, type Branch, type Room, type RoomActivity } from '../lib/bnb'
+import { ACTIVITY_CATEGORIES, bnb, type ActivityCategory, type ActivityEdit, type Branch, type PayStatus, type Room, type RoomActivity } from '../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
-const blank = { category: 'other' as ActivityCategory, name: '', description: '', amount: '', branch: '' }
+const blank = { category: 'other' as ActivityCategory, name: '', description: '', amount: '', payment_status: 'pending' as PayStatus, branch: '' }
 
 export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const { data, error, loading, reload, setData } = useApi(bnb.roomActivities)
@@ -34,7 +34,7 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
   )
   const filteredBranch = branchFilter ? (branches.data ?? []).find((b) => b.id === Number(branchFilter)) : undefined
   const roomsCovered = useMemo(() => new Set((data ?? []).flatMap((a) => a.rooms)).size, [data])
-  const spend = useMemo(() => (data ?? []).reduce((n, a) => n + Number(a.amount), 0), [data])
+  const spend = useMemo(() => (data ?? []).filter((a) => a.payment_status === 'paid').reduce((n, a) => n + Number(a.amount), 0), [data])
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
   return (
@@ -67,7 +67,7 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
             <Stat t={t} i={0} icon={Sparkles} label="Activities" value={data?.length ?? '—'} />
             <Stat t={t} i={1} icon={BedDouble} label="Rooms covered" value={data ? roomsCovered : '—'} />
-            <Stat t={t} i={2} icon={Sparkles} label="Total spend" value={data ? formatMoney(spend) : '—'} />
+            <Stat t={t} i={2} icon={Sparkles} label="Paid spend" value={data ? formatMoney(spend) : '—'} />
           </div>
 
           <Panel t={t} title={company ? (filteredBranch ? `Activities at ${filteredBranch.name}` : 'Activities across all branches') : `Activities at ${me.branch_name ?? 'your branch'}`}>
@@ -110,6 +110,7 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
                       {company && <th className={`w-36 ${th}`}>Branch</th>}
                       <th className={`w-56 ${th}`}>Rooms affected</th>
                       <th className={`w-28 ${th}`}>Total price</th>
+                      <th className={`w-24 ${th}`}>Payment</th>
                       <th className={`w-32 ${th}`}>Logged</th>
                       <th className={`w-24 ${th} text-right`}>Actions</th>
                     </tr>
@@ -143,6 +144,9 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
                             </div>
                           </td>
                           <td className="px-3 py-3 text-sm font-semibold tabular-nums">{formatMoney(a.amount)}</td>
+                          <td className="px-3 py-3">
+                            <Pill tone={a.payment_status === 'paid' ? 'green' : 'slate'}>{a.payment_status_label}</Pill>
+                          </td>
                           <td className={`px-3 py-3 text-xs ${t.muted}`}>
                             {formatDate(a.created_at)}
                             {a.created_by_name && <p className="mt-0.5 truncate">{a.created_by_name}</p>}
@@ -214,7 +218,7 @@ function ActivityForm({ t, open, editing, company, branches, onClose, onSaved }:
 function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }: { t: WorkspaceTheme; editing: RoomActivity | null; company: boolean; branches: Branch[]; onClose: () => void; onSaved: (a: RoomActivity) => void }) {
   const [form, setForm] = useState(() =>
     editing
-      ? { category: editing.category, name: editing.name, description: editing.description, amount: editing.amount, branch: String(editing.branch) }
+      ? { category: editing.category, name: editing.name, description: editing.description, amount: editing.amount, payment_status: editing.payment_status, branch: String(editing.branch) }
       : { ...blank },
   )
   const [picked, setPicked] = useState<Set<number>>(() => new Set(editing?.rooms ?? []))
@@ -263,6 +267,7 @@ function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }:
         if (form.name !== editing.name) changes.name = form.name
         if (form.description !== editing.description) changes.description = form.description
         if (Number(form.amount) !== Number(editing.amount)) changes.amount = form.amount
+        if (form.payment_status !== editing.payment_status) changes.payment_status = form.payment_status
         const sig = (ids: number[]) => [...ids].sort((a, b) => a - b).join(',')
         if (sig([...picked]) !== sig(editing.rooms)) changes.rooms = [...picked]
         if (company && form.branch && Number(form.branch) !== editing.branch) changes.branch = Number(form.branch)
@@ -275,6 +280,7 @@ function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }:
           description: form.description,
           rooms: [...picked],
           amount: form.amount,
+          payment_status: form.payment_status,
           ...(company ? { branch: Number(form.branch) || undefined } : {}),
         }))
       }
@@ -340,6 +346,17 @@ function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }:
             </Select>
             <Input t={t} label="Activity name" placeholder="e.g. Deep clean after checkout" value={form.name} onChange={set('name')} error={errors.name} required maxLength={120} />
             <Input t={t} label="Total price (KES)" type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 3500" value={form.amount} onChange={set('amount')} error={errors.amount} required />
+            <div>
+              <Select t={t} label="Payment status" value={form.payment_status} onChange={(e) => setForm((f) => ({ ...f, payment_status: e.target.value as PayStatus }))} error={errors.payment_status}>
+                <option value="pending">Not paid</option>
+                <option value="paid">Paid</option>
+              </Select>
+              <p className={`mt-1 text-[11px] ${t.muted}`}>
+                {form.payment_status === 'paid'
+                  ? 'A paid activity is also logged as a branch expense (Room activity category).'
+                  : 'Not paid — stays a plain activity record, off the Expense page.'}
+              </p>
+            </div>
             <div className="sm:col-span-2">
               <Textarea
                 t={t} label="Description (optional)" rows={3} placeholder="What was done, who did it, anything worth remembering…"

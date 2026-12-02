@@ -100,16 +100,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Room,Type,Status,Stays,Nights,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Balance (+ owed / - held)')
+    lines.push('No,Room,Type,Status,Stays,Nights,Rate,Billed,Cash,M-Pesa,Visa,Other,Collected,Referred by,Commission,Commission due,Revenue,Balance (+ owed / - held)')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
-        r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
+        Number(r.room.price).toFixed(2), r.billed.toFixed(2), r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
         r.revenue.toFixed(2), r.balance.toFixed(2),
       ].map(esc).join(','))
     })
-    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.nights,
+    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.nights, '',
       report.billed.toFixed(2), sum(report.rows.map((r) => r.cash)).toFixed(2), sum(report.rows.map((r) => r.mpesa)).toFixed(2),
       sum(report.rows.map((r) => r.visa)).toFixed(2), sum(report.rows.map((r) => r.other)).toFixed(2),
       report.paid.toFixed(2), '', report.commissions.toFixed(2), sum(report.rows.map((r) => r.commissionDue)).toFixed(2),
@@ -158,6 +158,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} ${t.muted}`}>Status</th>
                       <th className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th className={`${TH} text-right ${t.muted}`}>Nights</th>
+                      <th className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th className={`${TH} text-right ${TXT.teal}`}>Billed</th>
                       <th className={`${TH} text-right ${TXT[CH_HUE.cash]}`}>Cash</th>
                       <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
@@ -182,6 +183,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={TD}><Pill tone={ROOM_TONE[r.room.status] ?? 'slate'}>{r.room.status_label}</Pill></td>
                         <td className={`${TD} text-right`}>{r.stays || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
                         <td className={`${TD} text-right`}>{r.nights || <span className="text-slate-300 dark:text-slate-600">—</span>}</td>
+                        <td className={`${TD} text-right`}>{money(Number(r.room.price), 'slate')}</td>
                         <td className={`${TD} text-right`}>{money(r.billed, 'teal')}</td>
                         <td className={`${TD} text-right`}>{money(r.cash, CH_HUE.cash)}</td>
                         <td className={`${TD} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
@@ -218,6 +220,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.stays, 0)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.nights}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(sum(report.rows.map((r) => r.cash)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(sum(report.rows.map((r) => r.mpesa)))}</td>
