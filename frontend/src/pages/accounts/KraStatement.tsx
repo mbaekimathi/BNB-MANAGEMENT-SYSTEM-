@@ -70,7 +70,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange } = useReportRange(me, branch)
   // Rows are bookings registered inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -129,7 +129,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

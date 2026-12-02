@@ -5,7 +5,7 @@ import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  clientDest, downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -18,7 +18,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -33,6 +33,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const roomById = useMemo(() => new Map((rooms.data ?? []).map((r) => [r.id, r])), [rooms.data])
+  /** A room's card price — the day-rest flat rate when the stay is one. */
+  const listed = (room: number | null | undefined, dayRest = false) => {
+    const r = room != null ? roomById.get(room) : undefined
+    return r ? Number(dayRest ? (r.day_rest_price ?? r.price) : r.price) : undefined
+  }
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -54,6 +59,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         visa,
         other,
         collected: cash + mpesa + visa + other,
+        /** Advance utilised — earlier money earned by this period's nights,
+         *  not a fresh sale (it counted when it moved). */
+        used: advanceUsed(b, from, to, listed),
         receipts: pays.map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
@@ -116,6 +124,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totOther = report.rows.reduce((s, r) => s + r.other, 0)
   const totCollected = totCash + totMpesa + totVisa + totOther
+  const totUsed = sum(report.rows.map((r) => r.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && rooms.data && expenses.data && purchases.data && referrals.data && tills.data)
@@ -127,7 +136,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`Branch report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
     lines.push('ROOM & GUEST LEDGER')
-    lines.push('No,Room type,Room,Guest,Phone,Arrival,Departure,Receipt#,Cash,M-Pesa,Visa,Other,Commission voucher,Credit vouchers')
+    lines.push('No,Room type,Room,Guest,Phone,Arrival,Departure,Receipt#,Cash,M-Pesa,Visa,Other,Commission voucher,Credit vouchers,Advance used')
     report.rows.forEach((r, i) => {
       const room = r.b.room != null ? roomById.get(r.b.room) : undefined
       lines.push([
@@ -135,10 +144,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         r.receipts, r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
         r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '',
         (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`).join(' '),
+        r.used.toFixed(2),
       ].map(esc).join(','))
     })
-    if (report.shopTotal) lines.push(['', '', 'Mini shop', `${report.shop.length} sales`, '', '', '', '', '', '', '', '', `billed ${report.shopTotal.toFixed(2)}`].map(esc).join(','))
-    lines.push(['Total', '', '', '', '', '', '', '', totCash.toFixed(2), totMpesa.toFixed(2), totVisa.toFixed(2), totOther.toFixed(2), '', ''].map(esc).join(','))
+    if (report.shopTotal) lines.push(['', '', 'Mini shop', `${report.shop.length} sales`, '', '', '', '', '', '', '', '', `billed ${report.shopTotal.toFixed(2)}`, ''].map(esc).join(','))
+    lines.push(['Total', '', '', '', '', '', '', '', totCash.toFixed(2), totMpesa.toFixed(2), totVisa.toFixed(2), totOther.toFixed(2), '', '', totUsed.toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push('M-PESA SUMMARY')
     lines.push(`Previous balance (before shift),${report.prevMpesa.toFixed(2)}`)
@@ -155,6 +165,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
     lines.push(`Actual money (banked amount),${report.counted.toFixed(2)}`)
     lines.push(`Credits in my shift,${report.creditTotal.toFixed(2)}`)
+    lines.push(`Advance utilised in my shift,${totUsed.toFixed(2)}`)
     lines.push('')
     lines.push('VISA SUMMARY')
     lines.push(`Total Visa collected,${report.visaIn.toFixed(2)}`)
@@ -175,7 +186,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>
@@ -217,6 +228,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
                       <th className={`${TH} text-right ${TXT[CH_HUE.other]}`}>Other</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
+                      <th className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
                       <th className={`${TH} ${TXT.fuchsia}`}>Voucher</th>
                     </tr>
                   </thead>
@@ -253,6 +265,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           <td className={`${TD} text-right`}>{money(r.visa, CH_HUE.visa)}</td>
                           <td className={`${TD} text-right`}>{money(r.other, CH_HUE.other)}</td>
                           <td className={`${TD} text-right`}>{money(r.collected, 'emerald')}</td>
+                          <td className={`${TD} text-right`}>{money(r.used, 'violet')}</td>
                           <td className={TD}>
                             {r.b.referral || r.b.vouchers?.length ? (
                               <>
@@ -277,7 +290,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={8}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={9}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -296,6 +309,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(totVisa)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.other]}`}>{formatMoney(totOther)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totCollected)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>
                       <td className="px-2 py-2.5"></td>
                     </tr>
                   </tfoot>

@@ -76,7 +76,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   // Every booking — live debt isn't all `credit` yet: a guest still in their
   // room can owe just as much as one who already left on credit.
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -140,7 +140,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

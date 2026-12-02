@@ -5,7 +5,7 @@ import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, TableScroll, TH, TXT,
-  downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
+  advanceUsed, downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -25,7 +25,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -87,6 +87,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         const money = Number(b.deposit ?? 0) + sum((b.payments ?? []).map((p) => Number(p.amount)))
         return b.status === 'reserved' ? money : Math.max(0, -Number(b.balance))
       })),
+      /** Advance utilised — earlier collections earned by this period's
+       *  nights. Not a new sale; the money counted when it moved. */
+      advUsed: sum(stays.map((b) => advanceUsed(b, from, to))),
       deposits: sum(stays.map((b) => Number(b.deposit ?? 0))),
       cashIn: by('cash'),
       mpesaIn: by('mpesa'),
@@ -158,6 +161,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const matrix: MatrixRow[] = [
     { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, credits: null, advances: null },
     { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, credits: null, advances: advIn },
+    { label: 'Advance utilised', cash: null, mpesa: null, visa: null, credits: null, advances: -report.advUsed },
     { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, credits: null, advances: null },
     { label: 'Expenses & stock', cash: report.purPaid + expCash, mpesa: expMpesa, visa: expVisa, credits: creditOut + expOther, advances: null },
     { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, credits: report.commPending + commOther, advances: null },
@@ -214,7 +218,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload() }} /></Panel>
@@ -232,13 +236,13 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
           <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card}`}>
             <div data-sheet-head className="flex flex-wrap items-center justify-between gap-3 bg-slate-800 px-4 py-3.5 text-white sm:px-5 dark:bg-slate-900">
-              <div className="flex items-center gap-3">
-                <span className="grid size-10 place-items-center rounded-lg bg-white/10">
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/10">
                   <ArrowLeftRight className="size-5" />
                 </span>
-                <div>
-                  <h2 className="text-sm font-bold uppercase tracking-wider sm:text-base">General money flow report</h2>
-                  <p className="text-[11px] text-white/60">{branchName} · {formatDate(fromD)} — {formatDate(toD)}</p>
+                <div className="min-w-0">
+                  <h2 className="break-words text-sm font-bold uppercase tracking-wider sm:text-base">General money flow report</h2>
+                  <p className="break-words text-[11px] text-white/60">{branchName} · {formatDate(fromD)} — {formatDate(toD)}</p>
                 </div>
               </div>
               <span className="text-[11px] text-white/80">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>
@@ -289,6 +293,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
               Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
+              Advance utilised = earlier collections earned by this period's nights — not a new sale.
               {report.otherIn ? ` Bank & other collections this period: ${formatMoney(report.otherIn)}.` : ''}
             </p>
 

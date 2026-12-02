@@ -133,17 +133,12 @@ def _guest_dict(g):
 
 def _payment_dict(p):
     """BookingPaymentSerializer's read shape (write-only `guest` omitted)."""
-    # Corrections are ordered newest-first — the latest one's stamp is the
-    # payment's report filing day: correcting a record re-files its money on
-    # the edit day, as though it had been registered then.
-    corrections = p.corrections.all()
     return {
         "id": p.pk, "companion": p.companion_id,
         "payer": p.companion.name if p.companion_id else p.booking.guest_name,
         "amount": _dec(p.amount), "method": p.method,
         "method_label": p.get_method_display(), "receipt_number": p.receipt_number,
         "reference": p.reference, "note": p.note, "paid_at": _iso(p.paid_at),
-        "filed_at": _iso(corrections[0].created_at) if corrections else None,
         "prepayment": p.prepayment, "created_at": _iso(p.created_at),
     }
 
@@ -159,8 +154,9 @@ def _package_dict(p):
 
 def _correction_dict(c):
     """One payment correction — the audit row reports show beside the money.
-    A correction re-files the payment's money on the edit day, so the row
-    lands on the same report the money moved to. The payment fields read as
+    A correction rewrites the payment's record, so its money files under the
+    corrected `paid_at` — the day it actually moved — while the row itself
+    lands on the report covering the edit day. The payment fields read as
     they stand *after* the edit; `changes` holds {field: [old, new]} display
     strings."""
     p = c.payment

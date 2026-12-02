@@ -1,10 +1,10 @@
 import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
-import { bnb, type PaymentCorrection } from '../../lib/bnb'
+import { bnb, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
 import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
 import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
@@ -65,12 +65,74 @@ export const TD = `border-b border-r ${GRID} px-2 py-2 last:border-r-0`
 
 export const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
-/** A payment's effective money time — the latest correction's stamp when the
- *  record was rewritten (its money re-files on the edit day as if registered
- *  then), else when it actually moved (`paid_at`), else the record stamp. */
-export const payTime = (p: { filed_at?: string | null; paid_at: string | null; created_at: string }) =>
-  p.filed_at ?? p.paid_at ?? p.created_at
+/** A payment's effective money time — when it actually moved (`paid_at`),
+ *  else the record stamp. A correction rewrites the record itself, so an
+ *  edited payment files under its corrected date, as though registered then. */
+export const payTime = (p: { paid_at: string | null; created_at: string }) =>
+  p.paid_at ?? p.created_at
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
+
+const DAY_MS = 86400000
+
+/** The bill accrued by a moment in time — the same per-night walk `earned`
+ *  tracks live on the server, evaluated for a report boundary: each elapsed
+ *  night earns the room's effective rate (companions on their own spans), a
+ *  stay still in past checkout keeps billing extra nights at the listed
+ *  price, packages earn once sold. `listed(room, dayRest)` prices a room's
+ *  card — callers with a room map pass it, the stay's own `nightly` is the
+ *  fallback. */
+export function earnedAt(
+  b: Booking,
+  t: Date,
+  listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
+) {
+  if (b.status === 'cancelled') return 0
+  const ref = Math.min(+t, Date.now())
+  const dayRest = b.kind === 'day_rest'
+  const live = b.status === 'occupied'
+  const span = (start: string, end: string, rate: number, listedPrice: number, floor: boolean) => {
+    const s = +new Date(start)
+    if (ref <= s) return 0
+    if (dayRest) return rate
+    const booked = Math.max(1, Math.ceil((+new Date(end) - s) / DAY_MS))
+    const elapsed = live
+      ? Math.max(floor ? 1 : 0, Math.ceil((ref - s) / DAY_MS))
+      : Math.min(Math.ceil((ref - s) / DAY_MS), booked)
+    return Math.min(elapsed, booked) * rate + (live ? Math.max(0, elapsed - booked) * listedPrice : 0)
+  }
+  let earned = 0
+  if (b.status !== 'reserved') {
+    if (b.room != null) {
+      const rate = b.rate != null ? Number(b.rate) : (listed(b.room, dayRest) ?? Number(b.nightly))
+      earned += span(b.start, b.end, rate, listed(b.room) ?? rate, true)
+    }
+    for (const c of b.companions ?? []) {
+      if (c.room == null) continue
+      const rate = c.rate != null ? Number(c.rate) : (listed(c.room, dayRest) ?? Number(b.nightly))
+      earned += span(c.start ?? b.start, c.end ?? b.end, rate, listed(c.room) ?? rate, false)
+    }
+  }
+  earned += (b.packages ?? []).filter((p) => +new Date(p.created_at) <= ref).reduce((s, p) => s + Number(p.amount), 0)
+  return earned
+}
+
+/** The slice of the period's earned bill funded by money filed before it —
+ *  yesterday's prepayment maturing into today's nights. Reports show it as
+ *  "advance utilised" instead of a fresh sale: the money already counted on
+ *  the day it moved. */
+export function advanceUsed(
+  b: Booking,
+  from: Date,
+  to: Date,
+  listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
+) {
+  const paidBefore =
+    sum((b.payments ?? []).filter((p) => new Date(payTime(p)) < from).map((p) => Number(p.amount))) +
+    (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
+  const heldStart = Math.max(0, paidBefore - earnedAt(b, from, listed))
+  const earnedIn = earnedAt(b, to, listed) - earnedAt(b, from, listed)
+  return Math.max(0, Math.min(earnedIn, heldStart))
+}
 export const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 export const initials = (name: string | null | undefined) =>
   (name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('')
@@ -125,37 +187,115 @@ interface SessionWindow {
 
 const sessionDT = (day: string, hm: string) => new Date(`${day}T${hm.slice(0, 5)}:00`)
 
+/** A real session the picked days resolve to — e.g. the till window the
+ *  receptionist actually held, as opposed to the configured template. `open`
+ *  marks a session still running — `to` is a "now" snapshot, not its close. */
+interface SessionSpan {
+  from: Date
+  to: Date
+  open?: boolean
+}
+
 /** The shared from/to state every report uses. With a branch shift window, a
  *  selected date means that shift session — clock-in through clock-out, rolling
- *  into the next day for overnight shifts — rather than midnight-to-midnight. */
-export function useRange(session?: SessionWindow | null) {
+ *  into the next day for overnight shifts — rather than midnight-to-midnight.
+ *  `resolveSpan` can pin the picked days to real sessions instead of the
+ *  template; its result wins when it resolves. */
+export function useRange(
+  session?: SessionWindow | null,
+  resolveSpan?: ((fromD: string, toD: string) => SessionSpan | null) | null,
+) {
   const [fromD, setFromD] = useState(todayISO)
   const [toD, setToD] = useState(todayISO)
-  const sessionOn = !!(session?.start && session?.end)
-  const from = sessionOn ? sessionDT(fromD, session!.start!) : new Date(`${fromD}T00:00:00`)
-  const to = sessionOn ? sessionDT(toD, session!.end!) : new Date(`${toD}T23:59:59.999`)
-  if (sessionOn && to <= sessionDT(toD, session!.start!)) to.setDate(to.getDate() + 1)
+  // Memoized so a session still open keeps one "now" bound — a fresh Date every
+  // render would change the query params and refetch the report in a loop.
+  const live = useMemo(() => resolveSpan?.(fromD, toD) ?? null, [resolveSpan, fromD, toD])
+  const sessionOn = !!live || !!(session?.start && session?.end)
+  const from = live?.from ?? (session?.start ? sessionDT(fromD, session.start) : new Date(`${fromD}T00:00:00`))
+  const to = live?.to ?? (session?.end ? sessionDT(toD, session.end) : new Date(`${toD}T23:59:59.999`))
+  if (!live && session?.start && session?.end && to <= sessionDT(toD, session.start)) to.setDate(to.getDate() + 1)
   const inRange = (iso: string) => {
     const d = new Date(iso)
     return d >= from && d <= to
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
-  return { fromD, toD, setFromD, setToD, from, to, inRange, overlaps, sessionOn }
+  return { fromD, toD, setFromD, setToD, from, to, inRange, overlaps, sessionOn, live }
+}
+
+/** The sessions filter every report carries — `sessions` are the till
+ *  sessions overlapping the picked period, `selected` narrows the report's
+ *  window to one session's real bounds (null = All sessions). */
+export interface SessionFilter {
+  sessions: TillSession[]
+  selected: number | null
+  select: (id: number | null) => void
 }
 
 /** Reports read the caller's branch settings and switch their date ranges to
  *  the configured staff-shift session when the manager enabled it. Company
- *  reports stay calendar-based unless Admin/IT Support picked one branch. */
+ *  reports stay calendar-based unless Admin/IT Support picked one branch.
+ *  For a receptionist the picked days bind to the till sessions they actually
+ *  held — opening the till is their clock-in — falling back to the template
+ *  on days they held none. Picking one session narrows the report to its
+ *  window; 'All sessions' keeps the period's whole window. */
 export function useReportRange(me: Employee, branch?: number) {
+  const receptionist = me.role === 'branch_receptionist'
   const canReadSettings = isBranchRole(me.role) || (['admin', 'it_support'].includes(me.role) && !!branch)
   const profile = useApi(
     () => (canReadSettings ? bnb.myBranch(branch ? { branch } : {}) : Promise.resolve(null)),
     [canReadSettings, branch],
   )
+  const tills = useApi(() => bnb.tills({ limit: 500, branch }), [branch])
   const p = profile.data
-  const session = p?.reports_by_session ? { start: p.shift_clock_in, end: p.shift_clock_out } : null
-  const sessionLabel = session?.start && session?.end ? `Shift ${session.start.slice(0, 5)}–${session.end.slice(0, 5)}` : ''
-  return { ...useRange(session), sessionLabel }
+  const bySession = !!p?.reports_by_session
+  const session = bySession ? { start: p!.shift_clock_in, end: p!.shift_clock_out } : null
+  const resolveSpan = useCallback(
+    (fromD: string, toD: string): SessionSpan | null => {
+      if (!bySession) return null
+      const dayFrom = new Date(`${fromD}T00:00:00`)
+      const dayTo = new Date(`${toD}T23:59:59.999`)
+      const mine = (tills.data ?? []).filter(
+        (s) => s.opened_by === me.id && new Date(s.opened_at) <= dayTo && new Date(s.closed_at ?? new Date().toISOString()) >= dayFrom,
+      )
+      if (!mine.length) return null
+      return {
+        from: new Date(Math.min(...mine.map((s) => +new Date(s.opened_at)))),
+        to: new Date(Math.max(...mine.map((s) => (s.closed_at ? +new Date(s.closed_at) : Date.now())))),
+        open: mine.some((s) => !s.closed_at),
+      }
+    },
+    [bySession, tills.data, me.id],
+  )
+  const r = useRange(session, receptionist ? resolveSpan : null)
+  /** Till sessions overlapping the period — the report can filter down to
+   *  one; 'All sessions' is the default. */
+  const sessions = (tills.data ?? [])
+    .filter((s) => new Date(s.opened_at) <= r.to && new Date(s.closed_at ?? new Date().toISOString()) >= r.from)
+    .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
+  const [sessionId, setSessionId] = useState<number | null>(null)
+  // A picked session outside the current period is inert — the dropdown falls
+  // back to 'All sessions' and the pick re-activates if its session returns.
+  const sel = sessions.find((s) => s.id === sessionId) ?? null
+  /** The selected session's real window — an open session stays bounded by the
+   *  period's own end (no records exist past now anyway), keeping the report's
+   *  query params stable instead of chasing a moving "now". */
+  const from = sel ? new Date(sel.opened_at) : r.from
+  const to = sel?.closed_at ? new Date(sel.closed_at) : r.to
+  const inRange = (iso: string) => {
+    const d = new Date(iso)
+    return d >= from && d <= to
+  }
+  const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
+  const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select: setSessionId }
+  const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const sessionLabel = sel
+    ? `Session ${hm(from)}–${sel.closed_at ? hm(to) : 'now'}`
+    : r.live
+      ? `Session ${hm(r.from)}–${r.live.open ? 'now' : hm(r.to)}`
+      : session?.start && session?.end
+        ? `Shift ${session.start.slice(0, 5)}–${session.end.slice(0, 5)}`
+        : ''
+  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel }
 }
 
 type RangeMode = 'day' | 'period' | 'month' | 'year'
@@ -175,7 +315,7 @@ const monthEnd = (m: string) => {
 
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, sessionFilter }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -193,6 +333,9 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   allowFuture?: boolean
   /** Optional session-window label when reports are shift-based. */
   sessionLabel?: string
+  /** Till sessions in the period — 'All sessions' is the default; picking one
+   *  narrows the report to that session's window. */
+  sessionFilter?: SessionFilter
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [mode, setMode] = useState<RangeMode>('day')
@@ -226,6 +369,22 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   const lbl = `text-[11px] font-medium ${t.muted}`
   const field = `h-9 w-full bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
   const range = fromD === toD ? formatDate(fromD) : `${formatDate(fromD)} — ${formatDate(toD)}`
+  /** Session option text — the period's date is already shown beside it, so a
+   *  same-day session reads as times + the cashier's name. Dates stay only
+   *  where they'd matter: a session spanning midnight, or a period covering
+   *  several days (otherwise the rows would read identically). */
+  const tm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const dm = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
+  const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString()
+  const manyBranches = sessionFilter ? new Set(sessionFilter.sessions.map((s) => s.branch)).size > 1 : false
+  const sessionText = (s: TillSession) => {
+    const spansDays = s.closed_at ? !sameDay(s.opened_at, s.closed_at) : !sameDay(s.opened_at, `${todayISO()}T00:00:00`)
+    const dated = fromD !== toD || spansDays
+    const span = dated
+      ? `${dm(s.opened_at)}, ${tm(s.opened_at)} – ${s.closed_at ? `${dm(s.closed_at)}, ${tm(s.closed_at)}` : 'now'}`
+      : `${tm(s.opened_at)} – ${s.closed_at ? tm(s.closed_at) : 'now'}`
+    return [span, s.opened_by_name, manyBranches ? s.branch_name : null].filter(Boolean).join(' · ')
+  }
   const Icon = item?.icon
   return (
     <div data-report-toolbar>
@@ -242,15 +401,15 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
               {item?.description && <p className={`truncate text-[11px] ${t.muted}`}>{item.description}</p>}
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button t={t} variant="ghost" onClick={() => void printReport(doc)} disabled={!ready}>
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={() => void printReport(doc)} disabled={!ready}>
               <Printer className="size-3.5" /> Print
             </Button>
-            <Button t={t} variant="ghost" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
+            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
               <FileDown className="size-3.5" /> Download PDF
             </Button>
             {onCsv && (
-              <Button t={t} variant="primary" onClick={onCsv} disabled={!ready}>
+              <Button t={t} variant="primary" className="flex-1 sm:flex-none" onClick={onCsv} disabled={!ready}>
                 <Download className="size-3.5" /> Download CSV
               </Button>
             )}
@@ -268,7 +427,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             ))}
           </div>
           {mode === 'day' && (
-            <label className="flex items-center gap-1.5">
+            <label className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Date</span>
               <input
                 type="date" value={day} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyDay(e.target.value || day)}
@@ -277,15 +436,15 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             </label>
           )}
           {mode === 'period' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
                 <span className={lbl}>From</span>
                 <input
                   type="date" value={perFrom} max={perTo} onChange={(e) => applyPeriod(e.target.value || perFrom, perTo)}
                   className={`${field} sm:w-40`}
                 />
               </label>
-              <label className="flex items-center gap-1.5">
+              <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
                 <span className={lbl}>To</span>
                 <input
                   type="date" value={perTo} min={perFrom} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
@@ -295,7 +454,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             </div>
           )}
           {mode === 'month' && (
-            <label className="flex items-center gap-1.5">
+            <label className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Month</span>
               <input
                 type="month" value={month} max={allowFuture ? undefined : todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
@@ -304,13 +463,28 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             </label>
           )}
           {mode === 'year' && (
-            <label className="flex items-center gap-1.5">
+            <label className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Year</span>
               <select
                 value={year} onChange={(e) => applyYear(e.target.value)}
                 className={`${field} sm:w-28 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
               >
                 {years.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </label>
+          )}
+          {sessionFilter && sessionFilter.sessions.length > 0 && (
+            <label className="flex w-full items-center gap-1.5 sm:w-auto">
+              <span className={lbl}>Session</span>
+              <select
+                value={sessionFilter.selected ?? ''}
+                onChange={(e) => sessionFilter.select(e.target.value ? Number(e.target.value) : null)}
+                className={`${field} sm:w-64 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+              >
+                <option value="">All sessions</option>
+                {sessionFilter.sessions.map((s) => (
+                  <option key={s.id} value={s.id}>{sessionText(s)}</option>
+                ))}
               </select>
             </label>
           )}
@@ -325,13 +499,13 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
 export function SheetHead({ icon: Icon, title, sub, right }: { icon: LucideIcon; title: ReactNode; sub: ReactNode; right?: ReactNode }) {
   return (
     <div data-sheet-head className="flex flex-wrap items-center justify-between gap-3 bg-slate-800 px-4 py-3.5 text-white sm:px-5 dark:bg-slate-900">
-      <div className="flex items-center gap-3">
-        <span className="grid size-10 place-items-center rounded-lg bg-white/10">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/10">
           <Icon className="size-5" />
         </span>
-        <div>
-          <h2 className="text-sm font-bold uppercase tracking-wider sm:text-base">{title}</h2>
-          <p className="text-[11px] text-white/60">{sub}</p>
+        <div className="min-w-0">
+          <h2 className="break-words text-sm font-bold uppercase tracking-wider sm:text-base">{title}</h2>
+          <p className="break-words text-[11px] text-white/60">{sub}</p>
         </div>
       </div>
       {right}
@@ -488,7 +662,7 @@ export function CorrectionsPanel({ t, me, rows, multi = false }: {
                       <span className={t.muted}>{changeValue(field, old)} → {changeValue(field, nw)}</span>
                     </span>
                   ))}
-                  <span className={`block text-[10px] ${t.muted}`}>money files under {fmtD(c.created_at)}</span>
+                  <span className={`block text-[10px] ${t.muted}`}>money files under {fmtD(c.paid_at ?? c.payment_created)}</span>
                 </td>
                 <td className={`${TD} ${t.muted}`}>
                   <span className="italic">{c.reason || '—'}</span>

@@ -49,12 +49,12 @@ export function Stat({ t, icon: Icon, label, value, hint, i = 0 }: T & { icon: L
       transition={{ delay: 0.05 * i, duration: 0.35 }}
       className={`stat-card flex items-center gap-4 p-4 ${t.radius} ${t.card}`}
     >
-      <span className={`grid size-11 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+      <span className={`grid size-10 shrink-0 place-items-center sm:size-11 ${t.radius} ${t.iconBox}`}>
         <Icon className="size-5" />
       </span>
       <div className="min-w-0">
-        <p className={`text-xs ${t.muted}`}>{label}</p>
-        <p className={`text-xl sm:text-2xl ${t.heading}`}>{value}</p>
+        <p className={`truncate text-xs ${t.muted}`}>{label}</p>
+        <p className={`text-lg tabular-nums sm:text-2xl ${t.heading}`}>{value}</p>
         {hint && <p className={`truncate text-[11px] ${t.muted}`}>{hint}</p>}
       </div>
     </motion.div>

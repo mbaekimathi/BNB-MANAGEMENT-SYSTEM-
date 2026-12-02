@@ -226,12 +226,9 @@ export interface BookingPayment {
   reference: string
   /** A free-text desk note recorded on the payment. */
   note: string
-  /** When the money actually moved — null means it was paid as it was recorded. */
+  /** When the money actually moved — null means it was paid as it was recorded.
+   *  Reports file the payment under this day (a correction can rewrite it). */
   paid_at: string | null
-  /** The report filing day — the latest correction's stamp when the record was
-   *  rewritten (its money re-files on the edit day), else null and reports
-   *  fall back to `paid_at ?? created_at`. */
-  filed_at: string | null
   /** Collected while the booking was still reserved — a reservation prepayment. */
   prepayment: boolean
   created_at: string

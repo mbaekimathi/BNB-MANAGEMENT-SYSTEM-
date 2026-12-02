@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, TableScroll, TH, TXT,
-  clientDest, downloadCsv, esc, fmtD, initials, payTime, referralDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, esc, fmtD, initials, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -36,7 +36,7 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
@@ -86,6 +86,9 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           paid,
           /** Paid ahead of the nights slept — money held for the client. */
           advance: sum(stays.map((b) => Number(b.held))),
+          /** Advance utilised — earlier money earned by this period's nights;
+           *  not a new sale, it already counted when it moved. */
+          used: sum(stays.map((b) => advanceUsed(b, from, to))),
           /** Still owed on the nights slept — credit extended to the client. */
           credit: sum(stays.map((b) => Number(b.due))),
           referredBy,
@@ -111,6 +114,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       billed: sum(rows.map((r) => r.billed)),
       paid: sum(rows.map((r) => r.paid)),
       advance: sum(rows.map((r) => r.advance)),
+      used: sum(rows.map((r) => r.used)),
       credit: sum(rows.map((r) => r.credit)),
       vouchers: sum(rows.map((r) => r.earned.length + r.creditV.length)),
     }
@@ -126,11 +130,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   function buildCsv() {
     const lines: string[] = []
     lines.push(`Client summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Client,Phone,Email,Stays,Nights,Rate,Billed,Paid,Advance,Credit,Referrals,Credit vouchers,Extra packages')
+    lines.push('No,Client,Phone,Email,Stays,Nights,Rate,Billed,Paid,Advance,Advance used,Credit,Referrals,Credit vouchers,Extra packages')
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.name, r.phone, r.email, r.stays, r.nights, r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.paid.toFixed(2),
-        r.advance.toFixed(2), r.credit.toFixed(2),
+        r.advance.toFixed(2), r.used.toFixed(2), r.credit.toFixed(2),
         [
           ...r.referredBy.map((v) => v.referrer_name),
           ...r.earned.map((v) => v.guest_name),
@@ -140,13 +144,13 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       ].map(esc).join(','))
     })
     lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.rows.reduce((s, r) => s + r.nights, 0), '',
-      report.billed.toFixed(2), report.paid.toFixed(2), report.advance.toFixed(2), report.credit.toFixed(2), '', '', ''].map(esc).join(','))
+      report.billed.toFixed(2), report.paid.toFixed(2), report.advance.toFixed(2), report.used.toFixed(2), report.credit.toFixed(2), '', '', ''].map(esc).join(','))
     downloadCsv(`client-report-${fromD}-to-${toD}.csv`, lines)
   }
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); referrals.reload() }} /></Panel>
@@ -221,6 +225,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
                       <th className={`${TH} text-right ${TXT.violet}`}>Advance</th>
+                      <th className={`${TH} text-right ${TXT.green}`}>Adv. used</th>
                       <th className={`${TH} ${TXT.fuchsia}`}>Referral</th>
                       <th className={`${TH} ${TXT.amber}`}>Extras</th>
                     </tr>
@@ -257,6 +262,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td className={`${TD} text-right`}>
                           {r.advance
                             ? <span className={`font-semibold ${TXT.violet}`}>{formatMoney(r.advance)}</span>
+                            : <span className="text-slate-300 dark:text-slate-600">—</span>}
+                        </td>
+                        <td className={`${TD} text-right`}>
+                          {r.used
+                            ? <span className={`font-semibold ${TXT.green}`}>{formatMoney(r.used)}</span>
                             : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                         <td className={TD}>
@@ -314,6 +324,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(report.credit)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(report.advance)}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(report.used)}</td>
                       <td className="px-2 py-2.5" colSpan={2}></td>
                     </tr>
                   </tfoot>
