@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { ThemeToggle } from '../ThemeToggle'
 import { parseApiError, type Employee } from '../../lib/api'
-import { bnb } from '../../lib/bnb'
+import { bnb, TILL_CHANGED } from '../../lib/bnb'
 import { hr, useApi, type ClockAction } from '../../lib/hr'
 import { chime, useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
@@ -392,6 +392,15 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
     if (!gated) return
     const i = setInterval(reload, 30_000)
     return () => clearInterval(i)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gated])
+
+  // A till action on this screen (open/close from the counter) re-checks the
+  // gate at once — otherwise this popup would linger until the next poll.
+  useEffect(() => {
+    if (!gated) return
+    window.addEventListener(TILL_CHANGED, reload)
+    return () => window.removeEventListener(TILL_CHANGED, reload)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gated])
 

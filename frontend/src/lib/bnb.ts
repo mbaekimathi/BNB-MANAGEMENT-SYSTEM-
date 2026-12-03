@@ -1628,6 +1628,16 @@ export interface KioskPurchaseRegister {
   stock_lines: { item: number; quantity: number; unit_price: string }[]
 }
 
+/** Fired on window after a till mutation lands — the desk gate listens and
+ *  re-checks `currentTill` right away instead of waiting on its 30s poll. */
+export const TILL_CHANGED = 'haven:till-changed'
+
+const signalTill = <T>(p: Promise<T>) =>
+  p.then((d) => {
+    window.dispatchEvent(new Event(TILL_CHANGED))
+    return d
+  })
+
 export const bnb = {
   branches: share(() => api.get<Branch[]>('/bnb/branches/').then((r) => r.data)),
   registerBranch: (data: BranchRegister, photo: File | null) => {
@@ -1850,15 +1860,15 @@ export const bnb = {
     api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data),
   ),
   /** Open the counter till with a starting float. */
-  openTill: (data: TillOpen) => api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data),
+  openTill: (data: TillOpen) => signalTill(api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data)),
   /** Close the till with each channel's counted total. */
-  closeTill: (id: number, data: TillClose) => api.post<TillSession>(`/bnb/tills/${id}/close/`, data).then((r) => r.data),
+  closeTill: (id: number, data: TillClose) => signalTill(api.post<TillSession>(`/bnb/tills/${id}/close/`, data).then((r) => r.data)),
   /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
   currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */
-  requestTillClose: (id: number) => api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data),
+  requestTillClose: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data)),
   /** The holder clears a colleague's close request. */
-  dismissTillRequest: (id: number) => api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data),
+  dismissTillRequest: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data)),
   /** Register cash drawn from an open till. */
   registerDrawing: (id: number, data: TillDrawingRegister) =>
     api.post<TillDrawing>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),
