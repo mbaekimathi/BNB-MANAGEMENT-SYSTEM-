@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Last gate before GitHub — every push ships the deployable frontend bundle,
+# so verify it's fresh (a commit made without the pre-commit hook, e.g. on
+# another machine, would otherwise push a stale dist/). If the rebuild changes
+# dist/, it's committed automatically and the push is refused — push again to
+# send both commits.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# The pushed refs arrive on stdin: "<local ref> <local sha> <remote ref> <remote sha>".
+files=""
+while read -r _ref local_sha _rref remote_sha; do
+  # A deletion push (empty local sha) has nothing to check.
+  [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
+  if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then
+    range="$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+  files="$files$(git log --name-only --pretty=format: "$range" 2>/dev/null)"
+done
+
+if ! printf '%s\n' "$files" | grep -qE '^frontend/(src|public|index\.html|vite|package|tsconfig)'; then
+  exit 0
+fi
+
+echo "pre-push: frontend changes detected — verifying the tracked bundle…"
+(cd frontend && npm run build)
+
+if git diff --quiet -- frontend/dist \
+   && [ -z "$(git ls-files -o --exclude-standard frontend/dist)" ]; then
+  echo "pre-push: dist/ already fresh — pushing."
+  exit 0
+fi
+
+git add frontend/dist
+git commit -m "Rebuild frontend bundle (pre-push)"
+
+echo >&2 ""
+echo >&2 "pre-push: dist/ was stale — a fresh bundle was committed locally."
+echo >&2 "Run 'git push' again to send it."
+exit 1

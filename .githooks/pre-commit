@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Keep the deployable artifacts honest — the cPanel deploy serves the tracked
+# frontend/dist bundle as-is, so it must never drift from frontend/src.
+#
+#  - staged frontend source → tsc typecheck + vite build, then stage dist/
+#  - staged backend code    → django manage.py check
+#
+# A failed build or check blocks the commit — nothing half-baked goes in.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+# Any frontend change other than the built output itself.
+if printf '%s\n' "$staged" | grep -qE '^frontend/' \
+   && ! printf '%s\n' "$staged" | grep -vE '^frontend/(dist|node_modules)/' | grep -q .; then
+  : # Only dist/ changed — nothing to rebuild.
+elif printf '%s\n' "$staged" | grep -qE '^frontend/'; then
+  echo "pre-commit: frontend source staged — typechecking and rebuilding dist/…"
+  (cd frontend && npm run build)
+  git add frontend/dist
+fi
+
+# Backend sanity — the Django system check catches broken imports/settings fast.
+if printf '%s\n' "$staged" | grep -qE '^backend/.*\.py$'; then
+  echo "pre-commit: backend code staged — running manage.py check…"
+  PY=python
+  [ -x backend/.venv/Scripts/python.exe ] && PY=backend/.venv/Scripts/python.exe
+  [ -x backend/.venv/bin/python ] && PY=backend/.venv/bin/python
+  (cd backend && "$PY" manage.py check)
+fi
