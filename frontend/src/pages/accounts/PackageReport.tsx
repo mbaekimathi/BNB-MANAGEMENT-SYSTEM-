@@ -31,18 +31,30 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const sales = live
       .flatMap((b) => (b.packages ?? []).filter((p) => inRange(p.created_at)).map((p) => ({ b, p })))
       .sort((a, b) => b.p.created_at.localeCompare(a.p.created_at))
+    /** A quantity sale snapshots as one "Name ×N" row — the row's amount is
+     *  already the set's full cost (qty × the sold price). Unpack the suffix
+     *  so a set counts its N units under the package's own name instead of
+     *  counting once under a "Name ×N" line of its own. */
+    const unpack = (name: string) => {
+      const m = name.match(/ ×(\d+)$/)
+      return m ? { name: name.slice(0, m.index), units: Number(m[1]) } : { name, units: 1 }
+    }
     /** Rollup per catalogue item (falls back to the snapshot name once deleted). */
     const agg = new Map<string, { name: string; category: string; qty: number; total: number }>()
+    let units = 0
     for (const { p } of sales) {
       const cat = p.package ? (byId.get(p.package)?.category_label ?? '—') : '—'
-      const k = `${cat}|${p.name}`
-      const a = agg.get(k) ?? { name: p.name, category: cat, qty: 0, total: 0 }
-      a.qty += 1
+      const u = unpack(p.name)
+      const k = `${cat}|${u.name}`
+      const a = agg.get(k) ?? { name: u.name, category: cat, qty: 0, total: 0 }
+      a.qty += u.units
       a.total += Number(p.amount)
       agg.set(k, a)
+      units += u.units
     }
     return {
       sales,
+      units,
       items: [...agg.values()].sort((a, b) => b.total - a.total),
       total: sum(sales.map(({ p }) => Number(p.amount))),
       catalogueCount: (catalogue.data ?? []).filter((p) => p.status === 'active').length,
@@ -60,7 +72,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('BY PACKAGE')
     lines.push('No,Package,Category,Times sold,Total billed')
     report.items.forEach((a, i) => lines.push([i + 1, a.name, a.category, a.qty, a.total.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', report.sales.length, report.total.toFixed(2)].map(esc).join(','))
+    lines.push(['Total', '', '', report.units, report.total.toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push('SALES LOG')
     lines.push('No,Date,Package,Amount,Guest,Room,Booking status')
@@ -80,7 +92,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       ) : (
         <>
           <StatGroup t={t} cols="lg:grid-cols-4">
-            <Stat t={t} i={0} icon={ShoppingBag} label="Packages sold" value={report.sales.length} hint={`${report.items.length} different items`} />
+            <Stat t={t} i={0} icon={ShoppingBag} label="Packages sold" value={report.units} hint={`${report.items.length} different items`} />
             <Stat t={t} i={1} icon={TrendingUp} label="Package revenue" value={formatMoney(report.total)} />
             <Stat t={t} i={2} icon={Tags} label="Catalogue" value={report.catalogueCount} hint="active packages" />
             <Stat t={t} i={3} icon={ReceiptText} label="Avg per sale" value={formatMoney(report.sales.length ? report.total / report.sales.length : 0)} />
@@ -122,7 +134,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <tfoot>
                       <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                         <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={3}>Total</td>
-                        <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.sales.length}</td>
+                        <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.units}</td>
                         <td className={`px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(report.total)}</td>
                       </tr>
                     </tfoot>
