@@ -238,6 +238,14 @@ const DAY_REST_LOOK = {
   edge: 'ring-1 ring-inset ring-violet-500/40',
 }
 
+/** Occupied cards retint by the guest's bill — amber while a balance is still
+ *  due, teal once settled — so money owed reads off the wash itself. Settled
+ *  is teal rather than emerald so it never blends into the free rooms. */
+const BAL_TINT = {
+  due: 'from-amber-500/25 via-amber-500/10 ring-1 ring-inset ring-amber-500/40',
+  settled: 'from-teal-500/25 via-teal-500/10 ring-1 ring-inset ring-teal-500/40',
+}
+
 /** Checkout moment on an occupied tile — compact date and time. */
 const outAt = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -568,7 +576,7 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
             ? state === 'free' ? { room: room.id } : undefined
             : { branch: room.branch }
         }
-        className={`group flex h-full flex-col gap-1.5 bg-gradient-to-br p-2.5 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
+        className={`group flex h-full flex-col gap-1.5 bg-gradient-to-br p-2.5 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
       >
         <div className="flex flex-wrap items-start justify-between gap-1.5 sm:flex-nowrap sm:gap-2">
           <span className={`grid size-7 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${look.chip}`}>
@@ -645,7 +653,7 @@ function RoomBalance({ bal }: { bal: number }) {
       <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Excess {formatMoney(-bal)}</span>
     </span>
   ) : (
-    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-emerald-700 ring-1 ring-inset ring-emerald-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-emerald-300">
+    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-teal-700 ring-1 ring-inset ring-teal-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-teal-300">
       <BadgeCheck className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Settled</span>
     </span>
   )
@@ -681,7 +689,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
             ? state === 'free' ? { room: room.id } : undefined
             : { branch: room.branch }
         }
-        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
+        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
       >
         <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
           <look.icon className="size-5" />
