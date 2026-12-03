@@ -2745,6 +2745,21 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def validate_note(self, value):
         return value.strip()
 
+    def validate_closing_count(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("The counted cash can't be negative.")
+        return value
+
+    def validate_closing_mpesa(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("The counted M-Pesa can't be negative.")
+        return value
+
+    def validate_closing_card(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("The counted card can't be negative.")
+        return value
+
     def validate_closing_note(self, value):
         return value.strip()
 

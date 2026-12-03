@@ -383,6 +383,10 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
   const [dismissed, setDismissed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
+  /** First tap on "clock them out" only arms it — the second ends the session. */
+  const [armOut, setArmOut] = useState(false)
+  /** Viewport bounds the docked view-only widget can't be dragged out of. */
+  const dragBound = useRef<HTMLDivElement>(null)
   const open = data?.open ?? null
   const mine = !!open && open.opened_by === user.id
   const held = !!open && !mine
@@ -436,6 +440,7 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
       setDismissed(false) // reopen the popup so the error is visible
     } finally {
       setBusy(false)
+      setArmOut(false)
     }
   }
 
@@ -473,45 +478,71 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
         await bnb.requestTillClose(open.id)
         setDismissed(true) // dock to the corner — the widget shows the request waiting
       })
+    /** Ending the holder's session is a two-tap confirm — it frees the till
+     *  for this desk but also closes out their shift uncounted. */
+    const clockOut = () => {
+      if (!armOut) {
+        setArmOut(true)
+        return
+      }
+      act(() => bnb.clockOutTill(open.id))
+    }
 
     if (dismissed) {
       return (
-        <motion.div
-          role="status" aria-label="Till held by a colleague"
-          initial={{ opacity: 0, y: 16, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-          className={`fixed bottom-24 right-4 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden shadow-2xl ring-2 ring-amber-500/80 md:bottom-6 md:right-6 ${t.radius} ${t.root}`}
-        >
-          {/* Pulsing amber wash — the held till must stay unmissable docked. */}
-          <span aria-hidden className="pointer-events-none absolute inset-0 animate-pulse bg-amber-500/10" />
-          <div className="relative flex items-center gap-3 px-4 py-3">
-            <span className={`relative grid size-9 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
-              <Lock className="size-4" />
-              <span aria-hidden className="absolute -right-0.5 -top-0.5 flex size-2.5">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
-                <span className="relative inline-flex size-2.5 rounded-full bg-amber-500" />
-              </span>
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">View only</p>
-              <p className={`truncate text-[11px] ${t.muted}`}>{name} has the till</p>
-            </div>
-            <button
-              type="button" onClick={() => setDismissed(false)}
-              aria-label="Show till options" title="Show till options"
-              className={`grid size-8 shrink-0 place-items-center ${t.radius} ${t.navIdle}`}
-            >
-              <ChevronUp className="size-4" />
-            </button>
-          </div>
-          <button
-            type="button" disabled={busy || asked} onClick={ask}
-            className={`relative flex w-full items-center justify-center gap-2 border-t px-4 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${t.navIdle}`}
+        <>
+          {/* Viewport bounds — dragConstraints target, keeps the widget on screen. */}
+          <div ref={dragBound} aria-hidden className="pointer-events-none fixed inset-0 z-40" />
+          <motion.div
+            role="status" aria-label="Till held by a colleague — drag to move"
+            drag dragConstraints={dragBound} dragMomentum={false} dragElastic={0.15}
+            whileDrag={{ scale: 1.03 }}
+            title="Drag to move"
+            initial={{ opacity: 0, y: -16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+            className={`fixed inset-x-0 top-20 z-40 mx-auto w-72 max-w-[calc(100vw-2rem)] cursor-grab touch-none overflow-hidden shadow-2xl ring-2 ring-amber-500/80 active:cursor-grabbing ${t.radius} ${t.root}`}
           >
-            {asked ? <><Check className="size-3.5" /> Close requested</> : busy ? 'Asking…' : <><DoorClosed className="size-3.5" /> Ask {first} to close</>}
-          </button>
-        </motion.div>
+            {/* Pulsing amber wash — the held till must stay unmissable docked. */}
+            <span aria-hidden className="pointer-events-none absolute inset-0 animate-pulse bg-amber-500/10" />
+            <div className="relative flex items-center gap-3 px-4 py-3">
+              <span className={`relative grid size-9 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
+                <Lock className="size-4" />
+                <span aria-hidden className="absolute -right-0.5 -top-0.5 flex size-2.5">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-amber-500" />
+                </span>
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">View only</p>
+                <p className={`truncate text-[11px] ${t.muted}`}>{name} has the till</p>
+              </div>
+              <button
+                type="button" onClick={() => setDismissed(false)}
+                aria-label="Show till options" title="Show till options"
+                className={`grid size-8 shrink-0 place-items-center ${t.radius} ${t.navIdle}`}
+              >
+                <ChevronUp className="size-4" />
+              </button>
+            </div>
+            <div className={`relative flex border-t ${t.sidebarDivider}`}>
+              <button
+                type="button" disabled={busy || asked} onClick={ask}
+                className={`flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.navIdle}`}
+              >
+                {asked ? <><Check className="size-3.5" /> Requested</> : busy ? 'Asking…' : <><DoorClosed className="size-3.5" /> Ask {first}</>}
+              </button>
+              <button
+                type="button" disabled={busy} onClick={clockOut}
+                className={`flex flex-1 items-center justify-center gap-1.5 border-l px-2 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${
+                  armOut ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' : t.navIdle
+                }`}
+              >
+                {armOut ? 'Sure?' : <><LogOut className="size-3.5" /> Clock out</>}
+              </button>
+            </div>
+          </motion.div>
+        </>
       )
     }
 
@@ -534,11 +565,19 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
             </div>
           </div>
           <p className={`px-5 text-sm ${t.muted}`}>
-            You can look around, but nothing can be changed until the till is yours — ask {first} to close it, or wait for the handover and open your own.
+            You can look around, but nothing can be changed until the till is yours — ask {first} to close it, or clock them out if their shift has ended.
             {flash ? <span className="mt-1 block text-red-500">{flash}</span> : null}
           </p>
-          <div className="flex items-center justify-end gap-2 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-4">
             <button type="button" onClick={() => setDismissed(true)} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle}`}>Dismiss</button>
+            <button
+              type="button" disabled={busy} onClick={clockOut}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} disabled:opacity-60 ${
+                armOut ? 'bg-rose-500 text-white' : t.navIdle
+              }`}
+            >
+              <LogOut className="size-4" /> {armOut ? `Sure? End ${first}'s session` : `Clock ${first} out`}
+            </button>
             <button
               type="button" disabled={busy || asked} onClick={ask}
               className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}

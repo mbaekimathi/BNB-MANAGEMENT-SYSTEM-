@@ -233,9 +233,10 @@ export interface SessionFilter {
 
 /** localStorage key of the report's session pick — one pick shared by every
  *  report page so the filter chosen on one report holds on the next. Scoped
- *  per employee; 'all' = All sessions, a number = one session, absent =
- *  follow the open till. */
-const sessionPickKey = (employee: number) => `report-session-pick:${employee}`
+ *  per employee and day, so a pick resets each morning back to following the
+ *  receptionist's session; 'all' = All sessions, a number = one session,
+ *  absent = follow the receptionist's session. */
+const sessionPickKey = (employee: number) => `report-session-pick:${employee}:${todayISO()}`
 
 /** Reports read the caller's branch settings and switch their date ranges to
  *  the configured staff-shift session when the manager enabled it. Company
@@ -274,8 +275,10 @@ export function useReportRange(me: Employee, branch?: number) {
   )
   const r = useRange(session, receptionist ? resolveSpan : null)
   /** Till sessions overlapping the period — the report can filter down to
-   *  one. Until the user picks, the filter follows the session the reception
-   *  is in: the still-open till, preferring the caller's own. Picking any
+   *  one. Until the user picks, a receptionist's filter follows their own
+   *  session: the latest they held in the period — the still-open till when
+   *  it's theirs — so their report defaults to their own figures rather than
+   *  every session's. Other users follow the desk's open till. Picking any
    *  option — 'All sessions' included — ends the follow. */
   const sessions = (tills.data ?? [])
     .filter((s) => new Date(s.opened_at) <= r.to && new Date(s.closed_at ?? new Date().toISOString()) >= r.from)
@@ -286,7 +289,8 @@ export function useReportRange(me: Employee, branch?: number) {
     return v == null ? undefined : v === 'all' ? null : Number(v)
   })
   const openSession = sessions.find((s) => !s.closed_at && s.opened_by === me.id) ?? sessions.find((s) => !s.closed_at)
-  const picked = sessionId === undefined ? (openSession?.id ?? null) : sessionId
+  const ownSession = receptionist ? sessions.filter((s) => s.opened_by === me.id).at(-1) : undefined
+  const picked = sessionId === undefined ? ((ownSession ?? openSession)?.id ?? null) : sessionId
   // A picked session outside the current period is inert — the dropdown falls
   // back to 'All sessions' and the pick re-activates if its session returns.
   const sel = sessions.find((s) => s.id === picked) ?? null

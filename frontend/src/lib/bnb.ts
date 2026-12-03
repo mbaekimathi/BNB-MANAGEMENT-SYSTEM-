@@ -1867,6 +1867,10 @@ export const bnb = {
   currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */
   requestTillClose: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data)),
+  /** Clock the till holder out — ends their session uncounted so the till
+   *  frees up. The only write besides the close request a waiting
+   *  receptionist can make on a colleague's session. */
+  clockOutTill: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/clock-out/`).then((r) => r.data)),
   /** The holder clears a colleague's close request. */
   dismissTillRequest: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data)),
   /** Register cash drawn from an open till. */

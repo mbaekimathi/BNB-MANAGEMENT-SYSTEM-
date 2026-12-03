@@ -1,6 +1,6 @@
-import { Building2, Calculator, DoorOpen, RefreshCw, Scale, Search } from 'lucide-react'
+import { Building2, Calculator, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, Pill, Stat } from '../components/hr/ui'
+import { Button, Empty, ErrorNote, Loading, Panel, Pill } from '../components/hr/ui'
 import type { Employee } from '../lib/api'
 import { bnb } from '../lib/bnb'
 import { useApi } from '../lib/hr'
@@ -38,19 +38,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
     })
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        t={t}
-        icon={item.icon}
-        title={item.label}
-        text={item.description}
-        actions={
-          <Button t={t} variant="ghost" onClick={reload}>
-            <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </Button>
-        }
-      />
-
+    <div className="space-y-4">
       {!me.branch ? (
         <Panel t={t}>
           <Empty
@@ -61,53 +49,65 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
           />
         </Panel>
       ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
-            <Stat t={t} i={0} icon={Calculator} label="Sessions" value={data ? sessions.length : '—'} hint="opened at this branch" />
-            <Stat
-              t={t} i={1} icon={DoorOpen} label="Till now" value={data ? (live ? 'Open' : 'Closed') : '—'}
-              hint={live ? `held by ${live.opened_by_name ?? 'a cashier'} since ${fmtDT(live.opened_at)}` : 'no session running'}
-            />
-            <Stat t={t} i={2} icon={Scale} label="Out of balance" value={data ? outOfBalance : '—'} hint="closed over or short" />
-          </div>
-
-          <div className="relative sm:max-w-xs">
-            <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search cashier, date or note"
-              className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
-            />
+        <Panel t={t}>
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+                <item.icon className="size-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className={`text-sm ${t.heading}`}>{item.label}</p>
+                  {data && <Pill tone={live ? 'green' : 'slate'}>{live ? 'Open' : 'Closed'}</Pill>}
+                </div>
+                <p className={`mt-0.5 truncate text-[11px] ${t.muted}`}>
+                  {data
+                    ? `${sessions.length} session${sessions.length === 1 ? '' : 's'} · ${outOfBalance} out of balance${
+                        live ? ` · held by ${live.opened_by_name ?? 'a cashier'} since ${fmtDT(live.opened_at)}` : ''
+                      }`
+                    : item.description}
+                </p>
+              </div>
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              <div className="relative">
+                <Search className={`pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 ${t.muted}`} />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search cashier, date or note"
+                  className={`h-9 w-44 bg-transparent pl-8 pr-3 text-xs outline-none focus:ring-2 sm:w-56 ${t.radius} ${t.chip} ${t.ring}`}
+                />
+              </div>
+              <Button t={t} variant="ghost" onClick={reload}>
+                <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+              </Button>
+            </div>
           </div>
 
           {error ? (
-            <Panel t={t}><ErrorNote t={t} message={error} onRetry={reload} /></Panel>
+            <ErrorNote t={t} message={error} onRetry={reload} />
           ) : loading && !data ? (
-            <Panel t={t}><Loading t={t} /></Panel>
+            <Loading t={t} rows={3} />
+          ) : !list.length ? (
+            <Empty
+              t={t}
+              icon={Calculator}
+              title={sessions.length ? 'No sessions match your search' : 'No till sessions yet'}
+              text={
+                sessions.length
+                  ? 'Try a different search.'
+                  : 'Every till a receptionist opens and closes at this branch is listed here — open one to read its report.'
+              }
+            />
           ) : (
-            <Panel t={t} title="All sessions" actions={<Pill tone="blue">{list.length}</Pill>}>
-              {!list.length ? (
-                <Empty
-                  t={t}
-                  icon={Calculator}
-                  title={sessions.length ? 'No sessions match your search' : 'No till sessions yet'}
-                  text={
-                    sessions.length
-                      ? 'Try a different search.'
-                      : 'Every till a receptionist opens and closes at this branch is listed here — open one to read its report.'
-                  }
-                />
-              ) : (
-                <ul className="space-y-2">
-                  {list.map((s, i) => (
-                    <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner />
-                  ))}
-                </ul>
-              )}
-            </Panel>
+            <ul className="space-y-2">
+              {list.map((s, i) => (
+                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner />
+              ))}
+            </ul>
           )}
-        </>
+        </Panel>
       )}
     </div>
   )

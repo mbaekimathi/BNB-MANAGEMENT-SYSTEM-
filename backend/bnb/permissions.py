@@ -156,10 +156,10 @@ class TillOwnerWriteOnly(BasePermission):
         user = request.user
         if not (user and user.is_authenticated):
             return False
-        # A colleague's "please close" ping is the one write a non-owner
-        # receptionist gets — the action itself checks the session is open
-        # and not theirs.
-        if getattr(view, "action", None) == "request_close":
+        # A colleague's "please close" ping — and clocking the holder out to
+        # free the till — are the only writes a non-owner receptionist gets.
+        # The actions themselves check the session is open and not theirs.
+        if getattr(view, "action", None) in ("request_close", "clock_out"):
             return True
         # The lock is on the front-desk role; managers and company roles keep
         # their oversight writes, and other staff keep theirs.

@@ -1913,12 +1913,29 @@ class _BranchRecordViewSet(viewsets.ModelViewSet):
         record = serializer.save(branch=branch, created_by=user, session=session)
         Supplier.register(branch, record.supplier_name, getattr(record, "supplier_phone", ""))
 
+    def _check_session_unlocked(self, record):
+        """A record filed under a closed till session is locked — correcting
+        it is the branch manager's job (they can edit or reopen the session)."""
+        session = record.session
+        if session is None or session.closed_at is None:
+            return
+        user = self.request.user
+        if user.role not in BNB_ROLES and user.role != User.Role.BRANCH_MANAGER:
+            raise PermissionDenied(
+                "This record belongs to a closed till session — only the branch manager can change it."
+            )
+
     def perform_update(self, serializer):
         # Branch roles can't move a record to another branch.
         if self.request.user.role not in BNB_ROLES:
             serializer.validated_data.pop("branch", None)
+        self._check_session_unlocked(serializer.instance)
         record = serializer.save()
         Supplier.register(record.branch, record.supplier_name, getattr(record, "supplier_phone", ""))
+
+    def perform_destroy(self, instance):
+        self._check_session_unlocked(instance)
+        instance.delete()
 
 
 class SupplierViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
@@ -1964,7 +1981,13 @@ class TillViewSet(
 
     permission_classes = [CanManageAccounts, TillOwnerWriteOnly]
     serializer_class = TillSessionSerializer
-    http_method_names = ["get", "post", "head", "options"]
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    # The holder can fix their opening figures while the session is still
+    # open; once it's closed only the branch manager can change it — closing
+    # counts included.
+    _EDITABLE_OPEN = {"opening_float", "opening_mpesa", "opening_card", "note"}
+    _EDITABLE_MANAGER = _EDITABLE_OPEN | {"closing_count", "closing_mpesa", "closing_card", "closing_note"}
 
     def get_queryset(self):
         user = self.request.user
@@ -2147,6 +2170,53 @@ class TillViewSet(
         return Response(self.get_serializer(session).data)
 
     @staticmethod
+    def _is_manager(user):
+        return user.role in BNB_ROLES or user.role == User.Role.BRANCH_MANAGER
+
+    def partial_update(self, request, pk=None):
+        """Correct a session's figures — the holder fixes their opening
+        balances and note while the till is still open; once it's closed
+        only the branch manager can change it, closing counts included."""
+        session = self.get_object()
+        user = request.user
+        if self._is_manager(user):
+            allowed = self._EDITABLE_MANAGER
+        elif user.role == User.Role.BRANCH_RECEPTIONIST and session.opened_by_id == user.id:
+            if session.closed_at:
+                raise PermissionDenied("This till session is closed — only the branch manager can change it.")
+            if set(request.data) - self._EDITABLE_OPEN:
+                raise PermissionDenied("On your open till you can only correct the opening balances and the note.")
+            allowed = self._EDITABLE_OPEN
+        else:
+            raise PermissionDenied("You can't change this till session.")
+        data = {k: v for k, v in request.data.items() if k in allowed}
+        if not data:
+            raise serializers.ValidationError({"detail": "Nothing to update."})
+        serializer = self.get_serializer(session, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["post"])
+    def reopen(self, request, pk=None):
+        """Hand a closed session back to its cashier — only the branch manager
+        can do it. The session opens again so its figures can be corrected and
+        the till closed afresh; blocked while another session is open."""
+        session = self.get_object()
+        if not self._is_manager(request.user):
+            raise PermissionDenied("Only the branch manager can reopen a closed till.")
+        if not session.closed_at:
+            raise serializers.ValidationError({"detail": "This till session is still open."})
+        if TillSession.objects.filter(branch=session.branch, closed_at__isnull=True).exists():
+            raise serializers.ValidationError({"detail": "Another till session is already open at this branch — close it first."})
+        session.closed_at = None
+        session.closed_by = None
+        session.close_requested_by = None
+        session.close_requested_at = None
+        session.save(update_fields=["closed_at", "closed_by", "close_requested_by", "close_requested_at"])
+        return Response(self.get_serializer(session).data)
+
+    @staticmethod
     def _light(session):
         """The live session's status without the report numbers — the desk gate
         polls this on a timer, so it skips the list endpoint's aggregation."""
@@ -2184,6 +2254,34 @@ class TillViewSet(
         session.save(update_fields=["close_requested_by", "close_requested_at"])
         return Response(self._light(session))
 
+    @action(detail=True, methods=["post"], url_path="clock-out")
+    def clock_out(self, request, pk=None):
+        """A waiting receptionist ends the holder's session — for when the
+        holder left without closing. The close goes in uncounted (the money is
+        the holder's to count, and they aren't here) with the requester on
+        `closed_by` and the note recording the handover; the holder's
+        attendance clocks out with the till. It's the only write besides the
+        close request a non-owner receptionist can make."""
+        session = self.get_object()
+        if session.closed_at:
+            raise serializers.ValidationError({"detail": "This till session is already closed."})
+        if session.opened_by_id == request.user.id:
+            raise serializers.ValidationError({"detail": "This session is yours — just close it."})
+        if request.user.role != User.Role.BRANCH_RECEPTIONIST and request.user.role not in BNB_ROLES:
+            raise PermissionDenied("Only another receptionist can clock out the till holder.")
+        holder = session.opened_by.get_full_name() if session.opened_by_id else "the previous holder"
+        with transaction.atomic():
+            session.closed_by = request.user
+            session.closed_at = timezone.now()
+            session.closing_note = f"Clocked out by {request.user.get_full_name()} — {holder} left the till open, closed uncounted."
+            session.close_requested_by = None
+            session.close_requested_at = None
+            session.save(update_fields=[
+                "closed_by", "closed_at", "closing_note", "close_requested_by", "close_requested_at",
+            ])
+            self._clock_out(session.opened_by)
+        return Response(self._light(session))
+
     @action(detail=True, methods=["post"], url_path="dismiss-request")
     def dismiss_request(self, request, pk=None):
         """The holder clears a colleague's close request — a fresh request
@@ -2212,6 +2310,29 @@ class TillViewSet(
         with transaction.atomic():
             serializer.save(session=session, created_by=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["patch", "delete"], url_path=r"drawings/(?P<drawing_id>[^/.]+)")
+    def drawing(self, request, pk=None, drawing_id=None):
+        """Correct or remove one drawing — the holder while their session is
+        still open; once it's closed, only the branch manager can touch it."""
+        session = self.get_object()
+        drawing = get_object_or_404(session.drawings.all(), pk=drawing_id)
+        user = request.user
+        if not self._is_manager(user) and not (
+            user.role == User.Role.BRANCH_RECEPTIONIST
+            and session.opened_by_id == user.id
+            and session.closed_at is None
+        ):
+            raise PermissionDenied(
+                "Only the till holder can change a drawing — once the session is closed it's the branch manager's job."
+            )
+        if request.method == "DELETE":
+            drawing.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        serializer = TillDrawingSerializer(drawing, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
 
 
 class KioskItemViewSet(viewsets.ModelViewSet):
