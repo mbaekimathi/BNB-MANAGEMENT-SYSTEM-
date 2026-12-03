@@ -19,8 +19,8 @@
     <title>Haven Chat · Haven Stays</title>
     <script>
       try {
-        var mode = localStorage.getItem('hs-theme') || 'system'
-        var dark = mode === 'dark' || (mode !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        var mode = localStorage.getItem('hs-theme') || 'dark'
+        var dark = mode === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : mode !== 'light'
         if (dark) document.documentElement.classList.add('dark')
       } catch (e) {}
     </script>

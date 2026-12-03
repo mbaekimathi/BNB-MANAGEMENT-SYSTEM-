@@ -481,14 +481,20 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
           initial={{ opacity: 0, y: 16, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-          className={`fixed bottom-24 right-4 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden shadow-2xl md:bottom-6 md:right-6 ${t.radius} ${t.root}`}
+          className={`fixed bottom-24 right-4 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden shadow-2xl ring-2 ring-amber-500/80 md:bottom-6 md:right-6 ${t.radius} ${t.root}`}
         >
-          <div className="flex items-center gap-3 px-4 py-3">
-            <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+          {/* Pulsing amber wash — the held till must stay unmissable docked. */}
+          <span aria-hidden className="pointer-events-none absolute inset-0 animate-pulse bg-amber-500/10" />
+          <div className="relative flex items-center gap-3 px-4 py-3">
+            <span className={`relative grid size-9 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
               <Lock className="size-4" />
+              <span aria-hidden className="absolute -right-0.5 -top-0.5 flex size-2.5">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex size-2.5 rounded-full bg-amber-500" />
+              </span>
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold">View only</p>
+              <p className="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">View only</p>
               <p className={`truncate text-[11px] ${t.muted}`}>{name} has the till</p>
             </div>
             <button
@@ -501,7 +507,7 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
           </div>
           <button
             type="button" disabled={busy || asked} onClick={ask}
-            className={`flex w-full items-center justify-center gap-2 border-t px-4 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${t.navIdle}`}
+            className={`relative flex w-full items-center justify-center gap-2 border-t px-4 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${t.navIdle}`}
           >
             {asked ? <><Check className="size-3.5" /> Close requested</> : busy ? 'Asking…' : <><DoorClosed className="size-3.5" /> Ask {first} to close</>}
           </button>
@@ -519,7 +525,7 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
           className={`relative my-auto w-full max-w-md overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
         >
           <div className="flex items-center gap-3 px-5 py-4">
-            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+            <span className={`grid size-10 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
               <Lock className="size-5" />
             </span>
             <div className="min-w-0">

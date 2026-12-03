@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { CheckCircle2, Eraser, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Eraser, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button, Pill } from '../hr/ui'
 import { parseApiError } from '../../lib/api'
@@ -167,7 +167,12 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
             </ul>
 
             <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
-              {flash && <p className={`px-3 py-2 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{flash}</p>}
+              {flash && (
+                <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
+                  <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
+                  <span className="min-w-0">{flash}</span>
+                </p>
+              )}
               <div className="flex items-center justify-between gap-2">
                 {pending.length === 0 ? (
                   <>

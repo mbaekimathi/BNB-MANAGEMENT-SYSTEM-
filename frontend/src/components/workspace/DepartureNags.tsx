@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, CheckCircle2, LogOut, Timer, X } from 'lucide-react'
+import { AlarmClock, AlertTriangle, CheckCircle2, LogOut, Timer, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Pill } from '../hr/ui'
@@ -261,7 +261,12 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settl
               )}
             </>
           )}
-          {flash && <p className={`px-3 py-2 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{flash}</p>}
+          {flash && (
+            <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
+              <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
+              <span className="min-w-0">{flash}</span>
+            </p>
+          )}
           <div className="flex items-center justify-between gap-2">
             {list.length === 0 ? (
               <>
