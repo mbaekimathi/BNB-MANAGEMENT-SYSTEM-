@@ -231,6 +231,12 @@ export interface SessionFilter {
   select: (id: number | null) => void
 }
 
+/** localStorage key of the report's session pick — one pick shared by every
+ *  report page so the filter chosen on one report holds on the next. Scoped
+ *  per employee; 'all' = All sessions, a number = one session, absent =
+ *  follow the open till. */
+const sessionPickKey = (employee: number) => `report-session-pick:${employee}`
+
 /** Reports read the caller's branch settings and switch their date ranges to
  *  the configured staff-shift session when the manager enabled it. Company
  *  reports stay calendar-based unless Admin/IT Support picked one branch.
@@ -268,14 +274,27 @@ export function useReportRange(me: Employee, branch?: number) {
   )
   const r = useRange(session, receptionist ? resolveSpan : null)
   /** Till sessions overlapping the period — the report can filter down to
-   *  one; 'All sessions' is the default. */
+   *  one. Until the user picks, the filter follows the session the reception
+   *  is in: the still-open till, preferring the caller's own. Picking any
+   *  option — 'All sessions' included — ends the follow. */
   const sessions = (tills.data ?? [])
     .filter((s) => new Date(s.opened_at) <= r.to && new Date(s.closed_at ?? new Date().toISOString()) >= r.from)
     .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
-  const [sessionId, setSessionId] = useState<number | null>(null)
+  const pickKey = sessionPickKey(me.id)
+  const [sessionId, setSessionId] = useState<number | null | undefined>(() => {
+    const v = localStorage.getItem(pickKey)
+    return v == null ? undefined : v === 'all' ? null : Number(v)
+  })
+  const openSession = sessions.find((s) => !s.closed_at && s.opened_by === me.id) ?? sessions.find((s) => !s.closed_at)
+  const picked = sessionId === undefined ? (openSession?.id ?? null) : sessionId
   // A picked session outside the current period is inert — the dropdown falls
   // back to 'All sessions' and the pick re-activates if its session returns.
-  const sel = sessions.find((s) => s.id === sessionId) ?? null
+  const sel = sessions.find((s) => s.id === picked) ?? null
+  /** Pick a session — persisted so the choice holds on every report page. */
+  const select = (id: number | null) => {
+    setSessionId(id)
+    localStorage.setItem(pickKey, id == null ? 'all' : String(id))
+  }
   /** The selected session's real window — an open session stays bounded by the
    *  period's own end (no records exist past now anyway), keeping the report's
    *  query params stable instead of chasing a moving "now". */
@@ -286,7 +305,7 @@ export function useReportRange(me: Employee, branch?: number) {
     return d >= from && d <= to
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
-  const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select: setSessionId }
+  const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select }
   const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   const sessionLabel = sel
     ? `Session ${hm(from)}–${sel.closed_at ? hm(to) : 'now'}`
@@ -333,8 +352,8 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   allowFuture?: boolean
   /** Optional session-window label when reports are shift-based. */
   sessionLabel?: string
-  /** Till sessions in the period — 'All sessions' is the default; picking one
-   *  narrows the report to that session's window. */
+  /** Till sessions in the period — the open session is the default; picking
+   *  one narrows the report to that session's window. */
   sessionFilter?: SessionFilter
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
