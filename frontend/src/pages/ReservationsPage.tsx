@@ -6,7 +6,7 @@ import { Button, Empty, ErrorNote, Flash, Input, LinkButton, Loading, PageHeader
 import { EmailInput } from '../components/hr/EmailInput'
 import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
-import { CheckinPayDialog } from './CheckinPay'
+import { CheckinPayDialog, TillPick, backdated, suggestTill, useTillPicks } from './CheckinPay'
 import { PayState } from './GuestsInHousePage'
 import { printReceipt, type ReceiptLine } from './receiptDoc'
 import { printGuestList } from './guestListDoc'
@@ -917,7 +917,7 @@ const emptyCompanion = (): Companion => ({
 
 /** One payment row's editable fields on the payment card — an untouched field
  *  falls back to the room-holder's full charge paid in cash. */
-type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string }
+type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string; till?: string }
 
 /** Wizard card transition — the card flips around its vertical axis, the direction
  *  following the navigation (next tips it left, back tips it right). */
@@ -1271,15 +1271,27 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
 
   // The payment clock — 'now' refreshed once a minute for untouched time-paid fields.
   const payNow = useNow(60_000)
+  // The furthest-back paid time the desk typed — the till-session fetch window
+  // only needs to reach that far (untouched rows pay "now").
+  const earliestPaid = useMemo(() => {
+    const ats = [...Object.values(payEdits).map((e) => e?.paid_at), pre.paid_at].filter(Boolean) as string[]
+    return ats.length ? ats.reduce((a, b) => (a < b ? a : b)) : null
+  }, [payEdits, pre.paid_at])
+  // Money paid earlier files into the receptionist's till that held it — the
+  // pick is suggested automatically and stays editable per row.
+  const tillPicks = useTillPicks(earliestPaid)
+  const tillFor = (paid_at: string, stored?: string) => stored ?? suggestTill(tillPicks.open, tillPicks.sessions, paid_at)
   /** A payment row's live value — untouched fields default to the full charge,
    *  but the method stays unset until the receptionist picks one. */
   const payRow = (gi: number, due: number) => {
     const e = payEdits[gi] ?? {}
+    // Time paid defaults to now (ticking until the receptionist overrides it).
+    const paid_at = e.paid_at ?? localDT(new Date(payNow.getTime()))
     return {
       amount: e.amount ?? (due > 0 ? String(due) : ''), method: e.method ?? '', reference: e.reference ?? '',
       note: e.note ?? '',
-      // Time paid defaults to now (ticking until the receptionist overrides it).
-      paid_at: e.paid_at ?? localDT(new Date(payNow.getTime())),
+      paid_at,
+      till: tillFor(paid_at, e.till),
     }
   }
   /** Cash moves no paper trail; card/mobile/bank payments do — their transaction
@@ -1296,6 +1308,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     note: pre.note ?? '',
     paid_at: pre.paid_at ?? localDT(new Date(payNow.getTime())),
   }
+  const preTill = tillFor(preRow.paid_at, pre.till)
   const setPreField = <K extends keyof PayEdit>(k: K, v: PayEdit[K]) => setPre((m) => ({ ...m, [k]: v }))
   const preOk = !preRow.amount.trim()
     || (Number(preRow.amount) > 0 && !!preRow.method && !(needsRef(preRow.method) && !preRow.reference.trim()))
@@ -1474,6 +1487,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 reference: preRow.reference.trim() || 'Reservation prepayment',
                 note: preRow.note.trim(),
                 paid_at: preRow.paid_at ? new Date(preRow.paid_at).toISOString() : null,
+                till: preTill ? Number(preTill) : undefined,
               }]
             : []
           : tillOpen || mode !== 'reserve'
@@ -1488,6 +1502,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                     reference: later ? '' : r.reference.trim(),
                     note: r.note.trim(),
                     paid_at: later ? null : r.paid_at ? new Date(r.paid_at).toISOString() : null,
+                    till: later || !r.till ? undefined : Number(r.till),
                   }
                 })
                 .filter((p) => p.amount > 0 || p.method === 'later')
@@ -2444,6 +2459,15 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   onChange={(e) => { setPreField('paid_at', e.target.value); clearErr('pre_paid_at') }}
                   error={errors.pre_paid_at}
                 />
+                {preRow.method !== '' && backdated(tillPicks.open, preRow.paid_at) && (
+                  <div className="sm:col-span-2">
+                    <TillPick
+                      t={t} open={tillPicks.open} sessions={tillPicks.sessions}
+                      value={preTill} onChange={(v) => setPreField('till', v)}
+                      required={!tillPicks.open} dayIso={preRow.paid_at}
+                    />
+                  </div>
+                )}
                 <Input
                   t={t} label="Note (optional)"
                   value={preRow.note} onChange={(e) => setPreField('note', e.target.value)}
@@ -2543,6 +2567,15 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                           onChange={(e) => { setPay(p.gi, 'paid_at', e.target.value); clearErr(`p${p.gi}paid_at`) }}
                           error={errors[`p${p.gi}paid_at`]}
                         />
+                        {row.method !== '' && backdated(tillPicks.open, row.paid_at) && (
+                          <div className="sm:col-span-2">
+                            <TillPick
+                              t={t} open={tillPicks.open} sessions={tillPicks.sessions}
+                              value={row.till} onChange={(v) => setPay(p.gi, 'till', v)}
+                              required={!tillPicks.open} dayIso={row.paid_at}
+                            />
+                          </div>
+                        )}
                       </>
                     )}
                     <Input

@@ -385,13 +385,21 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
     const reserved = new Map<number, Booking>()
     for (const b of live.filter((x) => x.status === 'reserved').sort((a, c) => a.start.localeCompare(c.start)))
       if (b.room != null && !reserved.has(b.room)) reserved.set(b.room, b)
+    // A client's money pools across their bookings — a lump sum paid on one
+    // stay settles their other rooms and credit stays, so the tile shows the
+    // client's whole balance, the same figure the client portal leads with.
+    const clientBals = new Map<string, number>()
+    for (const b of bookings.data ?? [])
+      if (b.status !== 'cancelled')
+        clientBals.set(clientKey(b), (clientBals.get(clientKey(b)) ?? 0) + Number(b.balance))
     return (rooms.data ?? [])
       .filter((r) => !branch || r.branch === Number(branch))
       .map((room) => {
         const occ = occupied.get(room.id)
         const next = reserved.get(room.id)
         const state: RoomState = occ ? 'occupied' : room.status !== 'active' ? 'unavailable' : next ? 'reserved' : 'free'
-        return { room, occ, next, state }
+        const guest = occ ?? next
+        return { room, occ, next, state, clientBal: guest ? (clientBals.get(clientKey(guest)) ?? Number(guest.balance)) : undefined }
       })
       .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
   }, [rooms.data, bookings.data, branch])
@@ -525,7 +533,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
 /** One room on the front desk grid — occupied and reserved tiles land on the
  *  guest's client portal (the client report for company roles); free and
  *  out-of-service rooms land on the availability board or room report. */
-function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
+function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -533,6 +541,8 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
   occ?: Booking
   next?: Booking
   state: RoomState
+  /** The guest's whole balance across their bookings — what the client owes. */
+  clientBal?: number
   now: Date
   i: number
 }) {
@@ -616,16 +626,16 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
             </p>
           )}
         </div>
-        {guest && <RoomBalance b={guest} />}
+        {guest && <RoomBalance bal={clientBal ?? Number(guest.balance)} />}
       </Link>
     </motion.div>
   )
 }
 
-/** What the room's guest still owes — 'Settled' once the bill is fully paid,
- *  the excess flagged when they've paid past it. */
-function RoomBalance({ b }: { b: Booking }) {
-  const bal = Number(b.balance)
+/** What the room's guest still owes — the client's balance across all their
+ *  bookings, matching the client portal's figure. 'Settled' once nothing is
+ *  left to pay, the excess flagged when they've paid past it. */
+function RoomBalance({ bal }: { bal: number }) {
   return bal > 0 ? (
     <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-amber-700 ring-1 ring-inset ring-amber-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-amber-300">
       <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Bal {formatMoney(bal)}</span>
@@ -643,7 +653,7 @@ function RoomBalance({ b }: { b: Booking }) {
 
 /** One room in list view — the same live state as a tile, packed into a row
  *  so more rooms fit on screen. */
-function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
+function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -651,6 +661,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
   occ?: Booking
   next?: Booking
   state: RoomState
+  clientBal?: number
   now: Date
   i: number
 }) {
@@ -691,7 +702,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, now, i }: {
             <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
           )}
         </p>
-        {guest && <RoomBalance b={guest} />}
+        {guest && <RoomBalance bal={clientBal ?? Number(guest.balance)} />}
         <div className="ml-auto flex shrink-0 flex-col items-end gap-1 sm:ml-0">
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
             <span className="relative flex size-1.5">

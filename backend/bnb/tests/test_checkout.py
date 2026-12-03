@@ -200,18 +200,32 @@ class CheckoutTests(APITestCase):
         self.assertEqual(Decimal(j["owed"]), Decimal("0"))
         self.assertEqual(j["owing"], [])
 
-    def test_late_checkout_keeps_billing(self):
-        """A stay that ran past checkout bills the overrun once it closes —
-        `actual_end` freezes the late nights onto the bill."""
+    def test_late_checkout_bills_booked_nights_only(self):
+        """A stay that ran past checkout without being allowed to proceed
+        bills only its booked span — the overrun night never lands on the
+        account; `actual_end` just records when the guest left."""
         b = self.book(start_offset_h=-26, end_offset_d=-1)  # booked span ended yesterday
         r = self.checkout(b)
         self.assertEqual(r.status_code, 200, r.content)
         b.refresh_from_db()
         self.assertIsNotNone(b.actual_end)
         j = self.get(b)
-        # Booked 2 nights + ~1 late night at the listed price.
-        self.assertGreaterEqual(Decimal(j["bill"]), Decimal("10000"))
+        # The one-night booking closes at its booked charge — no overrun added.
+        self.assertEqual(Decimal(j["bill"]), Decimal("5000"))
         self.assertEqual(j["status"], "credit")
+
+    def test_overdue_stay_keeps_its_bill_on_checkout_day(self):
+        """While occupied past checkout the account stands still — earned and
+        due hold at the booked span instead of accruing nights on their own."""
+        b = self.book(start_offset_h=-50, end_offset_d=0)
+        Booking.objects.filter(pk=b.pk).update(end=timezone.now() - timedelta(hours=20))
+        b.refresh_from_db()
+        j = self.get(b)
+        # 2 booked nights, almost a day overdue — nothing extra accrued.
+        self.assertEqual(Decimal(j["earned"]), Decimal("10000"))
+        self.assertEqual(Decimal(j["bill"]), Decimal("10000"))
+        self.assertEqual(Decimal(j["due"]), Decimal("10000"))
+        self.assertEqual(j["nights"], 2)
 
     def test_reserved_booking_cannot_check_out(self):
         """A reservation that never started isn't checked out — it's cancelled."""
@@ -226,8 +240,8 @@ class CheckoutTests(APITestCase):
 
     def test_proceed_spends_advance(self):
         """Past checkout with money still held — 'proceed' stretches the stay
-        to the next checkout boundary; the overrun reprices to the agreed
-        rate and no money moves."""
+        to the next checkout boundary; the nights slept past checkout bill at
+        the agreed rate and no money moves."""
         b = self.book(start_offset_h=-50, end_offset_d=0)
         now = timezone.now()
         Booking.objects.filter(pk=b.pk).update(
@@ -235,15 +249,16 @@ class CheckoutTests(APITestCase):
         b.refresh_from_db()
         self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
         end = b.end
-        # 2 booked nights @4000 + 1 late night @5000 listed — held is 7000.
+        # 2 booked nights @4000 earned — the overrun isn't on the account
+        # yet, so the settled 20000 holds 12000 ahead.
         j = self.get(b)
-        self.assertEqual(Decimal(j["held"]), Decimal("7000"))
+        self.assertEqual(Decimal(j["held"]), Decimal("12000"))
         r = self.proceed(b)
         self.assertEqual(r.status_code, 200, r.content)
         b.refresh_from_db()
         self.assertEqual(b.end, end + timedelta(days=1))
         self.assertGreater(b.end, timezone.now())
-        # The late night repriced to the agreed 4000 — held covers more now.
+        # The overrun night bills at the agreed 4000 inside the booked span.
         j = self.get(b)
         self.assertEqual(Decimal(j["earned"]), Decimal("12000"))
         self.assertEqual(Decimal(j["held"]), Decimal("8000"))

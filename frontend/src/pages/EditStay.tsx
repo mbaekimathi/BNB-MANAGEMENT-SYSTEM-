@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown, Gift, NotepadText, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button, Input, Pill, Select, Textarea } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
 import { NatIdInput } from '../components/hr/NationalityInput'
@@ -11,6 +11,7 @@ import {
   type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type Room,
 } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
+import { TillPick, backdated, stampInside, suggestTill, useTillPicks } from './CheckinPay'
 import type { WorkspaceTheme } from '../lib/workspaces'
 
 const fmtDT = (iso: string) =>
@@ -81,6 +82,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [payRef, setPayRef] = useState('')
   const [payNote, setPayNote] = useState('')
   const [payAt, setPayAt] = useState('')
+  const [payTill, setPayTill] = useState<string | undefined>(undefined)
   const [payBusy, setPayBusy] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -105,6 +107,29 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const profile = useBranchProfile().data
   const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
+
+  // A payment missed at check-in is backdated — it files into the till that
+  // was open at the paid time, not the one open now.
+  const payTillPicks = useTillPicks(payOpen && payMethod !== 'later' ? payAt : null)
+  const payTillNeeded = payOpen && payMethod !== 'later' && backdated(payTillPicks.open, payAt)
+  const payTillSug = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!payTillNeeded) {
+      payTillSug.current = undefined
+      if (payTill !== undefined) setPayTill(undefined)
+      return
+    }
+    const suggested = suggestTill(payTillPicks.open, payTillPicks.sessions, payAt)
+    // Keep the desk's own pick — only re-suggest while the field still holds
+    // our last suggestion (or hasn't been touched yet).
+    if (payTill === undefined || payTill === payTillSug.current) {
+      payTillSug.current = suggested
+      if (payTill !== suggested) setPayTill(suggested)
+    } else {
+      payTillSug.current = suggested
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payTillNeeded, payAt, payTill, payTillPicks.open?.id, payTillPicks.sessions])
 
   const referral = b.referral
   /** A redeemed voucher is handed over — the referrer's details are locked. */
@@ -201,6 +226,8 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   /** Rooms the guest can move to — active ones plus the room it already holds. */
   const roomPicks = rooms.filter((r) => r.status === 'active' || r.id === b.room)
   const listed = rooms.find((r) => r.id === (room === '' ? b.room : Number(room)))
+  /** 'Listed prices only' ignores agreed rates — the field stays read-only. */
+  const listedOnly = profile?.listed_prices_only ?? b.listed_only
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -274,8 +301,9 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
         reference: payRef.trim() || undefined,
         note: payNote.trim() || undefined,
         paid_at: payAt ? new Date(payAt).toISOString() : undefined,
+        till: payMethod === 'later' ? undefined : (payTill ? Number(payTill) : undefined),
       })
-      setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt('')
+      setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt(''); setPayTill(undefined)
       return r.booking
     }, 'pay')
 
@@ -393,12 +421,16 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                 t={t} label="Agreed rate" type="number" min={0} step="0.01"
                 value={rate} onChange={(e) => setRate(e.target.value)}
                 placeholder={listed ? `Listed ${formatMoney(listed.price)}` : 'Room price'}
+                disabled={listedOnly}
               />
               <Input t={t} label="Deposit held" type="number" min={0} step="0.01" value={deposit} onChange={(e) => setDeposit(e.target.value)} />
               <Input t={t} label="Tax reference" value={taxRef} onChange={(e) => setTaxRef(e.target.value)} placeholder="Invoice / KRA ref" autoComplete="off" />
             </div>
             <p className={`mt-2 text-[11px] ${t.muted}`}>
-              A blank rate bills the room's listed price. Raising the deposit counts as new money — the till must be open.
+              {listedOnly
+                ? "This branch bills listed prices only — the agreed rate is ignored."
+                : "A blank rate bills the room's listed price."}{' '}
+              Raising the deposit counts as new money — the till must be open.
             </p>
             {notePay && (
               <div className={`mt-2.5 flex items-center gap-x-3 gap-y-1 px-3 py-2 text-xs ${t.radius} ${t.chip}`}>
@@ -622,6 +654,15 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                     <Input t={t} label="Paid at" type="datetime-local" value={payAt} onChange={(e) => setPayAt(e.target.value)} />
                     <p className={`mt-1 text-[11px] ${t.muted}`}>Matches the arrival — a blank stamps it now.</p>
                   </div>
+                  {payTillNeeded && (
+                    <div className="w-56">
+                      <TillPick
+                        t={t} open={payTillPicks.open} sessions={payTillPicks.sessions}
+                        value={payTill ?? ''} onChange={setPayTill} required={!payTillPicks.open}
+                        dayIso={payAt}
+                      />
+                    </div>
+                  )}
                   <Button t={t} variant="ghost" busy={payBusy} disabled={payMethod !== 'later' && !(Number(payAmount) > 0)} onClick={() => void recordPayment()}>
                     Record
                   </Button>
@@ -687,6 +728,51 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
   const [note, setNote] = useState(p.note)
   const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
   const [recordedAt, setRecordedAt] = useState(localDT(new Date(p.created_at)))
+  /** Re-filing the payment into another receptionist's till — a pick moves the
+   *  recorded stamp into that session's window (the Recorded at field shows
+   *  exactly what gets sent). */
+  const [moveTill, setMoveTill] = useState('')
+  const tillPicks = useTillPicks(paidAt)
+  /** Sessions running on the paid-at day — the only till windows a backdated
+   *  payment can honestly file into. A session the desk already picked stays
+   *  listed even if Time paid is then edited to another day. */
+  const tillOptions = useMemo(() => {
+    const all = [...(tillPicks.open ? [tillPicks.open] : []), ...tillPicks.sessions]
+    const day = paidAt ? new Date(paidAt) : null
+    if (!day || !Number.isFinite(day.getTime())) return all
+    const d0 = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime()
+    const d1 = d0 + 86_400_000
+    const inDay = all.filter(
+      (s) => new Date(s.opened_at).getTime() < d1
+        && (s.closed_at ? new Date(s.closed_at).getTime() > d0 : true),
+    )
+    const picked = all.find((s) => String(s.id) === moveTill)
+    return picked && !inDay.includes(picked) ? [...inDay, picked] : inDay
+  }, [tillPicks.open, tillPicks.sessions, paidAt, moveTill])
+  /** File the payment's stamp into session `v` — when the stamp already sits
+   *  inside that window there's nothing to move; '' restores the original. */
+  const applyTill = (v: string) => {
+    setMoveTill(v)
+    if (!v) return setRecordedAt(localDT(new Date(p.created_at)))
+    const s = tillOptions.find((x) => String(x.id) === v)
+    if (!s) return
+    const created = new Date(p.created_at).getTime()
+    const end = s.closed_at ? new Date(s.closed_at).getTime() : Date.now()
+    setRecordedAt(localDT(
+      created >= new Date(s.opened_at).getTime() && created < end
+        ? new Date(p.created_at)
+        : stampInside(s, paidAt ? new Date(paidAt) : new Date()),
+    ))
+  }
+  // The session running at the paid time is the natural filing — select it
+  // automatically until the desk picks another.
+  const tillTouched = useRef(false)
+  useEffect(() => {
+    if (tillTouched.current || moveTill !== '') return
+    const sug = suggestTill(tillPicks.open, tillPicks.sessions, paidAt)
+    if (sug) applyTill(sug)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tillPicks.open?.id, tillPicks.sessions, paidAt])
   const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -788,6 +874,19 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
               value={recordedAt} onChange={(e) => setRecordedAt(e.target.value)}
             />
           </div>
+          {tillOptions.length > 0 && (
+            <Select
+              t={t} label="File into a till (optional)" value={moveTill}
+              onChange={(e) => { tillTouched.current = true; applyTill(e.target.value) }}
+            >
+              <option value="">Leave the recorded stamp where it is</option>
+              {tillOptions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.closed_at ? '' : 'Current till · '}{s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – open'}
+                </option>
+              ))}
+            </Select>
+          )}
           <Input
             t={t} label="Note (optional)"
             value={note} onChange={(e) => setNote(e.target.value)}

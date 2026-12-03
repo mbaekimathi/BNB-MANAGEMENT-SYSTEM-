@@ -3,13 +3,14 @@ import { AlertTriangle, CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, Select } from '../components/hr/ui'
 import { parseApiError } from '../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod } from '../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod, type TillSession } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import type { WorkspaceTheme } from '../lib/workspaces'
 
 /** `datetime-local` value for a Date, in the browser's timezone. */
 const localDT = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** Cash moves no paper trail; card/mobile/bank payments do — their transaction
  *  code is compulsory. 'other' keeps it optional. */
@@ -28,6 +29,9 @@ export interface CheckinPayState {
   reference2: string
   note: string
   paid_at: string
+  /** Till session the money files into — '' is the till open now, a session id
+   *  is a past session the payment is backdated into. Unset picks itself. */
+  till?: string
 }
 
 /** The payment row defaults to settling the whole balance now. */
@@ -46,6 +50,7 @@ export function checkinPayRequest(pay: CheckinPayState): CheckinRequest | null {
   if (pay.method === 'later') return { method: 'later', note: pay.note.trim() }
   const note = pay.note.trim()
   const paid_at = pay.paid_at ? new Date(pay.paid_at).toISOString() : null
+  const till = pay.till ? Number(pay.till) : undefined
   if (pay.split) {
     if (!pay.method2 || pay.method2 === 'later') return null
     const a1 = Number(pay.amount), a2 = Number(pay.amount2)
@@ -57,14 +62,100 @@ export function checkinPayRequest(pay: CheckinPayState): CheckinRequest | null {
         { amount: a1, method: pay.method, reference: r1 },
         { amount: a2, method: pay.method2, reference: r2 },
       ],
-      note, paid_at,
+      note, paid_at, till,
     }
   }
   const amount = Number(pay.amount)
   if (!(amount > 0)) return null
   const reference = pay.reference.trim()
   if (needsRef(pay.method) && !reference) return null
-  return { amount, method: pay.method, reference, note, paid_at }
+  return { amount, method: pay.method, reference, note, paid_at, till }
+}
+
+/** The till sessions a payment can be filed into — the open one plus the
+ *  branch's recent closed ones, fetched around the paid-at time so a backdated
+ *  payment offers the sessions that were running then. */
+export function useTillPicks(paidAt: string | null | undefined) {
+  const openQ = useApi(() => bnb.tills({ open: '1' }))
+  const paidMs = paidAt ? new Date(paidAt).getTime() : NaN
+  // Sessions overlapping the paid-at time — the window floored to a day so a
+  // ticking "now" default doesn't refire the query every render.
+  const from = new Date(Math.floor(Math.min(Number.isFinite(paidMs) ? paidMs : Date.now(), Date.now()) / 86_400_000) * 86_400_000 - 2 * 86_400_000).toISOString()
+  const histQ = useApi(() => bnb.tills({ from }), [from])
+  const open = (openQ.data ?? []).find((s) => s.status === 'open') ?? null
+  const sessions = (histQ.data ?? []).filter((s) => s.id !== open?.id)
+  return { open, sessions, loading: (openQ.loading && !openQ.data) || (histQ.loading && !histQ.data) }
+}
+
+/** The session a paid-at time suggests — the closed session whose window
+ *  contains it; '' when it lands inside the till open now. */
+export function suggestTill(open: TillSession | null, sessions: TillSession[], paidAt: string): string {
+  const ms = paidAt ? new Date(paidAt).getTime() : NaN
+  if (!ms || !Number.isFinite(ms)) return ''
+  if (open && ms >= new Date(open.opened_at).getTime()) return ''
+  const hit = sessions.find(
+    (s) => s.closed_at && ms >= new Date(s.opened_at).getTime() && ms < new Date(s.closed_at).getTime(),
+  )
+  return hit ? String(hit.id) : ''
+}
+
+/** Whether a paid-at time is backdated past the open till's start — the cue to
+ *  offer the receptionist's-till pick (always offered while no till is open). */
+export const backdated = (open: TillSession | null, paidAt: string): boolean =>
+  !open || (!!paidAt && new Date(paidAt).getTime() < new Date(open.opened_at).getTime())
+
+/** The record stamp a payment carries when filed into `s` — the paid time
+ *  clamped to just inside the session's window (mirrors the model's
+ *  `TillSession.stamp_inside`, which the till report buckets on). */
+export function stampInside(s: TillSession, when: Date): Date {
+  const end = s.closed_at ? new Date(s.closed_at).getTime() : Date.now()
+  return new Date(Math.min(Math.max(when.getTime(), new Date(s.opened_at).getTime()), end - 1))
+}
+
+/** The till a payment files into — offered when its paid-at is backdated, so
+ *  the money lands on the receptionist who actually held it. Only sessions
+ *  that ran on the paid-at day are listed. */
+export function TillPick({ t, open, sessions, value, onChange, required, dayIso }: {
+  t: WorkspaceTheme
+  /** The session open now — its option reads "Current till". */
+  open: TillSession | null
+  /** Past sessions to offer — the receptionist named on each held that till. */
+  sessions: TillSession[]
+  value: string
+  onChange: (v: string) => void
+  /** No open till — a past session must be picked before money is recorded. */
+  required?: boolean
+  /** The paid-at time — the list narrows to sessions running that day. */
+  dayIso?: string | null
+}) {
+  const day = dayIso ? new Date(dayIso) : null
+  let shown = day && Number.isFinite(day.getTime())
+    ? sessions.filter((s) => {
+        const d0 = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+        const d1 = d0.getTime() + 86_400_000
+        return new Date(s.opened_at).getTime() < d1
+          && (s.closed_at ? new Date(s.closed_at).getTime() > d0.getTime() : true)
+      })
+    : sessions
+  // A pick outside the day stays listed — Time paid may have moved after it.
+  const picked = sessions.find((s) => String(s.id) === value)
+  if (picked && !shown.includes(picked)) shown = [...shown, picked]
+  return (
+    <Select
+      t={t} label="Received into" required={required} value={value} onChange={(e) => onChange(e.target.value)}
+    >
+      {open ? (
+        <option value="">Current till · {open.opened_by_name ?? 'open now'}</option>
+      ) : (
+        <option value="" disabled>Pick the receptionist's till</option>
+      )}
+      {shown.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – open'}
+        </option>
+      ))}
+    </Select>
+  )
 }
 
 /** The shared check-in pay fields — one row: the channel (incl. 'Pay later'),
@@ -118,6 +209,29 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
   }, [due, pay.amount, pay.amount2, pay.split])
 
   const splitTotal = (Number(pay.amount) || 0) + (Number(pay.amount2) || 0)
+
+  // Money paid earlier files into the till that held it — the session pick
+  // appears once the paid time falls outside the till open now.
+  const tillPicks = useTillPicks(pay.method === 'later' ? null : pay.paid_at)
+  const tillNeeded = pay.method !== '' && pay.method !== 'later' && backdated(tillPicks.open, pay.paid_at)
+  const tillSug = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!tillNeeded) {
+      tillSug.current = undefined
+      if (pay.till !== undefined) setPay({ ...pay, till: undefined })
+      return
+    }
+    const suggested = suggestTill(tillPicks.open, tillPicks.sessions, pay.paid_at)
+    // Keep the desk's own pick — only re-suggest while the field still holds
+    // our last suggestion (or hasn't been touched yet).
+    if (pay.till === undefined || pay.till === tillSug.current) {
+      tillSug.current = suggested
+      if (pay.till !== suggested) setPay({ ...pay, till: suggested })
+    } else {
+      tillSug.current = suggested
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tillNeeded, pay.paid_at, pay.till, tillPicks.open?.id, tillPicks.sessions])
 
   return (
     <div>
@@ -173,6 +287,15 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
                 t={t} label="Time paid" type="datetime-local"
                 value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })}
               />
+              {tillNeeded && (
+                <div className="sm:col-span-2">
+                  <TillPick
+                    t={t} open={tillPicks.open} sessions={tillPicks.sessions}
+                    value={pay.till ?? ''} onChange={(v) => setPay({ ...pay, till: v })}
+                    required={!tillPicks.open} dayIso={pay.paid_at}
+                  />
+                </div>
+              )}
             </>
           )}
           {pay.method !== '' && pay.method !== 'later' && (

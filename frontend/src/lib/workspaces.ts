@@ -22,6 +22,7 @@ import {
   FileBarChart,
   FileSpreadsheet,
   Gift,
+  History,
   Hourglass,
   LayoutDashboard,
   LifeBuoy,
@@ -159,6 +160,7 @@ const ACCOUNTS_CHILDREN: NavItem[] = [
   { slug: 'counter', label: 'Counter', short: 'Counter', icon: Calculator, description: 'Open and close the till, register drawings and review till reports.' },
   { slug: 'drawings', label: 'Drawings', short: 'Drawings', icon: ArrowDownToLine, description: 'Money drawn from the till — cash, M-Pesa or Visa card.', register: 'Register drawing' },
   { slug: 'commissions', label: 'Commissions & gifts', short: 'Gifts', icon: Gift, description: 'Referral gift vouchers and commissions — generated automatically.' },
+  { slug: 'history', label: 'Transaction history', short: 'History', icon: History, description: 'Every transaction in the picked day, period, month or year — payments, expenses, edits, stock purchases and till drawings.' },
 ]
 
 /** Reports module children — admin, receptionist and branch manager share the set. */

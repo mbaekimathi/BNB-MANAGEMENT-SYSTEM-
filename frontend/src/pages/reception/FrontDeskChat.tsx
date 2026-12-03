@@ -1166,7 +1166,9 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
     return (
       <div className={`mt-1 min-w-[min(15rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>
         {rows.map((row) => {
-          const eff = row.rate ?? listed(row.room)
+          // A 'listed prices only' branch prices every night at the card — an
+          // agreed rate can't be picked, so the edit affordance stays hidden.
+          const eff = profile?.listed_prices_only ? listed(row.room) : row.rate ?? listed(row.room)
           const editing = rateEdit?.key === row.key
           return (
             <div key={row.key} className="flex items-center justify-between gap-3 py-0.5">
@@ -1175,7 +1177,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
                   {row.guest ? `${row.guest} · ` : ''}{row.room.name}{row.room.type_label ? ` · ${row.room.type_label}` : ''}
                 </span>
                 <span className={`block text-[11px] ${wa.muted}`}>
-                  {unit} {formatMoney(eff)}{per}{row.rate != null ? ' · agreed' : ''}
+                  {unit} {formatMoney(eff)}{per}{row.rate != null && !profile?.listed_prices_only ? ' · agreed' : ''}
                 </span>
               </span>
               {editing ? (
@@ -1191,7 +1193,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
                   }}
                   className={`w-24 shrink-0 rounded-md border bg-transparent px-1.5 py-0.5 text-right text-[13px] tabular-nums outline-none focus:border-[#00a884] ${wa.divider} ${wa.text}`}
                 />
-              ) : live ? (
+              ) : live && !profile?.listed_prices_only ? (
                 <button
                   type="button"
                   aria-label={`Edit the ${row.room.name} rate`}

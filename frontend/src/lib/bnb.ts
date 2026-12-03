@@ -78,6 +78,8 @@ export interface BranchProfile {
   shift_clock_out: string | null
   shift_roles: Role[]
   reports_by_session: boolean
+  // Billing — on, agreed desk rates are ignored and every night bills the room's card price
+  listed_prices_only: boolean
   // Appearance — workspace theme name per staff role
   role_themes: Partial<Record<Role, string>>
   // Google Sheets mirror — the branch's register pushed to its own spreadsheet
@@ -305,6 +307,9 @@ export interface BookingPaymentRegister {
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
+  /** The till session this payment files into — picked when backdating so the
+   *  money lands in the till of the receptionist who held it. */
+  till?: number
 }
 
 /** An extra package picked for a guest on a booking — the catalogue name and
@@ -418,8 +423,9 @@ export interface Booking {
   balance: string
   /** When the guest really left — set at checkout; blank while the stay is live. */
   actual_end: string | null
-  /** Bill accrued to date — each elapsed night earns its rate; equals `bill`
-   *  once the stay ends. */
+  /** Bill accrued to date — each elapsed night earns its rate, capped at the
+   *  booked span: a night past checkout only bills once the stay is extended;
+   *  equals `bill` once the stay ends. */
   earned: string
   /** Owed to date — `earned` past what's settled. */
   due: string
@@ -429,6 +435,9 @@ export interface Booking {
   /** The stay's effective nightly rate — the agreed `rate`, else the room's
    *  listed price; a day rest's flat charge. */
   nightly: string
+  /** The branch's 'listed prices only' billing switch — on, `rate` is ignored
+   *  and every billed night prices at the room's card. */
+  listed_only: boolean
   /** Nights the held advance buys to reach the next checkout boundary —
    *  0 when the stay can't proceed on its own money. */
   proceed_nights: number
@@ -509,6 +518,9 @@ export interface ConvertStayRequest {
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
+  /** The till session the top-up files into — picked when backdating so it lands
+   *  in the till of the receptionist who held it, not the one open now. */
+  till?: number
 }
 
 export interface ConvertStayResult {
@@ -601,6 +613,9 @@ export interface PayRequest {
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
+  /** The till session the money files into — picked when backdating so it lands
+   *  in the till of the receptionist who held it, not the one open now. */
+  till?: number
   /** Push checkout out by this many nights — the room must stay free past checkout. */
   extend_nights?: number
 }
@@ -635,6 +650,9 @@ export interface PaymentEdit {
   paid_at?: string | null
   /** When the payment was recorded — a wrong stamp is corrected like the rest. */
   created_at?: string
+  /** The till session to re-file the payment into — its record stamp moves
+   *  into that session's window. */
+  till?: number
   /** Why the record is being corrected — kept on the audit row. */
   reason: string
 }
@@ -692,6 +710,9 @@ export interface CheckinRequest {
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
+  /** The till session the money files into — picked when backdating so it lands
+   *  in the till of the receptionist who held it, not the one open now. */
+  till?: number
 }
 
 export interface CheckinResult {

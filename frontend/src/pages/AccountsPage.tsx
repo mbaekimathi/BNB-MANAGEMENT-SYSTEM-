@@ -9,6 +9,7 @@ import Drawings from './accounts/Drawings'
 import Expenses from './accounts/Expenses'
 import IncomeRecords from './accounts/IncomeRecords'
 import StockPurchases from './accounts/StockPurchases'
+import TransactionHistory from './accounts/TransactionHistory'
 import type { AccountPageProps } from './accounts/types'
 
 /** Accounts section pages — one per sidebar link. '' is Income records. */
@@ -19,6 +20,7 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   counter: Counter,
   drawings: Drawings,
   commissions: Commissions,
+  history: TransactionHistory,
 }
 
 export default function AccountsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
@@ -36,7 +38,7 @@ export default function AccountsPage({ item, t, me }: { item: NavItem; t: Worksp
           />
         </Panel>
       ) : (
-        <Page t={t} me={me} />
+        <Page t={t} me={me} item={item} />
       )}
     </div>
   )

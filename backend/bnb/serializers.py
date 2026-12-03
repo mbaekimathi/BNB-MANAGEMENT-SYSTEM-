@@ -369,7 +369,7 @@ def _booking_dict(obj):
         "bill": str(bill), "tax": str(obj.tax_vat), "paid": str(paid),
         "balance": str(bill - paid), "earned": str(obj.earned_total),
         "due": str(obj.due_total), "held": str(obj.held_total),
-        "nightly": str(obj.rate if obj.rate is not None else (obj.room.price if obj.room else Decimal(0))),
+        "nightly": str(obj.nightly_rate), "listed_only": obj.listed_only,
         "proceed_nights": obj.proceed_nights,
         "referral": _referral_dict(referral) if referral is not None else None,
         "vouchers": [_voucher_dict(v) for v in obj.vouchers.all()],
@@ -480,6 +480,7 @@ BRANCH_SETTINGS_FIELDS = (
     "message_templates",
     "opens_at", "closes_at", "checkin_from", "checkout_by",
     "shift_clock_in", "shift_clock_out", "shift_roles", "reports_by_session",
+    "listed_prices_only",
     "role_themes",
     "sheet_sync_enabled", "sheet_url", "sheet_webapp_url",
 )
@@ -552,6 +553,9 @@ class BranchProfileSerializer(serializers.Serializer):
     shift_clock_out = serializers.TimeField(required=False, allow_null=True)
     shift_roles = serializers.JSONField(required=False)
     reports_by_session = serializers.BooleanField(required=False)
+
+    # Billing — on, agreed desk rates are ignored and every night bills the room's card price
+    listed_prices_only = serializers.BooleanField(required=False)
 
     # Appearance — theme name per staff role
     role_themes = serializers.JSONField(required=False)
@@ -1011,6 +1015,9 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     n = the nth extra guest (companions[n-1])."""
 
     guest = serializers.IntegerField(min_value=0, required=False, default=0, write_only=True)
+    # A till session the payment files into instead of the one open now — how a
+    # backdated payment lands in the till of the receptionist who held the money.
+    till = serializers.IntegerField(min_value=1, required=False, write_only=True)
     payer = serializers.SerializerMethodField()
     method = serializers.ChoiceField(choices=BookingPayment.Method.choices)
     method_label = serializers.CharField(source="get_method_display", read_only=True)
@@ -1018,7 +1025,7 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = BookingPayment
         fields = ["id", "guest", "companion", "payer", "amount", "method", "method_label",
-                  "receipt_number", "reference", "note", "paid_at", "prepayment", "created_at"]
+                  "receipt_number", "reference", "note", "paid_at", "till", "prepayment", "created_at"]
         read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number",
                             "prepayment", "created_at"]
 
@@ -1316,9 +1323,9 @@ class BookingSerializer(serializers.ModelSerializer):
     def get_bill(self, obj):
         """Estimated charge — every distinct room × its billed nights; a companion's own
         period overrides the booking's, and a shared room bills for the longest stay.
-        A stay still occupied past checkout keeps billing — every extra night adds
-        at the room's listed price. A day rest is a flat rate per room whatever the
-        hours — the room's own day-rest rate when it has one, the nightly rate
+        A stay past checkout never adds nights on its own — the next day bills once
+        the desk proceeds or extends it. A day rest is a flat rate per room whatever
+        the hours — the room's own day-rest rate when it has one, the nightly rate
         otherwise. An agreed `rate` settled at the desk replaces the listed price
         for that room's booked nights."""
         return str(obj.bill_total)
@@ -1339,7 +1346,8 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def get_earned(self, obj):
         """Bill accrued to date — each elapsed night earns its rate while the
-        stay is occupied; equals `bill` once the stay ends."""
+        stay is occupied, capped at the booked span until the stay is extended;
+        equals `bill` once the stay ends."""
         return str(obj.earned_total)
 
     def get_due(self, obj):
@@ -1352,8 +1360,9 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def get_nightly(self, obj):
         """The stay's effective nightly rate — the agreed `rate`, else the
-        room's listed price; a day rest's flat charge."""
-        return str(obj.rate if obj.rate is not None else (obj.room.price if obj.room else Decimal(0)))
+        room's listed price; a day rest's flat charge. A branch billing
+        listed prices only always reads the room's card."""
+        return str(obj.nightly_rate)
 
     def get_proceed_nights(self, obj):
         """Nights the held advance buys to reach the next checkout boundary —
@@ -1559,22 +1568,42 @@ class BookingSerializer(serializers.ModelSerializer):
         buckets = {}
         for p in payments:
             gi = p.pop("guest", 0)
+            till = p.pop("till", None)
             member = people[gi - 1] if gi else None
             if isinstance(member, Booking):
                 target, p["companion"] = member, None
             else:
                 target, p["companion"] = booking, member
-            buckets.setdefault(target, []).append(p)
+            buckets.setdefault(target, []).append((p, till))
         for b, rows in buckets.items():
             # Money taken while the booking is still reserved is a prepayment —
             # a pay-later marker is just intent, not money held ahead.
             ahead = b.status == Booking.Status.RESERVED
             BookingPayment.objects.bulk_create(
-                BookingPayment(booking=b, prepayment=ahead and p.get("method") != "later", **p) for p in rows
+                BookingPayment(booking=b, prepayment=ahead and p.get("method") != "later", **p) for p, _ in rows
             )
             # bulk_create skips save(), so the receipt numbers get stamped on after.
             for p in BookingPayment.objects.filter(booking=b, receipt_number__isnull=True):
                 p.save()
+            # A `till` pick files the row into that session's window — created_at
+            # is the stamp the till report buckets on.
+            if any(till is not None for _, till in rows):
+                # bulk_create doesn't hand back pks on MySQL — the rows just
+                # written are the newest on the booking, back in insert order.
+                made = list(reversed(
+                    BookingPayment.objects.filter(booking=b).order_by("-pk")[:len(rows)]
+                ))
+                for (_, till), p in zip(rows, made):
+                    if till is None:
+                        continue
+                    session = TillSession.objects.filter(pk=till, branch=b.branch).first()
+                    if session is None:
+                        raise serializers.ValidationError(
+                            {"payments": "That till session doesn't exist here."}
+                        )
+                    BookingPayment.objects.filter(pk=p.pk).update(
+                        created_at=session.stamp_inside(p.paid_at)
+                    )
 
     @staticmethod
     def _save_packages(booking, people, packages):
@@ -1824,6 +1853,9 @@ class PayBookingSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
+    # The till session the money lands in — blank files it into the till open
+    # now; picked, it can be a past session the payment is backdated into.
+    till = serializers.IntegerField(required=False, min_value=1)
     # Buy extra nights on the same room — the payment covers the extension.
     extend_nights = serializers.IntegerField(required=False, min_value=1, max_value=365)
 
@@ -1864,6 +1896,9 @@ class PaymentEditSerializer(serializers.Serializer):
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
     # When the payment was recorded — a wrong stamp is corrected like the rest.
     created_at = serializers.DateTimeField(required=False)
+    # A till session to file the payment into — the record stamp moves into its
+    # window, the same thing a `created_at` correction does by hand.
+    till = serializers.IntegerField(required=False, min_value=1)
     reason = serializers.CharField(max_length=200)
 
     def validate_reason(self, value):
@@ -1873,7 +1908,7 @@ class PaymentEditSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        if not {"amount", "method", "reference", "note", "paid_at", "created_at"} & set(attrs):
+        if not {"amount", "method", "reference", "note", "paid_at", "created_at", "till"} & set(attrs):
             raise serializers.ValidationError({"detail": "Nothing to correct — send a field to change."})
         return attrs
 
@@ -1900,6 +1935,8 @@ class ConvertStaySerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
+    # The till session the top-up lands in — blank files it into the till open now.
+    till = serializers.IntegerField(required=False, min_value=1)
 
     def validate(self, attrs):
         """Money named without a channel — or a channel without money — is a
@@ -1937,6 +1974,8 @@ class CheckinBookingSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
+    # The till session the payment lands in — blank files it into the till open now.
+    till = serializers.IntegerField(required=False, min_value=1)
 
     def validate(self, attrs):
         """Money named without a channel — or a channel without money — is a

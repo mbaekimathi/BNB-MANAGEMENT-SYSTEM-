@@ -25,7 +25,7 @@ import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { EditPayment, EditStay } from './EditStay'
-import { CheckinPayFields, blankCheckinPay, checkinPayRequest, type CheckinPayState } from './CheckinPay'
+import { CheckinPayFields, TillPick, backdated, blankCheckinPay, checkinPayRequest, suggestTill, useTillPicks, type CheckinPayState } from './CheckinPay'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
@@ -693,6 +693,10 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                     <p className={t.muted}>Balance</p>
                     <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(Number(current.balance))}`}>
                       {balText(Number(current.balance))}
+                    </p>
+                    <p className={`mt-0.5 text-[11px] font-bold tabular-nums ${balClass(Number(current.balance))}`}>
+                      as per {fmtD(current.end)}
+                      {Number(current.balance) > 0 && ` · ${formatMoney(Number(current.balance))}`}
                     </p>
                   </div>
                 </div>
@@ -2974,6 +2978,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   const [ref2, setRef2] = useState('')
   const [note, setNote] = useState('')
   const [paidAt, setPaidAt] = useState('')
+  const [till, setTill] = useState<string | undefined>(undefined)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const now = useNow(30_000).getTime()
@@ -2999,8 +3004,33 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
 
   const open = (tills.data ?? []).find((s) => s.status === 'open')
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
+  // Money paid earlier files into the receptionist's till that held it — the
+  // pick appears when the paid time falls outside the open till's window, and
+  // stands in for an open till entirely while the counter is shut.
+  const tillPicks = useTillPicks(method === 'later' ? null : shownPaidAt)
+  const tillNeeded = !!method && method !== 'later' && backdated(open ?? null, shownPaidAt)
+  const tillSug = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!tillNeeded) {
+      tillSug.current = undefined
+      if (till !== undefined) setTill(undefined)
+      return
+    }
+    const suggested = suggestTill(open ?? null, tillPicks.sessions, shownPaidAt)
+    // Keep the desk's own pick — only re-suggest while the field still holds
+    // our last suggestion (or hasn't been touched yet).
+    if (till === undefined || till === tillSug.current) {
+      tillSug.current = suggested
+      if (till !== suggested) setTill(suggested)
+    } else {
+      tillSug.current = suggested
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tillNeeded, shownPaidAt, till, open?.id, tillPicks.sessions])
+  // A picked session stands in for an open till; only another receptionist's
+  // live till still blocks collecting.
   const tillBlock = tills.loading && !tills.data ? ''
-    : !open ? 'The till is closed — open it on the Counter page before collecting money.'
+    : !open ? (till ? '' : 'The till is closed — pick the session this money was received in.')
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
 
   const endMs = new Date(b.end).getTime()
@@ -3034,12 +3064,14 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
 
   const n1 = Number(leg1) || 0, n2 = Number(leg2) || 0
   const splitTotal = n1 + n2
-  // A pay-later marker moves no money — no amount needed and the till can stay shut.
+  // A pay-later marker moves no money — no amount needed and the till can stay
+  // shut. A picked session stands in for an open till when collecting late money.
+  const tillOk = method === 'later' || !!open || !!till
   const ok = split
-    ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock
+    ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock && tillOk
       && (!needsRef(method) || !!ref.trim()) && (!needsRef(method2) || !!ref2.trim())
       && !extClash && !extShort && (!extend || extra > 0)
-    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
+    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
 
   async function confirm() {
     if (!ok || !method) return
@@ -3053,6 +3085,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         ],
         note: note.trim() || undefined,
         paid_at: new Date(shownPaidAt).toISOString(),
+        till: till ? Number(till) : undefined,
         extend_nights: extra > 0 ? extra : undefined,
       } : {
         amount: method === 'later' ? 0 : Number(shown),
@@ -3060,6 +3093,7 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         reference: method === 'cash' || method === 'later' ? undefined : ref.trim() || undefined,
         note: note.trim() || undefined,
         paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
+        till: method === 'later' ? undefined : (till ? Number(till) : undefined),
         extend_nights: extra > 0 ? extra : undefined,
       })
       // The paid receipts print straight away — the same copies the
@@ -3247,6 +3281,12 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
             t={t} label="Time paid" type="datetime-local" disabled={method === 'later'}
             value={shownPaidAt} onChange={(e) => setPaidAt(e.target.value)}
           />
+          {tillNeeded && (
+            <TillPick
+              t={t} open={open ?? null} sessions={tillPicks.sessions}
+              value={till ?? ''} onChange={setTill} required={!open} dayIso={shownPaidAt}
+            />
+          )}
           <Input
             t={t} label="Note (optional)"
             value={note} onChange={(e) => setNote(e.target.value)}

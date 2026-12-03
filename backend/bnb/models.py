@@ -145,6 +145,11 @@ class BranchSettings(models.Model):
     shift_roles = models.JSONField("roles affected by shifts", default=list, blank=True)
     reports_by_session = models.BooleanField("reports by shift session", default=False)
 
+    # Billing — whether a rate agreed at the desk may undercut the room's card.
+    # On: every billed night uses the room's listed price and agreed desk rates
+    # are ignored. Off (default): an agreed rate covers the booking's nights.
+    listed_prices_only = models.BooleanField("bill stays at listed prices only", default=False)
+
     # Appearance — the workspace theme picked for each staff role.
     role_themes = models.JSONField("theme per role", default=dict, blank=True)
 
@@ -385,7 +390,8 @@ class Booking(models.Model):
     start = models.DateTimeField("move-in / check-in")
     end = models.DateTimeField("check-out")
     # When the guest really left — set at checkout. An early-departure refund
-    # shortens `end` to it; a late stay keeps billing past `end` after closing.
+    # shortens `end` to it; leaving late is just a record of the departure —
+    # the booked span only grows when the desk extends the stay.
     actual_end = models.DateTimeField("actual check-out", null=True, blank=True)
     deposit = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tax_reference = models.CharField("tax invoice / reference code", max_length=64, blank=True)
@@ -428,75 +434,75 @@ class Booking(models.Model):
         where = self.room.name if self.room_id else "room not yet allocated"
         return f"{self.guest_name} · {where} ({self.get_status_display()})"
 
-    def _late_nights(self, end):
-        """Nights the stay ran past checkout — while occupied they keep
-        accruing; once the guest leaves, `actual_end` freezes how far it
-        overran so the extra nights stay on the bill after closing. Each extra
-        night bills on at the room's listed price."""
-        from math import ceil
-        if self.kind == Booking.Kind.DAY_REST:
-            return 0
-        if self.status == Booking.Status.OCCUPIED:
-            ref = timezone.now()
-        elif self.actual_end is not None:
-            ref = self.actual_end
-        else:
-            return 0
-        return max(0, ceil((ref - end).total_seconds() / 86400))
+    @property
+    def listed_only(self):
+        """The branch's 'listed prices only' billing switch — on, an agreed
+        `rate` is ignored and every billed night prices at the room's card."""
+        settings = getattr(self.branch, "settings", None)
+        return bool(settings and settings.listed_prices_only)
+
+    @property
+    def nightly_rate(self):
+        """The stay's effective nightly rate — the agreed `rate` unless blank
+        or the branch bills listed prices only."""
+        if self.room_id and (self.listed_only or self.rate is None):
+            return self.room.price
+        return self.rate if self.rate is not None else Decimal(0)
+
+    def _rate_or_listed(self, room, rate, listed):
+        """`rate` agreed at the desk unless blank or the branch bills listed
+        prices only — `listed` is the caller's card-price lookup for `room`."""
+        return rate if rate is not None and not self.listed_only else (
+            listed(room) if room else Decimal(0))
 
     @cached_property
     def billed_nights(self):
-        """Nights the stay bills for — the booked span plus any late-checkout overrun."""
+        """Nights the stay bills for — the booked span. A stay past checkout
+        never adds nights on its own: the next day is only accounted once the
+        desk proceeds or extends the stay, which pushes `end` out."""
         from math import ceil
-        booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
-        return booked + self._late_nights(self.end)
+        return max(1, ceil((self.end - self.start).total_seconds() / 86400))
 
     @cached_property
     def bill_total(self):
         """Estimated charge — every distinct room × its billed nights; a companion's own
         period overrides the booking's, and a shared room bills for the longest stay.
-        A stay still occupied past checkout keeps billing — every extra night adds
-        at the room's listed price. A day rest is a flat rate per room whatever the
+        A day rest is a flat rate per room whatever the
         hours — the room's own day-rest rate when it has one, the nightly rate
         otherwise. An agreed `rate` settled at the desk replaces the listed price
-        for that room's booked nights."""
+        for that room's booked nights — unless the branch bills listed prices
+        only, which prices every room at its card."""
         from math import ceil
         day_rest = self.kind == Booking.Kind.DAY_REST
 
         def listed(room):
             return (room.day_rest_price or room.price) if day_rest else room.price
 
-        days, prices, rooms, out = {}, {}, {}, {}
+        days, prices = {}, {}
         if self.room_id:
             days[self.room_id] = 1 if day_rest else max(
                 1, ceil((self.end - self.start).total_seconds() / 86400))
-            prices[self.room_id] = self.rate if self.rate is not None else listed(self.room)
-            rooms[self.room_id], out[self.room_id] = self.room, self.end
+            prices[self.room_id] = self._rate_or_listed(self.room, self.rate, listed)
         for c in self.companions.all():
             if not c.room_id:
                 continue
             s, e = c.start or self.start, c.end or self.end
             d = 1 if day_rest else max(1, ceil((e - s).total_seconds() / 86400))
             days[c.room_id] = max(days.get(c.room_id, 0), d)
-            prices[c.room_id] = c.rate if c.rate is not None else (
-                listed(c.room) if c.room else Decimal(0))
-            rooms[c.room_id] = c.room
-            out[c.room_id] = max(out.get(c.room_id, e), e)
-        rooms_total = sum(
-            prices.get(rid, Decimal(0)) * n
-            + (listed(rooms[rid]) if rooms[rid] else Decimal(0)) * self._late_nights(out[rid])
-            for rid, n in days.items())
+            prices[c.room_id] = self._rate_or_listed(c.room, c.rate, listed)
+        rooms_total = sum(prices.get(rid, Decimal(0)) * n for rid, n in days.items())
         # Extra packages bill on top of the rooms — the snapshot price on each row.
         return rooms_total + sum(p.amount for p in self.extra_packages.all())
 
     @cached_property
     def earned_total(self):
         """The bill accrued to date — while the stay is occupied each elapsed
-        night earns that night's rate (nights past checkout at the listed
-        price), so paid-ahead money is an advance held until its night comes.
-        An ended stay earned its whole bill; a stay not yet started earned
-        only its sold packages; a cancelled stay earned nothing — money left
-        on it is all held."""
+        night earns that night's rate, capped at the booked span: nights past
+        checkout aren't earned until the desk proceeds or extends the stay, so
+        an overdue account keeps standing on its checkout day. Paid-ahead
+        money is an advance held until its night comes. An ended stay earned
+        its whole bill; a stay not yet started earned only its sold packages;
+        a cancelled stay earned nothing — money left on it is all held."""
         from math import ceil
         if self.status == Booking.Status.CANCELLED:
             return Decimal(0)
@@ -513,32 +519,24 @@ class Booking(models.Model):
             return room.price
 
         # Same per-room walk as `bill_total`, but each room's nights are the
-        # elapsed ones — capped at its booked span — plus overrun at listed.
-        days, prices, rooms = {}, {}, {}
+        # elapsed ones — capped at its booked span.
+        days, prices = {}, {}
         if self.room_id:
             booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
             # In house = consuming tonight — the current night counts even if
             # the booked start is still a moment ahead.
             elapsed = max(1, ceil((now - self.start).total_seconds() / 86400))
-            days[self.room_id] = (min(elapsed, booked), max(0, elapsed - booked))
-            prices[self.room_id] = self.rate if self.rate is not None else listed(self.room)
-            rooms[self.room_id] = self.room
+            days[self.room_id] = min(elapsed, booked)
+            prices[self.room_id] = self._rate_or_listed(self.room, self.rate, listed)
         for c in self.companions.all():
             if not c.room_id:
                 continue
             s, e = c.start or self.start, c.end or self.end
             booked = max(1, ceil((e - s).total_seconds() / 86400))
             elapsed = max(0, ceil((now - s).total_seconds() / 86400))
-            earned, late = min(elapsed, booked), max(0, elapsed - booked)
-            prev = days.get(c.room_id, (0, 0))
-            days[c.room_id] = (max(prev[0], earned), max(prev[1], late))
-            prices[c.room_id] = c.rate if c.rate is not None else (
-                listed(c.room) if c.room else Decimal(0))
-            rooms[c.room_id] = c.room
-        rooms_total = sum(
-            prices.get(rid, Decimal(0)) * n
-            + (listed(rooms[rid]) if rooms[rid] else Decimal(0)) * late
-            for rid, (n, late) in days.items())
+            days[c.room_id] = max(days.get(c.room_id, 0), min(elapsed, booked))
+            prices[c.room_id] = self._rate_or_listed(c.room, c.rate, listed)
+        rooms_total = sum(prices.get(rid, Decimal(0)) * n for rid, n in days.items())
         return rooms_total + sum(p.amount for p in self.extra_packages.all())
 
     @cached_property
@@ -587,10 +585,10 @@ class Booking(models.Model):
     @property
     def proceed_nights(self):
         """How many nights the held advance buys to reach the next checkout
-        boundary — 0 when the stay can't proceed on its own money. Each
-        elapsed overrun night reprices to the agreed rate once it moves
-        inside the booked span, so coverage is judged on the bill after the
-        extension, not the one showing now."""
+        boundary — 0 when the stay can't proceed on its own money. Nights
+        slept past checkout aren't billed until the extension pulls them
+        inside the booked span at the agreed rate, so coverage is judged on
+        the bill after the extension, not the one showing now."""
         from math import ceil
         if (
             self.status != Booking.Status.OCCUPIED
@@ -1400,6 +1398,15 @@ class TillSession(models.Model):
     def __str__(self):
         state = "closed" if self.closed_at else "open"
         return f"Till · {self.branch.name} · {self.opened_at:%d %b %H:%M} ({state})"
+
+    def stamp_inside(self, when=None):
+        """The record stamp that files a payment inside this session's window —
+        the time itself when it already falls inside, else the window's nearest
+        edge. The till report buckets payments by `created_at`, so this stamp is
+        what decides which session a payment lands in."""
+        end = self.closed_at or timezone.now()
+        when = when or timezone.now()
+        return min(max(when, self.opened_at), end - timedelta(microseconds=1))
 
 
 class TillDrawing(models.Model):

@@ -190,6 +190,7 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
     cash_enabled: profile.cash_enabled,
     card_enabled: profile.card_enabled,
     bank_enabled: profile.bank_enabled,
+    listed_prices_only: profile.listed_prices_only,
   })
   const on = (k: keyof typeof form) => (v: boolean) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -210,6 +211,13 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
           <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
           <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
           <Toggle t={t} on={form.bank_enabled} onChange={on('bank_enabled')} label="Bank transfer" hint="Direct deposits to the branch account." />
+        </div>
+        <div className={`space-y-1.5 border-t pt-4 ${t.sidebarDivider}`}>
+          <Toggle
+            t={t} on={form.listed_prices_only} onChange={on('listed_prices_only')}
+            label="Listed prices only"
+            hint="Bill every night at the room's card rate — agreed-rate entries are ignored. Off: an agreed rate set at the desk prices the booking's nights."
+          />
         </div>
         <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save payments" />
       </form>

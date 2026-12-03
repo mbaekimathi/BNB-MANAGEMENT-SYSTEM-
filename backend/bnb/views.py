@@ -78,41 +78,12 @@ def _booking_nights():
     return Greatest(Value(1), Ceil(seconds / 86400), output_field=IntegerField())
 
 
-def _booking_late_nights():
-    """Nights a stay ran past checkout — accruing while occupied, then frozen
-    by `actual_end` once the guest leaves, billed at the room's listed price."""
-    now = timezone.now()
-    def seconds(ref):
-        return Func(
-            F("end"), ref,
-            function="TIMESTAMPDIFF",
-            template="%(function)s(SECOND, %(expressions)s)",
-            output_field=IntegerField(),
-        )
-    return Case(
-        When(
-            Q(status=Booking.Status.OCCUPIED, end__lt=now) & ~Q(kind=Booking.Kind.DAY_REST),
-            then=Ceil(seconds(Value(now)) / 86400),
-        ),
-        When(
-            Q(status=Booking.Status.OCCUPIED) | Q(kind=Booking.Kind.DAY_REST),
-            then=Value(0),
-        ),
-        When(
-            Q(actual_end__isnull=False) & Q(actual_end__gt=F("end")),
-            then=Ceil(seconds(F("actual_end")) / 86400),
-        ),
-        default=Value(0),
-        output_field=IntegerField(),
-    )
-
-
 def _room_charge():
     """A booking's own-room charge for the money rollups — mirrors `bill_total`:
     booked days × the rate settled at the desk (a blank rate falls back to the
     room's listed price — a day rest's flat card, billed once whatever the
-    hours), plus late-checkout nights at the listed nightly price. `n`/`late`
-    are the earlier annotations; a roomless reservation charges nothing."""
+    hours). Nights past checkout aren't billed until the stay is extended —
+    `n` is the earlier annotation; a roomless reservation charges nothing."""
     listed = Coalesce(
         Case(
             When(
@@ -130,13 +101,19 @@ def _room_charge():
         default=F("n"),
         output_field=IntegerField(),
     )
+    # A branch billing listed prices only drops the agreed rate in SQL too —
+    # a settings row missing the flag (or absent entirely) reads as off.
     agreed = Case(
-        When(room__isnull=False, then=F("rate")),
+        When(
+            Q(room__isnull=False)
+            & (Q(branch__settings__listed_prices_only=False)
+               | Q(branch__settings__listed_prices_only__isnull=True)),
+            then=F("rate")),
         default=None,
         output_field=_MONEY,
     )
     return ExpressionWrapper(
-        booked * Coalesce(agreed, listed, output_field=_MONEY) + F("late") * listed,
+        booked * Coalesce(agreed, listed, output_field=_MONEY),
         output_field=_MONEY,
     )
 
@@ -383,7 +360,7 @@ class BookingViewSet(
 
     def get_queryset(self):
         user = self.request.user
-        qs = Booking.objects.select_related("branch", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
+        qs = Booking.objects.select_related("branch", "branch__settings", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
             "companions", "companions__room", "payments__companion", "payments__corrections", "vouchers",
             "extra_packages__companion", "extra_packages__package", "referral__payouts",
         )
@@ -451,6 +428,27 @@ class BookingViewSet(
     def _till_open(self, branch):
         return TillSession.objects.filter(branch=branch, closed_at__isnull=True).exists()
 
+    @staticmethod
+    def _till_session(branch, till_id):
+        """Resolve a `till` pick — the session money files into instead of the
+        till open now. It has to be one of the branch's own sessions."""
+        if till_id is None:
+            return None
+        session = TillSession.objects.filter(pk=till_id, branch=branch).first()
+        if session is None:
+            raise serializers.ValidationError({"till": "That till session doesn't exist here."})
+        return session
+
+    @staticmethod
+    def _stamp_payments(payments, session, paid_at):
+        """File just-created payment rows into the picked till — created_at is
+        the stamp the till report buckets on: the paid-at time itself when it
+        falls inside the session's window, else the window's nearest edge."""
+        if session is None or not payments:
+            return
+        stamp = session.stamp_inside(paid_at)
+        BookingPayment.objects.filter(pk__in=[p.pk for p in payments]).update(created_at=stamp)
+
     def perform_create(self, serializer):
         user = self.request.user
         branch = serializer.validated_data.get("branch") if user.role in BNB_ROLES else user.branch
@@ -458,16 +456,18 @@ class BookingViewSet(
             detail = "Pick a branch for this booking." if user.role in BNB_ROLES else "Your account isn't allocated to a branch yet."
             raise serializers.ValidationError({"branch": detail})
         # Checking a client in (stay / day rest) needs an open till so the money
-        # lands inside a session. A plain reservation can be taken with the till
-        # closed — but a deposit or payment on it can't be collected.
+        # lands inside a session — unless every money row names the past session
+        # it files into. A plain reservation can be taken with the till closed —
+        # but a deposit or payment on it can't be collected.
         till_open = self._till_open(branch)
-        kind = serializer.validated_data.get("kind", Booking.Kind.RESERVATION)
-        if kind != Booking.Kind.RESERVATION and not till_open:
+        vd = serializer.validated_data
+        money_rows = [p for p in vd.get("payments") or [] if p.get("amount") and p["amount"] > 0]
+        targeted = bool(money_rows) and all(p.get("till") is not None for p in money_rows)
+        kind = vd.get("kind", Booking.Kind.RESERVATION)
+        if kind != Booking.Kind.RESERVATION and not till_open and not targeted:
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before registering a client."})
         # Pay-later marker rows move no money — only positive amounts need the till.
-        collecting = bool(serializer.validated_data.get("deposit")) or any(
-            p.get("amount") and p["amount"] > 0 for p in serializer.validated_data.get("payments") or []
-        )
+        collecting = bool(vd.get("deposit")) or (money_rows and not targeted)
         if collecting and not till_open:
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before collecting a deposit or payment."})
         serializer.save(branch=branch, created_by=user)
@@ -476,11 +476,12 @@ class BookingViewSet(
         # Branch roles can't move a booking to another branch.
         if self.request.user.role not in BNB_ROLES:
             serializer.validated_data.pop("branch", None)
-        # New money via PATCH (a bigger deposit or a payments list) also needs an open till.
+        # New money via PATCH (a bigger deposit or a payments list) also needs an
+        # open till — except rows that name the past session they file into.
         vd = serializer.validated_data
-        collecting = any(
-            p.get("amount") and p["amount"] > 0 for p in vd.get("payments") or []
-        ) or (vd.get("deposit") or 0) > (serializer.instance.deposit or 0)
+        money_rows = [p for p in vd.get("payments") or [] if p.get("amount") and p["amount"] > 0]
+        targeted = bool(money_rows) and all(p.get("till") is not None for p in money_rows)
+        collecting = (money_rows and not targeted) or (vd.get("deposit") or 0) > (serializer.instance.deposit or 0)
         if collecting and not self._till_open(serializer.instance.branch):
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before collecting a deposit or payment."})
         serializer.save()
@@ -525,8 +526,10 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"detail": f"This booking is {booking.get_status_display().lower()}."}
                 )
-            # Collecting money lands inside a till session, like every other payment.
-            if any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
+            # Collecting money lands inside a till session, like every other
+            # payment — a `till` pick files it into a named past session instead.
+            till = self._till_session(booking.branch, vd.get("till"))
+            if till is None and any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
@@ -544,6 +547,7 @@ class BookingViewSet(
                 )
                 for leg in legs
             ]
+            self._stamp_payments(made, till, vd.get("paid_at"))
             # A collected payment matures the referral's commission too.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
@@ -632,8 +636,8 @@ class BookingViewSet(
     def proceed(self, request, pk=None):
         """The guest stayed on past checkout — the advance they're holding
         pays for it. The stay's end pushes out enough nights to reach the
-        next checkout boundary past now, each elapsed overrun night repricing
-        to the agreed rate rather than the late-stay listed price — but only
+        next checkout boundary past now, the nights slept past checkout
+        billing at the agreed rate once inside the booked span — but only
         when the settled money covers the repriced bill; a guest whose
         advance can't reach that boundary must pay or check out instead."""
         with transaction.atomic():
@@ -767,8 +771,8 @@ class BookingViewSet(
 
             # The credit is what the guest was actually billed for the unused
             # nights — their agreed rate when the desk settled one, the room's
-            # listed price otherwise.
-            credit = nights_left * (booking.rate if booking.rate is not None else booking.room.price)
+            # listed price otherwise (or always, on a listed-prices-only branch).
+            credit = nights_left * booking._rate_or_listed(booking.room, booking.rate, lambda r: r.price)
             cost = nights_left * room.price
             diff = credit - cost  # + money owed back to the guest · − shortfall to collect
             option = vd["option"]
@@ -954,8 +958,10 @@ class BookingViewSet(
             if legs is None:
                 legs = ([{"amount": Decimal(0) if method == "later" else amount,
                           "method": method, "reference": vd.get("reference")}] if method else [])
-            # Collecting money lands inside a till session, like every other payment.
-            if any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
+            # Collecting money lands inside a till session, like every other
+            # payment — a `till` pick files it into a named past session instead.
+            till = self._till_session(booking.branch, vd.get("till"))
+            if till is None and any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
@@ -977,6 +983,7 @@ class BookingViewSet(
                 )
                 for leg in legs
             ]
+            self._stamp_payments(made, till, vd.get("paid_at"))
             # A collected top-up matures the referral's commission too.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
@@ -984,7 +991,7 @@ class BookingViewSet(
         _clear_prefetch(booking)
         applied = {
             "nights": nights,
-            "rate": str(booking.rate if booking.rate is not None else room.price),
+            "rate": str(booking.nightly_rate),
         }
         if made:
             applied["method"] = made[0].method
@@ -1024,8 +1031,12 @@ class BookingViewSet(
             # the single method/amount pair is the one leg — 'later' a marker.
             legs = vd.get("payments")
             marker = legs is None and vd.get("method") == "later"
+            # A `till` pick files the money into a named session — that's how a
+            # backdated payment lands in the till of the receptionist who held
+            # it, even after that session closed.
+            till = self._till_session(booking.branch, vd.get("till"))
             # A pay-later marker moves no money — it doesn't need the drawer.
-            if not marker and not self._till_open(booking.branch):
+            if not marker and till is None and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
@@ -1058,7 +1069,7 @@ class BookingViewSet(
                     raise serializers.ValidationError(
                         {"extend_nights": f"{booking.room.name} is already {other.status} after the current checkout ({other.guest_name})."}
                     )
-                cost = extra * (booking.rate if booking.rate is not None else booking.room.price)
+                cost = extra * booking._rate_or_listed(booking.room, booking.rate, lambda r: r.price)
                 booking.end = new_end
                 booking.save(update_fields=["end", "updated_at"])
 
@@ -1082,6 +1093,7 @@ class BookingViewSet(
                 )
                 for e in entries
             ]
+            self._stamp_payments(made, till, vd.get("paid_at"))
             if booking.status == Booking.Status.CREDIT:
                 # The guest came back and settled — a cleared balance reads as
                 # an ordinary completed stay again. A referenced bill's VAT
@@ -1137,6 +1149,13 @@ class BookingViewSet(
             if payment.method in (BookingPayment.Method.LATER, BookingPayment.Method.VOUCHER):
                 raise serializers.ValidationError(
                     {"payment": "A pay-later marker or house-credit row can't be corrected."}
+                )
+            # A `till` pick re-files the payment into that session's window —
+            # it rewrites the record stamp like a `created_at` correction.
+            if vd.get("till") is not None:
+                session = self._till_session(booking.branch, vd["till"])
+                vd["created_at"] = session.stamp_inside(
+                    vd.get("paid_at") or payment.paid_at or timezone.now()
                 )
             changes = {}
             for field in ("amount", "method", "reference", "note", "paid_at", "created_at"):
@@ -1361,12 +1380,12 @@ class BookingViewSet(
             .exclude(status=Booking.Status.CANCELLED)
             # Reservations booked without a room aren't per-room revenue yet.
             .exclude(room__isnull=True)
-            .annotate(n=_booking_nights(), late=_booking_late_nights())
+            .annotate(n=_booking_nights())
             .annotate(pkg=Coalesce(Subquery(pkg, output_field=_MONEY), Value(0), output_field=_MONEY))
             .values("room")
             .annotate(
                 bookings=Count("id"),
-                nights=Sum(Case(day_rest, default=F("n") + F("late"), output_field=IntegerField())),
+                nights=Sum(Case(day_rest, default=F("n"), output_field=IntegerField())),
                 billed=Sum(ExpressionWrapper(_room_charge() + F("pkg"), output_field=_MONEY)),
                 deposits=Sum(Coalesce(F("deposit"), Value(0), output_field=_MONEY)),
             )
@@ -1386,7 +1405,7 @@ class BookingViewSet(
         if request.query_params.get("scope") == "all" and request.user.role == User.Role.BRANCH_MANAGER:
             base = Booking.objects.all()
         qs = (
-            base.annotate(n=_booking_nights(), late=_booking_late_nights())
+            base.annotate(n=_booking_nights())
             # The stored rollup key — grouping on the indexed column avoids a
             # REGEXP_REPLACE + CASE over every booking row.
             .annotate(key=F("client_key"))
@@ -1416,7 +1435,7 @@ class BookingViewSet(
                 bookings=Count("id"),
                 stays=Sum(Case(When(cancelled, then=Value(0)), default=Value(1), output_field=IntegerField())),
                 nights=Sum(
-                    Case(When(cancelled | Q(kind=Booking.Kind.DAY_REST), then=Value(0)), default=F("n") + F("late"), output_field=IntegerField())
+                    Case(When(cancelled | Q(kind=Booking.Kind.DAY_REST), then=Value(0)), default=F("n"), output_field=IntegerField())
                 ),
                 billed=Sum(Case(When(cancelled, then=Value(0)), default=room_charge, output_field=_MONEY)),
                 deposits=Sum(Case(When(cancelled, then=Value(0)), default=Coalesce(F("deposit"), Value(0), output_field=_MONEY), output_field=_MONEY)),

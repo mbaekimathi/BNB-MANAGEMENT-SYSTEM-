@@ -1,4 +1,4 @@
-import { Banknote, BedDouble, CalendarCheck, CreditCard, DoorOpen, HandCoins, TrendingUp, Users, Wallet } from 'lucide-react'
+import { Banknote, BedDouble, CalendarCheck, CreditCard, DoorOpen, HandCoins, TrendingUp, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, StatPair, type Tone } from '../../components/hr/ui'
 import { bnb, clientKey, methodOn, type Booking, type PaymentMethod } from '../../lib/bnb'
@@ -104,7 +104,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
          *  client portal; an empty room falls through to the room's own page. */
         const occ = live.find((b) => b.room === room.id && b.status === 'occupied')
         const agg = aggregate(stays)
-        /** Referral commission paid out in the period — deducted from the client's payment. */
+        /** Referral commission paid out in the period — reported on its own
+         *  column, never deducted from the client's paid amount. */
         const commission = sum(payouts.filter((e) => e.referral != null && payoutRoom.get(e.referral) === room.id).map((e) => Number(e.amount)))
         return {
           kind: 'room' as const,
@@ -112,8 +113,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           ckey: occ ? clientKey(occ) : null,
           ...agg,
           commission,
-          /** Collected − commission — what the room's takings keep. */
-          revenue: agg.paid - commission,
         }
       })
       .sort((a, b) => a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
@@ -140,7 +139,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           roomList,
           ...agg,
           commission,
-          revenue: agg.paid - commission,
         }
       })
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -185,13 +183,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const lines: string[] = []
     if (view === 'client') {
       lines.push(`Room summary report by client,${esc(fromD)} to ${esc(toD)}`)
-      lines.push(['No', 'Client', 'Phone', 'Email', 'Rooms', 'Stays', 'Nights', 'Rate', 'Billed', ...chans.map((c) => c.label), 'Other', 'Advance', 'Advance used', 'Collected', 'Referred by', 'Commission', 'Commission due', 'Revenue', 'Credit'].map(esc).join(','))
+      lines.push(['No', 'Client', 'Phone', 'Email', 'Rooms', 'Stays', 'Nights', 'Rate', 'Billed', ...chans.map((c) => c.label), 'Other', 'Advance', 'Advance used', 'Collected', 'Referred by', 'Commission', 'Commission due', 'Credit'].map(esc).join(','))
       report.clientRows.forEach((r, i) => {
         lines.push([
           i + 1, r.name, r.phone, r.email, r.roomList.map(([, n]) => n).join(', '), r.stays, r.nights,
           r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), ...chans.map((c) => r[c.key].toFixed(2)), r.other.toFixed(2),
           r.advance.toFixed(2), r.used.toFixed(2), r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
-          r.revenue.toFixed(2), r.credit.toFixed(2),
+          r.credit.toFixed(2),
         ].map(esc).join(','))
       })
       lines.push(['Total', '', '', '', '', sum(report.clientRows.map((r) => r.stays)), sum(report.clientRows.map((r) => r.nights)), sum(report.clientRows.map((r) => sum(r.rates))).toFixed(2),
@@ -199,7 +197,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         sum(report.clientRows.map((r) => r.other)).toFixed(2),
         sum(report.clientRows.map((r) => r.advance)).toFixed(2), sum(report.clientRows.map((r) => r.used)).toFixed(2), sum(report.clientRows.map((r) => r.paid)).toFixed(2), '',
         sum(report.clientRows.map((r) => r.commission)).toFixed(2), sum(report.clientRows.map((r) => r.commissionDue)).toFixed(2),
-        sum(report.clientRows.map((r) => r.revenue)).toFixed(2), sum(report.clientRows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
+        sum(report.clientRows.map((r) => r.credit)).toFixed(2)].map(esc).join(','))
       lines.push('')
       lines.push(`Expected total (nights x agreed rate),${sum(report.clientRows.map((r) => r.expected)).toFixed(2)}`)
       lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
@@ -207,20 +205,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       return
     }
     lines.push(`Room summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push(['No', 'Room', 'Type', 'Status', 'Stays', 'Nights', 'Rate', 'Billed', ...chans.map((c) => c.label), 'Other', 'Advance', 'Advance used', 'Collected', 'Referred by', 'Commission', 'Commission due', 'Revenue', 'Credit'].map(esc).join(','))
+    lines.push(['No', 'Room', 'Type', 'Status', 'Stays', 'Nights', 'Rate', 'Billed', ...chans.map((c) => c.label), 'Other', 'Advance', 'Advance used', 'Collected', 'Referred by', 'Commission', 'Commission due', 'Credit'].map(esc).join(','))
     report.rows.forEach((r, i) => {
       lines.push([
         i + 1, r.room.name, r.room.type_label, r.room.status_label, r.stays, r.nights,
         r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), ...chans.map((c) => r[c.key].toFixed(2)), r.other.toFixed(2),
         r.advance.toFixed(2), r.used.toFixed(2), r.paid.toFixed(2), r.referrers.join(', '), r.commission.toFixed(2), r.commissionDue.toFixed(2),
-        r.revenue.toFixed(2), r.credit.toFixed(2),
+        r.credit.toFixed(2),
       ].map(esc).join(','))
     })
     lines.push(['Total', '', '', '', sum(report.rows.map((r) => r.stays)), report.nights, sum(report.rows.map((r) => sum(r.rates))).toFixed(2),
       report.billed.toFixed(2), ...chans.map((c) => sum(report.rows.map((r) => r[c.key])).toFixed(2)),
       sum(report.rows.map((r) => r.other)).toFixed(2),
       sum(report.rows.map((r) => r.advance)).toFixed(2), sum(report.rows.map((r) => r.used)).toFixed(2), report.paid.toFixed(2), '', report.commissions.toFixed(2), report.commissionDue.toFixed(2),
-      (report.paid - report.commissions).toFixed(2), report.credit.toFixed(2)].map(esc).join(','))
+      report.credit.toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
@@ -237,17 +235,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (
         <>
-          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
+          <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-5">
             <StatPair
               t={t} i={0}
               a={{ icon: BedDouble, label: 'Rooms', value: report.rows.length, hint: `${report.occupied} occupied` }}
               b={{ icon: CalendarCheck, label: 'Nights sold', value: report.nights, hint: `${occupancy}% occupancy` }}
             />
-            <Stat t={t} i={1} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed`} />
+            <Stat t={t} i={1} icon={TrendingUp} label="Total sales" value={formatMoney(report.paid)} hint={`${formatMoney(report.billed)} billed · ${formatMoney(Math.max(0, report.billed - report.paid))} outstanding`} />
             <Stat t={t} i={2} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commissions)} hint={`${formatMoney(report.commissionDue)} still due`} />
-            <Stat t={t} i={3} icon={Wallet} label="Total revenue" value={formatMoney(report.paid - report.commissions)} hint={`${formatMoney(report.billed - report.paid)} outstanding`} />
-            <Stat t={t} i={4} icon={CreditCard} label="Credit owed" value={formatMoney(report.credit)} hint={`${report.creditRooms} rooms owing`} />
-            <Stat t={t} i={5} icon={Banknote} label="Expenses" value={formatMoney(report.expenses)} hint={`${report.expenseCount} paid · excl. commissions`} />
+            <Stat t={t} i={3} icon={CreditCard} label="Credit owed" value={formatMoney(report.credit)} hint={`${report.creditRooms} rooms owing`} />
+            <Stat t={t} i={4} icon={Banknote} label="Expenses" value={formatMoney(report.expenses)} hint={`${report.expenseCount} paid · excl. commissions`} />
           </StatGroup>
 
           <SheetFrame t={t}>
@@ -307,7 +304,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} ${t.muted}`}>Referred by</th>
                       <th className={`${TH} text-right ${TXT.fuchsia}`}>Commission</th>
-                      <th className={`${TH} text-right ${TXT.emerald}`}>Revenue</th>
                       <th className={`${TH} text-right ${TXT.rose}`}>Credit</th>
                     </tr>
                   </thead>
@@ -374,7 +370,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           {money(r.commission, 'fuchsia')}
                           {r.commissionDue > 0 && <span className={`block text-[10px] font-normal ${t.muted}`}>due {formatMoney(r.commissionDue)}</span>}
                         </td>
-                        <td className={`${TD} text-right`}>{money(r.revenue, 'emerald')}</td>
                         <td className={`${TD} text-right`}>{money(r.credit, 'rose')}</td>
                       </tr>
                     ))}
@@ -399,7 +394,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(viewTotal((r) => r.paid))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(viewTotal((r) => r.commission))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(viewTotal((r) => r.revenue))}</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(viewTotal((r) => r.credit))}</td>
                     </tr>
                   </tfoot>
