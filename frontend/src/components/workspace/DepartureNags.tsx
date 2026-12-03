@@ -101,14 +101,15 @@ function NagRow({ t, me, b, now, busy, action, ok, settle, refundMethod, onActio
   const needsOk = (action === 'checkout' && g !== null) || onCredit
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 py-2.5">
-      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 flex-1 items-center gap-3">
-        <span className={`grid h-10 min-w-10 shrink-0 place-items-center px-2 text-sm font-bold ${t.radius} ${t.iconBox}`}>
-          {b.room_name ?? '—'}
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
-          <p className="truncate text-[11px] font-medium text-rose-500">{overdueFor(b.end, now)}</p>
-        </div>
+      <Link
+        to={portal} title={`Open ${b.guest_name}'s portal`}
+        className={`grid h-10 min-w-10 shrink-0 place-items-center px-2 text-sm font-bold ${t.radius} ${t.iconBox}`}
+      >
+        {b.room_name ?? '—'}
+      </Link>
+      <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group min-w-0 flex-1 basis-36">
+        <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
+        <p className="truncate text-[11px] font-medium text-rose-500">{overdueFor(b.end, now)}</p>
       </Link>
       {g ? (
         <Pill tone={g.kind === 'deficit' ? 'red' : 'blue'}>
@@ -117,29 +118,31 @@ function NagRow({ t, me, b, now, busy, action, ok, settle, refundMethod, onActio
       ) : (
         <Pill tone="slate">settled</Pill>
       )}
-      {canProceed(b) && (
-        <select
-          value={action}
-          onChange={(e) => onAction(b.id, e.target.value as NagAction)}
-          disabled={busy !== 0}
-          aria-label={`${b.guest_name} — keep them in house or check out`}
-          className={selectCls(t)}
+      <div className="flex min-w-0 items-center gap-2 max-sm:w-full sm:ml-auto">
+        {canProceed(b) && (
+          <select
+            value={action}
+            onChange={(e) => onAction(b.id, e.target.value as NagAction)}
+            disabled={busy !== 0}
+            aria-label={`${b.guest_name} — keep them in house or check out`}
+            className={`min-w-0 flex-1 sm:flex-none ${selectCls(t)}`}
+          >
+            <option value="advance">
+              {covers > 0
+                ? `Advance ${covers} ${covers === 1 ? 'night' : 'nights'}`
+                : `Proceed ${boundaryNights(b, now)} ${boundaryNights(b, now) === 1 ? 'night' : 'nights'} on credit`}
+            </option>
+            <option value="checkout">Check out</option>
+          </select>
+        )}
+        <Button
+          t={t} busy={busy === b.id} disabled={busy !== 0 || (needsOk && !ok)}
+          title={needsOk && !ok ? (onCredit ? 'Confirm the on-credit stay first' : 'Confirm the deficit or excess first') : undefined}
+          onClick={() => onConfirm(b)} className="h-8 shrink-0 px-2.5"
         >
-          <option value="advance">
-            {covers > 0
-              ? `Advance ${covers} ${covers === 1 ? 'night' : 'nights'}`
-              : `Proceed ${boundaryNights(b, now)} ${boundaryNights(b, now) === 1 ? 'night' : 'nights'} on credit`}
-          </option>
-          <option value="checkout">Check out</option>
-        </select>
-      )}
-      <Button
-        t={t} busy={busy === b.id} disabled={busy !== 0 || (needsOk && !ok)}
-        title={needsOk && !ok ? (onCredit ? 'Confirm the on-credit stay first' : 'Confirm the deficit or excess first') : undefined}
-        onClick={() => onConfirm(b)} className="h-8 shrink-0 px-2.5"
-      >
-        {action === 'advance' ? <><Timer className="size-3.5" /> Proceed</> : <><LogOut className="size-3.5" /> Check out</>}
-      </Button>
+          {action === 'advance' ? <><Timer className="size-3.5" /> Proceed</> : <><LogOut className="size-3.5" /> Check out</>}
+        </Button>
+      </div>
       {needsOk && (
         <label className="flex w-full cursor-pointer items-center gap-2">
           <input
@@ -215,7 +218,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settl
         aria-label="Guests past checkout — advance or check out"
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto flex w-full max-w-lg flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+        className={`relative my-auto flex w-full max-w-2xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
       >
         <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
           <div className="flex min-w-0 items-center gap-3">
@@ -234,7 +237,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settl
           </button>
         </header>
 
-        <ul className="max-h-80 divide-y divide-slate-900/10 overflow-y-auto px-5 py-1 dark:divide-white/10">
+        <ul className="max-h-[min(20rem,55dvh)] divide-y divide-slate-900/10 overflow-y-auto px-5 py-1 dark:divide-white/10">
           {list.map((b) => (
             <NagRow
               key={b.id} t={t} me={me} b={b} now={now}
@@ -290,7 +293,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settl
               <span className="min-w-0">{flash}</span>
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {list.length === 0 ? (
               <>
                 <p className={`text-[11px] ${t.muted}`}>All confirmed — closing…</p>
@@ -299,7 +302,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settl
             ) : (
               <>
                 <Button t={t} variant="ghost" onClick={onSnooze} disabled={busy !== 0}>Remind me in 30 min</Button>
-                <span className="flex gap-2">
+                <span className="ml-auto flex flex-wrap justify-end gap-2">
                   <Button t={t} busy={busy === -2} disabled={busy !== 0 || advCount === 0} onClick={() => onApplyKind('advance')}>
                     <Timer className="size-4" /> Advance {advCount}
                   </Button>
