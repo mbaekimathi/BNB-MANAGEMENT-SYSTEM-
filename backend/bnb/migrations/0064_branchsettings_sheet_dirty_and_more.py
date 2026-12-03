@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='branchsettings',
             name='sheet_dirty_at',
-            field=models.DateTimeField(blank=True, null=True, verbose_name='oldest unsynced change'),
+            field=models.DateTimeField(blank=True, null=True, verbose_name='newest unsynced change'),
         ),
         migrations.AddField(
             model_name='branchsettings',
