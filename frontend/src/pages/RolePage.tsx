@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, LayoutGrid, List, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading, Select } from '../components/hr/ui'
@@ -283,6 +283,17 @@ const ROOM_VIEWS: { id: RoomView; label: string; icon: LucideIcon }[] = [
 
 const ROOM_VIEW_KEY = 'frontdesk-room-view'
 
+/** How the board arranges rooms — one section per room type, or a single
+ *  first-to-last run through every room. Also remembered between visits. */
+type RoomGrouping = 'type' | 'flat'
+
+const ROOM_GROUPINGS: { id: RoomGrouping; label: string; icon: LucideIcon; title: string }[] = [
+  { id: 'type', label: 'By type', icon: Layers, title: 'Group rooms by type' },
+  { id: 'flat', label: 'In order', icon: ListOrdered, title: 'Every room in one list, first to last' },
+]
+
+const ROOM_GROUPING_KEY = 'frontdesk-room-grouping'
+
 /** Sections on the board follow this type order — singles first, family last. */
 const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family']
 
@@ -386,6 +397,10 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
     const v = localStorage.getItem(ROOM_VIEW_KEY)
     return v === 'list' || v === 'scroll' ? v : 'card'
   })
+  const [grouping, setGrouping] = useState<RoomGrouping>(() => {
+    const v = localStorage.getItem(ROOM_GROUPING_KEY)
+    return v === 'flat' ? 'flat' : 'type'
+  })
 
   const rows = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved')
@@ -412,9 +427,19 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
       .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
   }, [rooms.data, bookings.data, branch])
 
+  /** The flat view drops the live-state-first ordering — rooms just run
+   *  first to last by name, which is what the 'In order' pick promises. */
+  const ordered = useMemo(
+    () =>
+      grouping === 'flat'
+        ? [...rows].sort((a, b) => a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
+        : rows,
+    [rows, grouping],
+  )
+
   const query = q.trim().toLowerCase()
   const list = query
-    ? rows.filter(({ room, occ, next, state }) =>
+    ? ordered.filter(({ room, occ, next, state }) =>
         [
           room.name,
           room.type_label,
@@ -424,22 +449,30 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
           next?.guest_name,
         ].some((v) => v?.toLowerCase().includes(query)),
       )
-    : rows
+    : ordered
 
-  /** One section per room type, in the fixed type order — each keeps the
-   *  live-state-first order inside it. */
-  const groups = ROOM_TYPE_ORDER
-    .map((type) => ({
-      type,
-      look: ROOM_TYPE_LOOKS[type],
-      label: list.find((r) => r.room.room_type === type)?.room.type_label ?? type,
-      rows: list.filter((r) => r.room.room_type === type),
-    }))
-    .filter((g) => g.rows.length)
+  /** One section per room type in the grouped view, in the fixed type order
+   *  — the flat view is a single unnamed section so both share the render. */
+  const groups =
+    grouping === 'flat'
+      ? [{ type: 'all' as const, look: null, label: 'All rooms', rows: list }]
+      : ROOM_TYPE_ORDER
+          .map((type) => ({
+            type,
+            look: ROOM_TYPE_LOOKS[type] as (typeof ROOM_TYPE_LOOKS)[RoomType] | null,
+            label: list.find((r) => r.room.room_type === type)?.room.type_label ?? type,
+            rows: list.filter((r) => r.room.room_type === type),
+          }))
+          .filter((g) => g.rows.length)
 
   const pickView = (v: RoomView) => {
     setView(v)
     localStorage.setItem(ROOM_VIEW_KEY, v)
+  }
+
+  const pickGrouping = (v: RoomGrouping) => {
+    setGrouping(v)
+    localStorage.setItem(ROOM_GROUPING_KEY, v)
   }
 
   const loading = (rooms.loading || bookings.loading) && !rooms.data
@@ -473,20 +506,37 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
             className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
           />
         </div>
-        <div className={`inline-flex w-fit items-center gap-0.5 p-0.5 ${t.radius} ${t.chip}`} role="group" aria-label="Room view">
-          {ROOM_VIEWS.map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              onClick={() => pickView(v.id)}
-              aria-pressed={view === v.id}
-              title={`${v.label} view`}
-              className={`inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold transition ${t.radius} ${view === v.id ? t.navActive : ''}`}
-            >
-              <v.icon className="size-3.5" />
-              <span className="hidden sm:inline">{v.label}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className={`inline-flex w-fit items-center gap-0.5 p-0.5 ${t.radius} ${t.chip}`} role="group" aria-label="Group rooms">
+            {ROOM_GROUPINGS.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                onClick={() => pickGrouping(g.id)}
+                aria-pressed={grouping === g.id}
+                title={g.title}
+                className={`inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold transition ${t.radius} ${grouping === g.id ? t.navActive : ''}`}
+              >
+                <g.icon className="size-3.5" />
+                <span className="hidden sm:inline">{g.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className={`inline-flex w-fit items-center gap-0.5 p-0.5 ${t.radius} ${t.chip}`} role="group" aria-label="Room view">
+            {ROOM_VIEWS.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => pickView(v.id)}
+                aria-pressed={view === v.id}
+                title={`${v.label} view`}
+                className={`inline-flex h-8 items-center gap-1.5 px-3 text-xs font-semibold transition ${t.radius} ${view === v.id ? t.navActive : ''}`}
+              >
+                <v.icon className="size-3.5" />
+                <span className="hidden sm:inline">{v.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       {loading ? (
@@ -503,13 +553,15 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
       ) : (
         groups.map((g) => (
           <div key={g.type} className="mb-6 last:mb-0">
-            <div className="mb-2 flex items-center gap-2">
-              <span className={`grid size-6 place-items-center rounded-md ${g.look.chip}`}>
-                <g.look.icon className="size-3.5" />
-              </span>
-              <h4 className={`text-sm ${t.heading}`}>{g.label} rooms</h4>
-              <span className={`text-[11px] ${t.muted}`}>{g.rows.length}</span>
-            </div>
+            {g.look && (
+              <div className="mb-2 flex items-center gap-2">
+                <span className={`grid size-6 place-items-center rounded-md ${g.look.chip}`}>
+                  <g.look.icon className="size-3.5" />
+                </span>
+                <h4 className={`text-sm ${t.heading}`}>{g.label} rooms</h4>
+                <span className={`text-[11px] ${t.muted}`}>{g.rows.length}</span>
+              </div>
+            )}
             {view === 'card' ? (
               <div className="grid grid-cols-3 gap-2 sm:gap-3 xl:grid-cols-4">
                 {g.rows.map((row, i) => (
