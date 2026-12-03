@@ -310,8 +310,8 @@ function RoomTimer({ occ, next, now }: { occ?: Booking; next?: Booking; now: Dat
       ? 'bg-rose-500/15 text-rose-700 ring-1 ring-inset ring-rose-500/30 dark:text-rose-300'
       : 'bg-sky-500/15 text-sky-700 ring-1 ring-inset ring-sky-500/30 dark:text-sky-300'
   return (
-    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${chip}`}>
-      <Timer className="size-3" />
+    <span className={`inline-flex max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-[9px] font-bold leading-tight tabular-nums sm:px-1.5 sm:text-[10px] ${chip}`}>
+      <Timer className="size-2.5 shrink-0 sm:size-3" />
       {label}
     </span>
   )
@@ -495,7 +495,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
               <span className={`text-[11px] ${t.muted}`}>{g.rows.length}</span>
             </div>
             {view === 'card' ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3 xl:grid-cols-4">
                 {g.rows.map((row, i) => (
                   <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                 ))}
@@ -558,49 +558,64 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
             ? state === 'free' ? { room: room.id } : undefined
             : { branch: room.branch }
         }
-        className={`group flex h-full flex-col gap-3 bg-gradient-to-br p-4 transition ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
+        className={`group flex h-full flex-col gap-1.5 bg-gradient-to-br p-2.5 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${st.wash} ${st.edge} to-transparent`}
       >
-        <div className="flex items-start justify-between gap-2">
-          <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
-            <look.icon className="size-5" />
+        <div className="flex flex-wrap items-start justify-between gap-1.5 sm:flex-nowrap sm:gap-2">
+          <span className={`grid size-7 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${look.chip}`}>
+            <look.icon className="size-4 sm:size-5" />
           </span>
-          <div className="flex flex-col items-end gap-1.5">
-            <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
-              <span className="relative flex size-1.5">
+          <div className="flex min-w-0 flex-col items-end gap-1 sm:gap-1.5">
+            <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-center text-[9px] font-semibold leading-tight sm:gap-1.5 sm:px-2 sm:py-1 sm:text-[10px] ${st.chip}`}>
+              <span className="relative flex size-1 shrink-0 sm:size-1.5">
                 <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
-                <span className={`relative inline-flex size-1.5 rounded-full ${st.dot}`} />
+                <span className={`relative inline-flex size-1 rounded-full sm:size-1.5 ${st.dot}`} />
               </span>
-              <st.icon className="size-3" />
+              <st.icon className="size-2.5 shrink-0 sm:size-3" />
               {dayRest ? 'Day rest' : state === 'unavailable' ? room.status_label : st.label}
             </span>
             <RoomTimer occ={occ} next={next} now={now} />
             {payNote && (
               <p
-                className="flex w-fit max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-700 ring-1 ring-inset ring-sky-500/25 dark:text-sky-300"
+                className="flex w-fit max-w-full items-start gap-1 rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-snug text-sky-700 ring-1 ring-inset ring-sky-500/25 sm:items-center sm:gap-1.5 sm:px-2 sm:py-1 sm:text-xs dark:text-sky-300"
                 title={payNote}
               >
-                <NotepadText className="size-3.5 shrink-0" />
-                <span className="truncate">{payNote}</span>
+                <NotepadText className="mt-px size-3 shrink-0 sm:mt-0 sm:size-3.5" />
+                <span className="min-w-0 break-words">{payNote}</span>
               </p>
             )}
           </div>
         </div>
         <div className="min-w-0">
-          <p className={`truncate text-lg sm:text-xl ${t.heading}`}>{room.name}</p>
-          <p className={`truncate text-xs sm:text-sm ${t.muted}`}>
+          <p className={`break-words text-sm leading-tight sm:truncate sm:text-lg lg:text-xl ${t.heading}`}>{room.name}</p>
+          <p className={`break-words text-[10px] leading-snug sm:truncate sm:text-xs lg:text-sm ${t.muted}`}>
             {room.type_label}
             {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
           </p>
         </div>
-        <p className={`mt-auto flex items-center gap-1.5 truncate text-xs ${guest ? '' : t.muted}`}>
-          {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
-            : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
-            : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
-            : 'Ready for the next guest'}
-          {guest && bookingHasNotes(guest) && (
-            <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
+        <div className={`mt-auto space-y-0.5 text-[10px] leading-snug sm:text-xs ${guest ? '' : t.muted}`}>
+          <p className="flex items-center gap-1 sm:gap-1.5">
+            {occ ? (dayRest
+                ? <Hourglass className="size-2.5 shrink-0 text-violet-500 sm:size-3" />
+                : <Lock className="size-2.5 shrink-0 text-rose-500 sm:size-3" />)
+              : next ? <Bookmark className="size-2.5 shrink-0 text-amber-500 sm:size-3" />
+              : room.status !== 'active' ? <Wrench className="size-2.5 shrink-0 sm:size-3" />
+              : <BedDouble className="size-2.5 shrink-0 sm:size-3" />}
+            <span className="min-w-0 break-words sm:truncate">
+              {occ ? occ.guest_name
+                : next ? next.guest_name
+                : room.status !== 'active' ? (room.status_reason || room.status_label)
+                : 'Ready for the next guest'}
+            </span>
+            {guest && bookingHasNotes(guest) && (
+              <Star className="size-3 shrink-0 fill-amber-400 text-amber-400 sm:size-3.5" aria-label="Has desk notes" role="img" />
+            )}
+          </p>
+          {occ && (
+            <p className={`flex items-center gap-1 sm:gap-1.5 ${t.muted}`}>
+              <Timer className="size-2.5 shrink-0 sm:size-3" /> out {outAt(occ.end)}
+            </p>
           )}
-        </p>
+        </div>
         {guest && <RoomBalance b={guest} />}
       </Link>
     </motion.div>
@@ -612,16 +627,16 @@ function RoomTile({ t, me, basePath, room, occ, next, state, now, i }: {
 function RoomBalance({ b }: { b: Booking }) {
   const bal = Number(b.balance)
   return bal > 0 ? (
-    <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-700 ring-1 ring-inset ring-amber-500/40 dark:text-amber-300">
-      <Wallet className="size-3.5 shrink-0" />Bal {formatMoney(bal)}
+    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-amber-700 ring-1 ring-inset ring-amber-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-amber-300">
+      <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Bal {formatMoney(bal)}</span>
     </span>
   ) : bal < 0 ? (
-    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-300">
-      <Wallet className="size-3 shrink-0" />Excess {formatMoney(-bal)}
+    <span className="flex max-w-full items-start gap-1 text-[10px] font-semibold leading-snug text-blue-600 sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-blue-300">
+      <Wallet className="mt-px size-2.5 shrink-0 sm:mt-0 sm:size-3" /><span className="min-w-0 break-words">Excess {formatMoney(-bal)}</span>
     </span>
   ) : (
-    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-      <BadgeCheck className="size-3 shrink-0" />Settled
+    <span className="flex max-w-full items-start gap-1 text-[10px] font-semibold leading-snug text-emerald-600 sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-emerald-300">
+      <BadgeCheck className="mt-px size-2.5 shrink-0 sm:mt-0 sm:size-3" /><span className="min-w-0 break-words">Settled</span>
     </span>
   )
 }
@@ -864,7 +879,9 @@ export default function RolePage() {
       )
   else if (recep?.slug === 'clients') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/clients`} />
   else if (recep?.slug === 'referrals') content = <ReferralsPage item={active} t={workspace.theme} me={user} />
-  else if (mgr?.slug === 'guest-history') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/guest-history`} />
+  /** Guest history is chain-wide — every client in the system, whichever
+   *  branch they booked or are staying at. */
+  else if (mgr?.slug === 'guest-history') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/guest-history`} system />
   else if (recep?.slug === 'tickets' || mgr?.slug === 'tickets')
     content = <TicketsPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
   else if (recep?.slug === 'room-availability') content = <RoomAvailabilityPage item={active} t={workspace.theme} me={user} />

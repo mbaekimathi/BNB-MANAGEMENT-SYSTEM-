@@ -1,7 +1,7 @@
 import { AlertTriangle, CalendarCheck, HandCoins, ReceiptText, Undo2, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, type Booking } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
@@ -85,13 +85,15 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, profile } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
-    const rows = rowsOf(bookings.data ?? [], inRange)
+    /** Channels switched off in branch settings drop out — their rows and
+     *  rollup buckets vanish; the legacy 'deposit' bucket always shows. */
+    const rows = rowsOf(bookings.data ?? [], inRange).filter((r) => methodOn(profile, r.methodKey))
     /** Rollup per channel — cash/M-Pesa/… plus the legacy deposit bucket. */
     const byMethod = new Map<string, { method: string; key: string; n: number; total: number }>()
     for (const r of rows) {

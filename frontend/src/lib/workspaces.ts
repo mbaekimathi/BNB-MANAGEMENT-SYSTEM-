@@ -8,6 +8,7 @@ import {
   Bell,
   BookOpen,
   Boxes,
+  Brush,
   Building2,
   CalendarCheck,
   CalendarDays,
@@ -19,6 +20,7 @@ import {
   Contact,
   CreditCard,
   FileBarChart,
+  FileSpreadsheet,
   Gift,
   Hourglass,
   LayoutDashboard,
@@ -244,7 +246,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
         slug: 'room-management', label: 'Room management', short: 'Rooms', icon: BedDouble, description: 'Every room across all branches — register, edit, suspend or remove them.',
         children: [
           { slug: '', label: 'All rooms', short: 'Rooms', icon: BedDouble, description: 'Every room across all branches — register, edit, suspend or remove them.' },
-          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work logged on rooms across all branches — cleaning, repairs, setups — the rooms it affected and what it cost.' },
+          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work logged on rooms across all branches — cleaning, repairs, setups — the rooms it affected and what it cost.', register: 'Register activity' },
         ],
       },
       {
@@ -631,7 +633,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
         children: [
           { slug: '', label: 'Rooms', short: 'Rooms', icon: BedDouble, description: 'Room status, prices and maintenance.' },
           { slug: 'register', label: 'Register room', short: 'Register', icon: Plus, description: 'Add a new room to your branch.' },
-          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work done on rooms — cleaning, repairs, setups — the rooms it affected and what it cost.' },
+          { slug: 'activities', label: 'Room activities', short: 'Activities', icon: Sparkles, description: 'Work done on rooms — cleaning, repairs, setups — the rooms it affected and what it cost.', register: 'Register activity' },
         ],
       },
       {
@@ -659,12 +661,12 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
-        slug: 'guest-history', label: 'Guest history', short: 'History', icon: UserCircle, description: 'Guest history and feedback.',
+        slug: 'guest-history', label: 'Guest history', short: 'History', icon: UserCircle, description: 'Every client in the system — in house or not.',
         children: [
-          { slug: '', label: 'All clients', short: 'Clients', icon: UserCircle, description: 'Every client who booked at this branch.' },
-          { slug: 'reservations', label: 'Reservations', short: 'Reserved', icon: CalendarCheck, description: 'Clients with upcoming reservations.' },
-          { slug: 'in-house', label: 'In house', short: 'In house', icon: BedDouble, description: 'Clients checked in right now.' },
-          { slug: 'day-rest', label: 'Day rest', short: 'Day rest', icon: Hourglass, description: 'Clients who booked day rests.' },
+          { slug: '', label: 'All clients', short: 'Clients', icon: UserCircle, description: 'Every client in the system — in house or not, at any branch.' },
+          { slug: 'reservations', label: 'Reservations', short: 'Reserved', icon: CalendarCheck, description: 'Clients with upcoming reservations at any branch.' },
+          { slug: 'in-house', label: 'In house', short: 'In house', icon: BedDouble, description: 'Clients checked in right now, at any branch.' },
+          { slug: 'day-rest', label: 'Day rest', short: 'Day rest', icon: Hourglass, description: 'Clients who booked day rests at any branch.' },
         ],
       },
       {
@@ -698,6 +700,7 @@ export const WORKSPACES: Record<Role, Workspace> = {
           { slug: 'payments', label: 'Branch payments', short: 'Payments', icon: CreditCard, description: 'Accepted payment methods and provider API keys.' },
           { slug: 'communications', label: 'Branch communications', short: 'Comms', icon: MessageSquare, description: 'Message drafts, their triggers and channel API keys.' },
           { slug: 'time', label: 'Branch time', short: 'Hours', icon: Clock, description: 'Opening hours and guest check-in / check-out times.' },
+          { slug: 'sheets', label: 'Google Sheets', short: 'Sheets', icon: FileSpreadsheet, description: 'Mirror bookings, clients and money into the branch\'s Google Sheet.' },
         ],
       },
     ],
@@ -863,6 +866,75 @@ export const WORKSPACES: Record<Role, Workspace> = {
         slug: 'checklist', label: 'Checklists', short: 'Checks', icon: ClipboardCheck, description: 'Step-by-step room and safety checks.',
         children: [
           { slug: '', label: 'Checklists', short: 'Checks', icon: ClipboardCheck, description: 'Step-by-step room and safety checks.' },
+        ],
+      },
+    ],
+  },
+
+  branch_housekeeping: {
+    theme: {
+      name: 'Fresh Linen',
+      root: 'bg-[#f4faf9] text-slate-700 dark:bg-[#081412] dark:text-teal-50',
+      glowA: 'bg-[radial-gradient(circle,rgba(45,212,191,0.18),transparent_60%)] dark:bg-[radial-gradient(circle,rgba(45,212,191,0.14),transparent_60%)]',
+      glowB: 'bg-[radial-gradient(circle,rgba(56,189,248,0.12),transparent_60%)] dark:bg-[radial-gradient(circle,rgba(56,189,248,0.10),transparent_60%)]',
+      radius: 'rounded-2xl',
+      heading: 'font-display font-semibold text-teal-950 dark:text-white',
+      muted: 'text-slate-500 dark:text-teal-100/55',
+      accentText: 'text-teal-600 dark:text-teal-300',
+      sidebar: 'border-r border-teal-200/60 bg-white/80 backdrop-blur-xl dark:border-teal-400/10 dark:bg-[#0c1917]',
+      sidebarFrame: 'md:inset-y-0 md:left-0',
+      contentOffset: 'md:pl-20 lg:pl-64',
+      brandMark: 'bg-gradient-to-br from-teal-400 to-cyan-600 text-white shadow-lg shadow-teal-500/30',
+      brandText: 'font-display text-teal-950 dark:text-white',
+      brandSub: 'text-teal-600/80 dark:text-teal-300/80',
+      navIdle: 'text-slate-500 hover:bg-teal-50 hover:text-teal-900 dark:text-teal-100/60 dark:hover:bg-white/[0.06] dark:hover:text-white',
+      navActive: 'bg-teal-500 font-semibold text-white shadow-md shadow-teal-500/25 dark:bg-teal-400 dark:text-teal-950 dark:shadow-lg dark:shadow-teal-500/30',
+      sidebarMuted: 'text-slate-400 dark:text-teal-100/45',
+      sidebarDivider: 'border-teal-200/70 dark:border-teal-400/15',
+      header: 'border-b border-teal-200/60 bg-[#f4faf9]/80 backdrop-blur-xl dark:border-teal-400/10 dark:bg-[#081412]/85',
+      iconButton: 'text-slate-500 hover:bg-teal-500/10 hover:text-teal-800 dark:text-teal-100/70 dark:hover:bg-teal-400/10 dark:hover:text-white',
+      footer: 'border-t border-teal-200/60 text-slate-400 dark:border-teal-400/10 dark:text-teal-100/40',
+      bottomNav: 'border-t border-teal-200/60 bg-white/95 backdrop-blur-xl dark:border-teal-400/15 dark:bg-[#0c1917]/95',
+      bottomActive: 'text-teal-600 dark:text-teal-300',
+      bottomIdle: 'text-slate-400 dark:text-teal-100/45',
+      card: 'border border-teal-200/60 bg-white shadow-sm dark:border-teal-400/10 dark:bg-[#101d1b] dark:shadow-none',
+      cardHover: 'hover:border-teal-400/50 hover:shadow-md dark:hover:border-teal-400/40 dark:hover:bg-[#122421] dark:hover:shadow-none',
+      iconBox: 'bg-teal-500/10 text-teal-600 dark:bg-teal-400/10 dark:text-teal-300',
+      badge: 'bg-teal-600 font-semibold text-white dark:bg-teal-400 dark:text-teal-950',
+      chip: 'border border-teal-200/70 text-slate-600 dark:border-teal-400/15 dark:text-teal-100/80',
+      ring: 'ring-teal-500/50 dark:ring-teal-400/60',
+    },
+    nav: [
+      { ...overview('Your rooms and cleaning jobs for today.'), label: 'My day', short: 'Today' },
+      clockInOut,
+      {
+        slug: 'tasks', label: 'My tasks', short: 'Tasks', icon: ListChecks, description: 'Cleaning jobs assigned to you today.',
+        children: [
+          { slug: '', label: 'My tasks', short: 'Tasks', icon: ListChecks, description: 'Cleaning jobs assigned to you today.' },
+        ],
+      },
+      {
+        slug: 'rooms-to-clean', label: 'Rooms to clean', short: 'Rooms', icon: Brush, description: 'Rooms waiting for a clean and their priority.',
+        children: [
+          { slug: '', label: 'Rooms to clean', short: 'Rooms', icon: Brush, description: 'Rooms waiting for a clean and their priority.' },
+        ],
+      },
+      {
+        slug: 'cleaning-log', label: 'Cleaning log', short: 'Log', icon: ClipboardList, description: 'Log finished cleans and what each room needed.',
+        children: [
+          { slug: '', label: 'Cleaning log', short: 'Log', icon: ClipboardList, description: 'Log finished cleans and what each room needed.' },
+        ],
+      },
+      {
+        slug: 'schedule', label: 'My schedule', short: 'Schedule', icon: CalendarDays, description: 'Your shifts for the week.',
+        children: [
+          { slug: '', label: 'My schedule', short: 'Schedule', icon: CalendarDays, description: 'Your shifts for the week.' },
+        ],
+      },
+      {
+        slug: 'report-issue', label: 'Report an issue', short: 'Issues', icon: LifeBuoy, description: 'Report damage, lost property or ask for supplies.',
+        children: [
+          { slug: '', label: 'Report issue', short: 'Issues', icon: LifeBuoy, description: 'Report damage, lost property or ask for supplies.' },
         ],
       },
     ],

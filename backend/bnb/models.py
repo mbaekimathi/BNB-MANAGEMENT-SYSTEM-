@@ -148,6 +148,20 @@ class BranchSettings(models.Model):
     # Appearance — the workspace theme picked for each staff role.
     role_themes = models.JSONField("theme per role", default=dict, blank=True)
 
+    # Google Sheets sync — a live copy of the branch's register pushed to the
+    # branch's own spreadsheet through a Google Apps Script web app. `sheet_url`
+    # is the spreadsheet's link (or bare ID) the script writes to;
+    # `sheet_webapp_url` is the deployed web app the system POSTs snapshots to,
+    # authenticated by the shared `sheet_token`.
+    sheet_sync_enabled = models.BooleanField("sync this branch to Google Sheets", default=False)
+    sheet_url = models.CharField("Google Sheet link or ID", max_length=255, blank=True)
+    sheet_webapp_url = models.CharField("Apps Script web app URL", max_length=255, blank=True)
+    sheet_token = models.CharField("sheet sync secret", max_length=64, blank=True)
+    sheet_dirty = models.BooleanField("data changed since the last sheet push", default=False)
+    sheet_dirty_at = models.DateTimeField("oldest unsynced change", null=True, blank=True)
+    sheet_last_synced_at = models.DateTimeField("last successful sheet push", null=True, blank=True)
+    sheet_last_error = models.CharField("last sheet sync error", max_length=255, blank=True)
+
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
@@ -1105,6 +1119,55 @@ class ClientSuspension(models.Model):
         return f"{self.key} · {self.branch.name}"
 
 
+class ClientClearRequest(models.Model):
+    """A desk request to reset a client — an admin's approval erases every
+    booking and transaction under their rollup key at the branch. The guest's
+    details live on here as a snapshot, so a cleared client still lists in
+    the directory with an empty history instead of vanishing."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending approval"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="client_clear_requests")
+    key = models.CharField("client rollup key", max_length=180, db_index=True)
+    # The details the client keeps — snapshotted at request time; the wipe
+    # removes the bookings these fields came from.
+    guest_name = models.CharField(max_length=120)
+    guest_phone = models.CharField(max_length=20, blank=True)
+    guest_email = models.EmailField(blank=True)
+    guest_id_type = models.CharField("ID document type", max_length=20, choices=Booking.IdType.choices, blank=True)
+    guest_id_number = models.CharField("ID / passport number", max_length=40, blank=True)
+    guest_nationality = models.CharField(max_length=60, blank=True)
+    guest_notes = models.TextField(blank=True)
+    reason = models.TextField("why the desk wants the history cleared")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="client_clear_requests",
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="client_clear_decisions",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    cleared_at = models.DateTimeField("when the wipe actually ran", null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["branch", "key"], condition=models.Q(status="pending"),
+                name="one_pending_client_clear",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.guest_name} · {self.branch.name} ({self.get_status_display()})"
+
+
 def package_image_path(instance, filename):
     return f"package_images/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
 
@@ -1319,6 +1382,13 @@ class TillSession(models.Model):
         related_name="till_sessions_closed",
     )
     closed_at = models.DateTimeField(null=True, blank=True)
+    # A colleague waiting on the till asked the holder to close — the holder's
+    # gate flags it until they dismiss it or close the session.
+    close_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="till_close_requests",
+    )
+    close_requested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-opened_at"]

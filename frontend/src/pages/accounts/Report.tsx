@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, type PaymentMethod } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
@@ -18,7 +18,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, profile } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -123,7 +123,18 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totOther = report.rows.reduce((s, r) => s + r.other, 0)
-  const totCollected = totCash + totMpesa + totVisa + totOther
+  /** Channel columns — a money channel switched off in branch settings drops
+   *  out of the ledger; 'other' bundles the rest and always shows. */
+  const chans = ([
+    { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash, icon: Banknote, in: report.cashIn, hint: '' },
+    { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa, icon: Smartphone, in: report.mpesaIn, hint: `till ${formatMoney(mpesaNow)}` },
+    { key: 'visa' as const, label: 'Visa', hue: CH_HUE.visa, icon: CreditCard, in: report.visaIn, hint: `card ${formatMoney(cardNow)}` },
+  ]).filter((c) => methodOn(profile, c.key))
+  const totCh = { cash: totCash, mpesa: totMpesa, visa: totVisa }
+  /** A row's collected total counts only the channels on show plus 'other' —
+   *  the same money the visible columns add up to. */
+  const rowCollected = (r: (typeof report.rows)[number]) => sum([...chans.map((c) => r[c.key]), r.other])
+  const totCollected = sum(report.rows.map(rowCollected))
   const totUsed = sum(report.rows.map((r) => r.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
@@ -136,41 +147,47 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`Branch report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
     lines.push('ROOM & GUEST LEDGER')
-    lines.push('No,Room type,Room,Guest,Phone,Arrival,Departure,Receipt#,Cash,M-Pesa,Visa,Other,Commission voucher,Credit vouchers,Advance used')
+    lines.push(['No', 'Room type', 'Room', 'Guest', 'Phone', 'Arrival', 'Departure', 'Receipt#', ...chans.map((c) => c.label), 'Other', 'Commission voucher', 'Credit vouchers', 'Advance used'].map(esc).join(','))
     report.rows.forEach((r, i) => {
       const room = r.b.room != null ? roomById.get(r.b.room) : undefined
       lines.push([
         i + 1, room?.type_label ?? '', r.b.room_name ?? '', r.b.guest_name, r.b.guest_phone, r.b.start, r.b.end,
-        r.receipts, r.cash.toFixed(2), r.mpesa.toFixed(2), r.visa.toFixed(2), r.other.toFixed(2),
+        r.receipts, ...chans.map((c) => r[c.key].toFixed(2)), r.other.toFixed(2),
         r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '',
         (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`).join(' '),
         r.used.toFixed(2),
       ].map(esc).join(','))
     })
-    if (report.shopTotal) lines.push(['', '', 'Mini shop', `${report.shop.length} sales`, '', '', '', '', '', '', '', '', `billed ${report.shopTotal.toFixed(2)}`, ''].map(esc).join(','))
-    lines.push(['Total', '', '', '', '', '', '', '', totCash.toFixed(2), totMpesa.toFixed(2), totVisa.toFixed(2), totOther.toFixed(2), '', '', totUsed.toFixed(2)].map(esc).join(','))
+    if (report.shopTotal) lines.push(['', '', 'Mini shop', `${report.shop.length} sales`, '', '', '', '', ...chans.map(() => ''), '', '', `billed ${report.shopTotal.toFixed(2)}`, ''].map(esc).join(','))
+    lines.push(['Total', '', '', '', '', '', '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totOther.toFixed(2), '', '', totUsed.toFixed(2)].map(esc).join(','))
     lines.push('')
-    lines.push('M-PESA SUMMARY')
-    lines.push(`Previous balance (before shift),${report.prevMpesa.toFixed(2)}`)
-    lines.push(`Current balance (end of shift),${mpesaNow.toFixed(2)}`)
-    lines.push(`Difference (float claimable),${mpesaDiff.toFixed(2)}`)
-    lines.push(`Total M-Pesa (real sales),${report.mpesaIn.toFixed(2)}`)
-    lines.push('')
-    lines.push('CASH SUMMARY')
-    lines.push(`Total cash collected,${report.cashIn.toFixed(2)}`)
-    lines.push(`Gift vouchers redeemed (commission),${report.gifts.length},${report.giftTotal.toFixed(2)}`)
-    lines.push(`Commission payouts paid,${report.commPaid.toFixed(2)}`)
-    lines.push(`PCV (total amount paid for),${paidOut.toFixed(2)}`)
-    lines.push(`Cash - commission - PCV,${netCash.toFixed(2)}`)
-    lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
-    lines.push(`Actual money (banked amount),${report.counted.toFixed(2)}`)
-    lines.push(`Credits in my shift,${report.creditTotal.toFixed(2)}`)
-    lines.push(`Advance utilised in my shift,${totUsed.toFixed(2)}`)
-    lines.push('')
-    lines.push('VISA SUMMARY')
-    lines.push(`Total Visa collected,${report.visaIn.toFixed(2)}`)
-    lines.push(`Card balance (end of shift),${cardNow.toFixed(2)}`)
-    lines.push('')
+    if (methodOn(profile, 'mpesa')) {
+      lines.push('M-PESA SUMMARY')
+      lines.push(`Previous balance (before shift),${report.prevMpesa.toFixed(2)}`)
+      lines.push(`Current balance (end of shift),${mpesaNow.toFixed(2)}`)
+      lines.push(`Difference (float claimable),${mpesaDiff.toFixed(2)}`)
+      lines.push(`Total M-Pesa (real sales),${report.mpesaIn.toFixed(2)}`)
+      lines.push('')
+    }
+    if (methodOn(profile, 'cash')) {
+      lines.push('CASH SUMMARY')
+      lines.push(`Total cash collected,${report.cashIn.toFixed(2)}`)
+      lines.push(`Gift vouchers redeemed (commission),${report.gifts.length},${report.giftTotal.toFixed(2)}`)
+      lines.push(`Commission payouts paid,${report.commPaid.toFixed(2)}`)
+      lines.push(`PCV (total amount paid for),${paidOut.toFixed(2)}`)
+      lines.push(`Cash - commission - PCV,${netCash.toFixed(2)}`)
+      lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
+      lines.push(`Actual money (banked amount),${report.counted.toFixed(2)}`)
+      lines.push(`Credits in my shift,${report.creditTotal.toFixed(2)}`)
+      lines.push(`Advance utilised in my shift,${totUsed.toFixed(2)}`)
+      lines.push('')
+    }
+    if (methodOn(profile, 'visa')) {
+      lines.push('VISA SUMMARY')
+      lines.push(`Total Visa collected,${report.visaIn.toFixed(2)}`)
+      lines.push(`Card balance (end of shift),${cardNow.toFixed(2)}`)
+      lines.push('')
+    }
     lines.push('EXPENSES')
     lines.push('Date,Category,Expense,Supplier,Phone,Amount,Status')
     for (const e of report.exp)
@@ -195,12 +212,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       ) : (
         <>
           <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
-            <Stat t={t} i={0} icon={Banknote} label="Cash collected" value={formatMoney(report.cashIn)} />
-            <Stat t={t} i={1} icon={Smartphone} label="M-Pesa collected" value={formatMoney(report.mpesaIn)} hint={`till ${formatMoney(mpesaNow)}`} />
-            <Stat t={t} i={2} icon={CreditCard} label="Visa collected" value={formatMoney(report.visaIn)} hint={`card ${formatMoney(cardNow)}`} />
-            <Stat t={t} i={3} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
-            <Stat t={t} i={4} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint="referral payouts · within paid out" />
-            <Stat t={t} i={5} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
+            {chans.map((c, i) => (
+              <Stat key={c.key} t={t} i={i} icon={c.icon} label={`${c.label} collected`} value={formatMoney(c.in)} hint={c.hint || undefined} />
+            ))}
+            <Stat t={t} i={chans.length} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
+            <Stat t={t} i={chans.length + 1} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint="referral payouts · within paid out" />
+            <Stat t={t} i={chans.length + 2} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
           </StatGroup>
 
           <SheetFrame t={t}>
@@ -223,9 +240,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} ${t.muted}`}>Guest</th>
                       <th className={`${TH} ${t.muted}`}>Room</th>
                       <th className={`${TH} ${t.muted}`}>Stay</th>
-                      <th className={`${TH} text-right ${TXT[CH_HUE.cash]}`}>Cash</th>
-                      <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
-                      <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
+                      {chans.map((c) => (
+                        <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
+                      ))}
                       <th className={`${TH} text-right ${TXT[CH_HUE.other]}`}>Other</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
@@ -260,11 +277,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             <span className="block font-medium">{fmtDT(r.b.start)} → {fmtD(r.b.end)}</span>
                             <span className={`text-[10px] ${t.muted}`}>{r.b.nights} {r.b.nights === 1 ? 'night' : 'nights'}</span>
                           </td>
-                          <td className={`${TD} text-right`}>{money(r.cash, CH_HUE.cash)}</td>
-                          <td className={`${TD} text-right`}>{money(r.mpesa, CH_HUE.mpesa)}</td>
-                          <td className={`${TD} text-right`}>{money(r.visa, CH_HUE.visa)}</td>
+                          {chans.map((c) => (
+                            <td key={c.key} className={`${TD} text-right`}>{money(r[c.key], c.hue)}</td>
+                          ))}
                           <td className={`${TD} text-right`}>{money(r.other, CH_HUE.other)}</td>
-                          <td className={`${TD} text-right`}>{money(r.collected, 'emerald')}</td>
+                          <td className={`${TD} text-right`}>{money(rowCollected(r), 'emerald')}</td>
                           <td className={`${TD} text-right`}>{money(r.used, 'violet')}</td>
                           <td className={TD}>
                             {r.b.referral || r.b.vouchers?.length ? (
@@ -290,7 +307,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={9}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={6 + chans.length}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -304,9 +321,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(totCash)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(totMpesa)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(totVisa)}</td>
+                      {chans.map((c) => (
+                        <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{formatMoney(totCh[c.key])}</td>
+                      ))}
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.other]}`}>{formatMoney(totOther)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totCollected)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>

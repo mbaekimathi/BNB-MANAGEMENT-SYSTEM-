@@ -295,7 +295,7 @@ export function useReportRange(me: Employee, branch?: number) {
       : session?.start && session?.end
         ? `Shift ${session.start.slice(0, 5)}–${session.end.slice(0, 5)}`
         : ''
-  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel }
+  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, profile: p }
 }
 
 type RangeMode = 'day' | 'period' | 'month' | 'year'

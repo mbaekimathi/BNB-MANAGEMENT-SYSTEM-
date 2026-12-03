@@ -1,10 +1,10 @@
-import { Building2, Camera, Clock, CreditCard, Hash, KeyRound, MessageSquare, Palette, Trash2, type LucideIcon } from 'lucide-react'
+import { Building2, Camera, Clock, Copy, CreditCard, FileSpreadsheet, Hash, KeyRound, MessageSquare, Palette, RefreshCw, Trash2, type LucideIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { Button, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Textarea } from '../components/hr/ui'
 import { useAuth } from '../context/AuthContext'
 import { parseApiError, type FieldErrors, type Role } from '../lib/api'
-import { bnb, type BranchProfile, type BranchProfileEdit, type MessageChannel, type MessageDraft } from '../lib/bnb'
+import { bnb, type BranchProfile, type BranchProfileEdit, type MessageChannel, type MessageDraft, type SheetSyncStatus } from '../lib/bnb'
 import { useApi } from '../lib/hr'
 import { shrinkPhoto } from '../lib/image'
 import { BRANCH_ROLES, ROLE_LABELS } from '../lib/roles'
@@ -32,6 +32,8 @@ export default function BranchSettingsPage({ item, t }: { item: NavItem; t: Work
         <CommsPanel t={t} profile={data} onSaved={setData} />
       ) : item.slug === 'time' ? (
         <TimePanel t={t} profile={data} onSaved={setData} />
+      ) : item.slug === 'sheets' ? (
+        <SheetsPanel t={t} profile={data} onSaved={setData} />
       ) : (
         <DetailsPanel t={t} profile={data} onSaved={setData} />
       )}
@@ -179,21 +181,17 @@ function ThemePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSav
   )
 }
 
-/** The ways guests can pay — each method toggles on, with the details to pay to
- *  and the API keys used to bill through that provider. */
+/** The ways guests can pay — a method toggled off drops out of every payment
+ *  section and report across the app; toggling back on restores it. */
 function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSaved: (p: BranchProfile) => void }) {
   const p = usePanelSave(onSaved, 'Payment settings saved.')
   const [form, setForm] = useState({
-    mpesa_enabled: profile.mpesa_enabled, mpesa_till: profile.mpesa_till, mpesa_account: profile.mpesa_account,
-    mpesa_consumer_key: profile.mpesa_consumer_key, mpesa_consumer_secret: profile.mpesa_consumer_secret, mpesa_passkey: profile.mpesa_passkey,
+    mpesa_enabled: profile.mpesa_enabled,
     cash_enabled: profile.cash_enabled,
-    card_enabled: profile.card_enabled, card_api_key: profile.card_api_key, card_api_secret: profile.card_api_secret,
-    bank_enabled: profile.bank_enabled, bank_name: profile.bank_name,
-    bank_account_name: profile.bank_account_name, bank_account_number: profile.bank_account_number,
+    card_enabled: profile.card_enabled,
+    bank_enabled: profile.bank_enabled,
   })
   const on = (k: keyof typeof form) => (v: boolean) => setForm((f) => ({ ...f, [k]: v }))
-  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
-  const keyProps = { type: 'password', autoComplete: 'off' } as const
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -206,44 +204,12 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
   return (
     <Panel t={t}>
       <form onSubmit={submit} className="space-y-5">
-        <SectionTitle t={t} icon={CreditCard} title="Branch payments" text="Which payment methods the front desk accepts, where the money goes and the API keys that bill them." />
-        <div className="space-y-4">
+        <SectionTitle t={t} icon={CreditCard} title="Branch payments" text="Which payment methods the front desk accepts — a method switched off disappears from payment sections and reports." />
+        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
           <Toggle t={t} on={form.mpesa_enabled} onChange={on('mpesa_enabled')} label="M-Pesa" hint="Till or paybill mobile payments." />
-          {form.mpesa_enabled && (
-            <>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Input t={t} label="Till / paybill number" value={form.mpesa_till} onChange={set('mpesa_till')} error={p.errors.mpesa_till} placeholder="e.g. 516600" />
-                <Input t={t} label="Paybill account reference" value={form.mpesa_account} onChange={set('mpesa_account')} error={p.errors.mpesa_account} placeholder="Optional" />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <Input t={t} label="Consumer key" value={form.mpesa_consumer_key} onChange={set('mpesa_consumer_key')} error={p.errors.mpesa_consumer_key} {...keyProps} />
-                <Input t={t} label="Consumer secret" value={form.mpesa_consumer_secret} onChange={set('mpesa_consumer_secret')} error={p.errors.mpesa_consumer_secret} {...keyProps} />
-                <Input t={t} label="Passkey" value={form.mpesa_passkey} onChange={set('mpesa_passkey')} error={p.errors.mpesa_passkey} {...keyProps} />
-              </div>
-            </>
-          )}
-        </div>
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
-            <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
-            <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
-          </div>
-          {form.card_enabled && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input t={t} label="Card processor API key" value={form.card_api_key} onChange={set('card_api_key')} error={p.errors.card_api_key} {...keyProps} />
-              <Input t={t} label="Card processor API secret" value={form.card_api_secret} onChange={set('card_api_secret')} error={p.errors.card_api_secret} {...keyProps} />
-            </div>
-          )}
-        </div>
-        <div className="space-y-4">
+          <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
+          <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
           <Toggle t={t} on={form.bank_enabled} onChange={on('bank_enabled')} label="Bank transfer" hint="Direct deposits to the branch account." />
-          {form.bank_enabled && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Input t={t} label="Bank name" value={form.bank_name} onChange={set('bank_name')} error={p.errors.bank_name} placeholder="e.g. KCB" />
-              <Input t={t} label="Account name" value={form.bank_account_name} onChange={set('bank_account_name')} error={p.errors.bank_account_name} />
-              <Input t={t} label="Account number" value={form.bank_account_number} onChange={set('bank_account_number')} error={p.errors.bank_account_number} />
-            </div>
-          )}
         </div>
         <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save payments" />
       </form>
@@ -462,6 +428,95 @@ function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSave
           {p.errors.reports_by_session && <p className="text-xs text-rose-500">{p.errors.reports_by_session}</p>}
         </section>
         <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save times" />
+      </form>
+    </Panel>
+  )
+}
+
+/** The branch's live Google Sheet — bookings, clients and money pushed
+ *  through the branch's own Apps Script web app (integrations/google-sheets
+ *  has the script and the full setup steps). */
+function SheetsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSaved: (p: BranchProfile) => void }) {
+  const p = usePanelSave(onSaved, 'Sheet sync settings saved.')
+  const [form, setForm] = useState({
+    sheet_sync_enabled: profile.sheet_sync_enabled,
+    sheet_url: profile.sheet_url,
+    sheet_webapp_url: profile.sheet_webapp_url,
+  })
+  const [status, setStatus] = useState<SheetSyncStatus | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    const changes: BranchProfileEdit = {}
+    for (const k of Object.keys(form) as (keyof typeof form)[]) if (form[k] !== profile[k]) (changes as Record<string, unknown>)[k] = form[k]
+    if (!Object.keys(changes).length) return p.setFlash({ text: 'Nothing changed.', bad: false })
+    await p.save(changes)
+  }
+
+  async function syncNow() {
+    setSyncing(true)
+    try {
+      const result = await bnb.syncMyBranchSheet()
+      setStatus(result)
+      p.setFlash({ text: result.ok ? 'Sheet updated — every tab was rewritten.' : result.last_error || 'The push failed.', bad: !result.ok })
+    } catch (err) {
+      p.setFlash({ text: parseApiError(err).message, bad: true })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function copyToken() {
+    try {
+      await navigator.clipboard.writeText(profile.sheet_token)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      p.setFlash({ text: 'Copy failed — select the token and copy it by hand.', bad: true })
+    }
+  }
+
+  const synced = status?.last_synced_at ?? profile.sheet_last_synced_at
+  const lastError = status?.last_error ?? profile.sheet_last_error
+  const dirty = status?.dirty ?? profile.sheet_dirty
+  const ready = profile.sheet_sync_enabled && Boolean(profile.sheet_webapp_url)
+
+  return (
+    <Panel t={t}>
+      <form onSubmit={submit} className="space-y-5">
+        <SectionTitle t={t} icon={FileSpreadsheet} title="Google Sheets" text="Keep a live copy of this branch's register — bookings, guests, clients and money — in its own Google Sheet." />
+        <Toggle t={t} on={form.sheet_sync_enabled} onChange={(v) => setForm((f) => ({ ...f, sheet_sync_enabled: v }))} label="Sync this branch" hint="Every save queues a push; the sheet refreshes within about a minute." />
+        {form.sheet_sync_enabled && (
+          <>
+            <Input t={t} label="Web app URL" value={form.sheet_webapp_url} onChange={set('sheet_webapp_url')} error={p.errors.sheet_webapp_url} placeholder="https://script.google.com/macros/s/…/exec" required />
+            <Input t={t} label="Google Sheet link" value={form.sheet_url} onChange={set('sheet_url')} error={p.errors.sheet_url} placeholder="https://docs.google.com/spreadsheets/d/…" />
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] ${t.chip}`}>
+                Sync token: <code className="font-mono">{profile.sheet_token || '—'}</code>
+              </span>
+              <Button t={t} variant="ghost" onClick={() => void copyToken()}><Copy className="size-3.5" />{copied ? 'Copied' : 'Copy token'}</Button>
+            </div>
+            <ol className={`list-decimal space-y-1 pl-5 text-[11px] ${t.muted}`}>
+              <li>Create a Google Sheet for this branch, then Extensions → Apps Script.</li>
+              <li>Paste the script from <code className="font-mono">integrations/google-sheets/Code.gs</code> and set <code className="font-mono">BRANCH_TOKEN</code> to the token above.</li>
+              <li>Deploy → New deployment → Web app → Execute as: Me → access: Anyone → copy the /exec URL here.</li>
+            </ol>
+            <div className={`flex flex-wrap items-center gap-3 border-t pt-4 text-[11px] ${t.sidebarDivider}`}>
+              <Button t={t} variant="ghost" onClick={() => void syncNow()} disabled={!ready || syncing}>
+                <RefreshCw className={`size-3.5 ${syncing ? 'animate-spin' : ''}`} />{syncing ? 'Syncing…' : 'Sync now'}
+              </Button>
+              <span className={t.muted}>
+                {synced ? `Last synced ${new Date(synced).toLocaleString()}` : 'Never synced yet'}
+                {dirty ? ' · changes queued' : ''}
+              </span>
+              {lastError && <span className="text-rose-500">{lastError}</span>}
+            </div>
+          </>
+        )}
+        <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save sync settings" />
       </form>
     </Panel>
   )

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
-  CalendarMinus, CalendarPlus, Check, ChevronDown, Contact, Ellipsis, Equal, Globe, IdCard,
+  CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, IdCard,
   LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
   type LucideIcon,
@@ -15,7 +15,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, stayLength,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, enabledMethods, stayLength, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
   type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentMethod, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
@@ -39,6 +39,37 @@ const localDT = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6000
 const initials = (name: string) => name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
 
 const idLabel = (t: GuestIdType | '') => GUEST_ID_TYPES.find((x) => x.value === t)?.label ?? 'ID'
+
+/** The row's status pills — in-house house name, money flags, holds. */
+function ClientPills({ c, system }: { c: ClientRow; system?: boolean }) {
+  if (!(c.in_house || c.stays > 1 || c.suspended || c.has_credit || Number(c.credit) > 0 || c.cleared || c.clear_pending)) return null
+  return (
+    <p className="flex flex-wrap gap-1">
+      {c.in_house && <Pill tone="blue">In house{system && c.in_house_at ? ` · ${c.in_house_at}` : ''}</Pill>}
+      {c.has_credit && <Pill tone="amber">Credit</Pill>}
+      {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
+      {c.suspended && <Pill tone="red">Suspended</Pill>}
+      {c.cleared && <Pill tone="slate">History cleared</Pill>}
+      {c.clear_pending && <Pill tone="amber">Clear pending</Pill>}
+      {!c.in_house && c.stays > 1 && <Pill tone="green">Repeat</Pill>}
+    </p>
+  )
+}
+
+/** Per-branch stay tally chips — a branch-allocated viewer only ever sees
+ *  their own house's count. */
+function StaysChips({ t, c }: { t: WorkspaceTheme; c: ClientRow }) {
+  if (!c.stays_at.length) return <span className={t.muted}>—</span>
+  return (
+    <span className="flex flex-wrap gap-1">
+      {c.stays_at.map((x) => (
+        <span key={x.branch} className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${t.chip}`}>
+          <Building2 className="size-3 opacity-60" />{x.branch} <b className="tabular-nums">{x.stays}</b>
+        </span>
+      ))}
+    </span>
+  )
+}
 
 /** Balance display — amber while the guest still owes, blue flagging an
  *  overpayment's excess, 'Settled' only when the bill squares to zero. */
@@ -85,7 +116,7 @@ const RANGE_MODES: { value: RangeMode; label: string }[] = [
 
 const d0 = (iso: string) => new Date(`${iso}T00:00`).getTime()
 
-export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: WorkspaceTheme; me: Employee; base: string }) {
+export default function ClientsPage({ item, t, me, base, system }: { item: NavItem; t: WorkspaceTheme; me: Employee; base: string; /** List every client in the system (all branches), not just this house. */ system?: boolean }) {
   const rooms = useApi(bnb.rooms)
   const [q, setQ] = useState('')
   const [mode, setMode] = useState<RangeMode>('all')
@@ -128,9 +159,13 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
   }, [mode, day, from, to, month, year])
 
   /** The server returns clients already grouped + ranged — the table never
-   *  loads the booking ledger, whatever its size. */
-  const params = range ? { from: new Date(range[0]).toISOString(), to: new Date(range[1]).toISOString() } : {}
-  const { data, error, loading, reload } = useApi(() => bnb.clientRollup(params), [params.from, params.to])
+   *  loads the booking ledger, whatever its size. `system` widens the
+   *  directory to every branch — guest history is a chain-wide client list. */
+  const params = {
+    ...(range ? { from: new Date(range[0]).toISOString(), to: new Date(range[1]).toISOString() } : {}),
+    ...(system ? { scope: 'all' as const } : {}),
+  }
+  const { data, error, loading, reload } = useApi(() => bnb.clientRollup(params), [params.from, params.to, system])
 
   const clients = data?.clients ?? []
   const selected = clients.find((c) => c.key === selKey)
@@ -184,7 +219,7 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
             </div>
           </Panel>
         ) : (
-          <ClientPortal t={t} c={selected} base={base} charge={charge} th={th} rooms={rooms.data ?? []} me={me} onChanged={reload} />
+          <ClientPortal t={t} c={selected} base={base} charge={charge} th={th} rooms={rooms.data ?? []} me={me} system={system} onChanged={reload} />
         )}
       </div>
     )
@@ -286,70 +321,110 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
               }
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[40rem] table-fixed border-collapse">
-                <thead>
-                  <tr className={`border-b ${t.sidebarDivider}`}>
-                    <th className={`w-[30%] ${th}`}>Client</th>
-                    <th className={`w-[26%] ${th}`}>Contact</th>
-                    <th className={`w-[18%] ${th}`}>ID</th>
-                    <th className={`w-16 ${thc}`}>Visits</th>
-                    <th className={th}>Last visit</th>
-                    <th className={`w-10 ${th}`}><span className="sr-only">Open</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((c, i) => (
-                    <motion.tr
-                      key={c.key}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-                      onClick={() => nav(`${base}/${encodeURIComponent(c.key)}`)}
-                      className={`cursor-pointer border-b transition-colors last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] ${t.sidebarDivider}`}
-                    >
-                      <td className="max-w-0 px-3 py-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className={`grid size-9 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
-                            {initials(c.name)}
-                          </span>
-                          <div className="min-w-0">
-                            <Link
-                              to={`${base}/${encodeURIComponent(c.key)}`}
-                              onClick={(e) => e.stopPropagation()}
-                              className="block truncate text-sm font-semibold hover:underline"
-                            >
-                              {c.name}
-                            </Link>
-                            {(c.in_house || c.stays > 1 || c.suspended || c.has_credit || Number(c.credit) > 0) && (
-                              <p className="mt-1 flex flex-wrap gap-1">
-                                {c.in_house && <Pill tone="blue">In house</Pill>}
-                                {c.has_credit && <Pill tone="amber">Credit</Pill>}
-                                {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
-                                {c.suspended && <Pill tone="red">Suspended</Pill>}
-                                {!c.in_house && c.stays > 1 && <Pill tone="green">Repeat</Pill>}
-                              </p>
-                            )}
+            <>
+              {/* Small screens — each client is a tappable card; the table
+                  needs desktop width so it stays a `lg` feature. */}
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:hidden">
+                {list.map((c, i) => (
+                  <motion.button
+                    key={c.key}
+                    type="button"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
+                    onClick={() => nav(`${base}/${encodeURIComponent(c.key)}`)}
+                    className={`group flex items-start gap-3 p-3.5 text-left transition ${t.radius} ${t.card} ${t.cardHover}`}
+                  >
+                    <span className={`grid size-10 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
+                      {initials(c.name)}
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="truncate text-sm font-semibold">{c.name}</p>
+                        <ArrowUpRight className={`mt-0.5 size-4 shrink-0 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 ${t.muted}`} />
+                      </div>
+                      <ClientPills c={c} system={system} />
+                      <p className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] ${t.muted}`}>
+                        {c.phone && <span className="inline-flex items-center gap-1"><Phone className="size-3" />{c.phone}</span>}
+                        {c.email && <span className="inline-flex items-center gap-1 break-all"><Mail className="size-3" />{c.email}</span>}
+                        {c.id_number && <span className="inline-flex items-center gap-1"><IdCard className="size-3" />{c.id_number}</span>}
+                      </p>
+                      <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <StaysChips t={t} c={c} />
+                        <span className={`inline-flex items-center gap-1 text-[11px] ${t.muted}`}>
+                          <CalendarClock className="size-3" />{c.last_visit ? formatDate(c.last_visit) : 'No stays'}
+                        </span>
+                      </p>
+                    </div>
+                  </motion.button>
+                ))}
+              </div>
+
+              <div className="hidden overflow-x-auto lg:block">
+                <table className="w-full min-w-[46rem] table-fixed border-collapse">
+                  <thead>
+                    <tr className={`border-b bg-black/[0.02] dark:bg-white/[0.03] ${t.sidebarDivider}`}>
+                      <th className={`${system ? 'w-[23%]' : 'w-[27%]'} ${th}`}>Client</th>
+                      <th className={`${system ? 'w-[17%]' : 'w-[21%]'} ${th}`}>Contact</th>
+                      <th className={`${system ? 'w-[12%]' : 'w-[15%]'} ${th}`}>ID</th>
+                      {system && <th className={`w-[12%] ${th}`}>Branch</th>}
+                      <th className={`${system ? 'w-[16%]' : 'w-[18%]'} ${th}`}>Stays</th>
+                      <th className={`w-14 ${thc}`}>Visits</th>
+                      <th className={th}>Last visit</th>
+                      <th className={`w-10 ${th}`}><span className="sr-only">Open</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((c, i) => (
+                      <motion.tr
+                        key={c.key}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
+                        onClick={() => nav(`${base}/${encodeURIComponent(c.key)}`)}
+                        className={`cursor-pointer border-b transition-colors last:border-b-0 hover:bg-black/[0.03] dark:hover:bg-white/[0.03] ${t.sidebarDivider}`}
+                      >
+                        <td className="max-w-0 px-3 py-3">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className={`grid size-10 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
+                              {initials(c.name)}
+                            </span>
+                            <div className="min-w-0 space-y-1">
+                              <Link
+                                to={`${base}/${encodeURIComponent(c.key)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="block truncate text-sm font-semibold hover:underline"
+                              >
+                                {c.name}
+                              </Link>
+                              <ClientPills c={c} system={system} />
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 align-top text-xs">
-                        <p><Phone className="mr-1 inline size-3" />{c.phone || '—'}</p>
-                        {c.email && <p className={`mt-0.5 break-all ${t.muted}`}><Mail className="mr-1 inline size-3" />{c.email}</p>}
-                      </td>
-                      <td className={`px-3 py-3 align-top text-xs ${t.muted}`}>
-                        {c.id_number ? `${idLabel(c.id_type)} ${c.id_number}` : '—'}
-                      </td>
-                      <td className="px-3 py-3 align-top text-center">
-                        <span className="text-sm font-semibold tabular-nums">{c.visits}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 align-top text-xs font-medium">{formatDate(c.last_visit)}</td>
-                      <td className="px-3 py-3 align-top"><ArrowUpRight className={`size-4 ${t.muted}`} /></td>
-                    </motion.tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                        </td>
+                        <td className="px-3 py-3 align-top text-xs">
+                          <p><Phone className="mr-1 inline size-3" />{c.phone || '—'}</p>
+                          {c.email && <p className={`mt-0.5 break-all ${t.muted}`}><Mail className="mr-1 inline size-3" />{c.email}</p>}
+                        </td>
+                        <td className={`px-3 py-3 align-top text-xs ${t.muted}`}>
+                          {c.id_number ? `${idLabel(c.id_type)} ${c.id_number}` : '—'}
+                        </td>
+                        {system && (
+                          <td className={`px-3 py-3 align-top text-xs ${t.muted}`}>
+                            {c.branches.length ? c.branches.join(' · ') : '—'}
+                          </td>
+                        )}
+                        <td className="px-3 py-3 align-top"><StaysChips t={t} c={c} /></td>
+                        <td className="px-3 py-3 align-top text-center">
+                          <span className="text-sm font-semibold tabular-nums">{c.visits}</span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 align-top text-xs font-medium">{c.last_visit ? formatDate(c.last_visit) : '—'}</td>
+                        <td className="px-3 py-3 align-top"><ArrowUpRight className={`size-4 ${t.muted}`} /></td>
+                      </motion.tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </Panel>
       )}
@@ -360,8 +435,13 @@ export default function ClientsPage({ item, t, me, base }: { item: NavItem; t: W
 /** A client's portal: full profile, money ledger and every stay at this branch.
  *  The row comes from the rollup; the booking ledger loads only for this client.
  *  This is the only place a guest can be checked out — the boards link here. */
-function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; onChanged?: () => void }) {
-  const { data: bookings, loading, setData } = useApi(() => bnb.bookings({ client: c.key, limit: 500 }), [c.key])
+function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; /** Read the client's chain-wide stay history — other branches' stays render read-only. */ system?: boolean; onChanged?: () => void }) {
+  const { data: bookings, loading, setData } = useApi(
+    () => bnb.bookings({ client: c.key, limit: 500, ...(system ? { scope: 'all' as const } : {}) }),
+    [c.key, system],
+  )
+  /** A stay belonging to another branch — viewable, not actionable here. */
+  const foreign = (b: Booking) => !!system && b.branch !== me.branch
   const pkgs = useApi(bnb.packages)
   const [busy, setBusy] = useState(0)
   /** The stay open in the full edit sheet — dates, billing, payments, packages, referral. */
@@ -378,6 +458,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
   const [checkingOut, setCheckingOut] = useState<Booking | null>(null)
   const [editing, setEditing] = useState(false)
   const [suspending, setSuspending] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [acting, setActing] = useState(false)
   /** The contact/account block folds away behind a dropdown — the card's
    *  default view is just the identity head and the current stay. */
@@ -496,6 +577,12 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
   /** The room record behind the live stay — gives the type label and capacity. */
   const roomInfo = current?.room != null ? rooms.find((r) => r.id === current.room) : undefined
 
+  /** Profile edits and suspension fan out to this branch's bookings — a
+   *  client whose stays are all elsewhere is read-only here. */
+  const local = (bookings ?? []).some((b) => !foreign(b))
+  /** Stays this branch can act on — the top-right Actions menu picks among them. */
+  const actionable = (bookings ?? []).filter((b) => !foreign(b))
+
   /** Lift a suspension — the client can book again straight away. */
   async function reinstate() {
     setActing(true)
@@ -513,10 +600,26 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
 
   return (
     <>
-      <div>
+      <div className="flex items-center justify-between gap-3">
         <Link to={base} className={`inline-flex items-center gap-1.5 text-xs font-medium ${t.muted} hover:underline`}>
           <ArrowLeft className="size-3.5" /> All clients
         </Link>
+        {actionable.length > 0 && (
+          <PortalActions
+            t={t} bookings={actionable} busy={busy} credit={Number(c.credit)}
+            onEdit={setEditingStay}
+            onCheckin={setCheckingIn}
+            onConvert={setConverting}
+            onAllocate={setAllocating}
+            onMove={(b) => setMoving({ b })}
+            onAdd={setAdding}
+            onPay={(b) => setPaying({ b })}
+            onExtend={(b) => setPaying({ b, extend: true })}
+            onRedeem={redeem}
+            onCheckout={checkout}
+            onCancel={setCancelling}
+          />
+        )}
       </div>
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
@@ -539,7 +642,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                 <div className="min-w-0">
                   <h3 className={`truncate text-lg ${t.heading}`}>{current.room_name ?? 'Not allocated'}</h3>
                   <p className={`mt-0.5 text-xs ${t.muted}`}>
-                    {current.kind_label}{roomInfo ? ` · ${roomInfo.type_label}` : ''}{roomInfo ? ` · sleeps ${roomInfo.capacity}` : ''}
+                    {current.kind_label}{system && current.branch_name ? ` · ${current.branch_name}` : ''}{roomInfo ? ` · ${roomInfo.type_label}` : ''}{roomInfo ? ` · sleeps ${roomInfo.capacity}` : ''}
                   </p>
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     <Pill tone={STATUS_TONE[current.status]}>{current.status_label}</Pill>
@@ -571,13 +674,15 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                     <p className={t.muted}>Billed</p>
                     <p className="mt-0.5 flex items-center gap-1 text-base font-semibold tabular-nums">
                       {formatMoney(current.bill)}
-                      <button
-                        type="button" onClick={() => setBilling(current)}
-                        title="Edit the billing price" aria-label="Edit the billing price"
-                        className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
-                      >
-                        <Pencil className="size-3" />
-                      </button>
+                      {!foreign(current) && (
+                        <button
+                          type="button" onClick={() => setBilling(current)}
+                          title="Edit the billing price" aria-label="Edit the billing price"
+                          className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                        >
+                          <Pencil className="size-3" />
+                        </button>
+                      )}
                     </p>
                   </div>
                   <div className="text-xs">
@@ -592,25 +697,13 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {current.status === 'reserved' && (
+                  {foreign(current) ? (
+                    <Pill tone="slate"><Building2 className="mr-1 inline size-3" />Stay at {current.branch_name}</Pill>
+                  ) : current.status === 'reserved' ? (
                     <Button t={t} onClick={() => setCheckingIn(current)}>
                       <LogIn className="size-3.5" /> Check in
                     </Button>
-                  )}
-                  <StayActions
-                    t={t} b={current} busy={busy === current.id} credit={Number(c.credit)}
-                    onEdit={() => setEditingStay(current)}
-                    onCheckin={() => setCheckingIn(current)}
-                    onConvert={() => setConverting(current)}
-                    onAllocate={() => setAllocating(current)}
-                    onMove={() => setMoving({ b: current })}
-                    onAdd={() => setAdding(current)}
-                    onPay={() => setPaying({ b: current })}
-                    onExtend={() => setPaying({ b: current, extend: true })}
-                    onRedeem={() => void redeem(current)}
-                    onCheckout={() => void checkout(current)}
-                    onCancel={() => setCancelling(current)}
-                  />
+                  ) : null}
                 </div>
               </>
             ) : (
@@ -656,20 +749,25 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
                   className="relative overflow-hidden"
                 >
                   <ProfileMeta t={t} c={c} />
-                  <div className="relative mt-4 flex flex-wrap gap-2">
-                    <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
-                      <Pencil className="size-3.5" /> Edit details
-                    </Button>
-                    {c.suspended ? (
-                      <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
-                        <Check className="size-3.5" /> Reinstate account
+                  {local && (
+                    <div className="relative mt-4 flex flex-wrap gap-2">
+                      <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
+                        <Pencil className="size-3.5" /> Edit details
                       </Button>
-                    ) : (
-                      <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
-                        <Ban className="size-3.5" /> Suspend account
+                      {c.suspended ? (
+                        <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
+                          <Check className="size-3.5" /> Reinstate account
+                        </Button>
+                      ) : (
+                        <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
+                          <Ban className="size-3.5" /> Suspend account
+                        </Button>
+                      )}
+                      <Button t={t} variant="ghost" onClick={() => setClearing(true)} disabled={c.clear_pending}>
+                        <Eraser className="size-3.5" /> {c.clear_pending ? 'Clear pending approval' : 'Clear history'}
                       </Button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -712,26 +810,16 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
       <div id="cp-history" className="scroll-mt-24">
         <Panel t={t} title="Stay history" actions={<Pill tone="blue">{bookings?.length ?? c.bookings}</Pill>}>
           <HistoryBody
-            t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge} busy={busy} credit={Number(c.credit)}
-            onEdit={setEditingStay}
+            t={t} bookings={bookings} loading={loading && !bookings} th={th} charge={charge}
+            foreign={foreign}
             onEditBill={setBilling}
-            onCheckin={setCheckingIn}
-            onConvert={setConverting}
-            onAllocate={setAllocating}
-            onMove={(b) => setMoving({ b })}
-            onAdd={setAdding}
-            onPay={(b) => setPaying({ b })}
-            onExtend={(b) => setPaying({ b, extend: true })}
-            onRedeem={redeem}
-            onCheckout={checkout}
-            onCancel={setCancelling}
           />
         </Panel>
       </div>
 
       <div id="cp-transactions" className="scroll-mt-24">
         <Panel t={t} title="Transactions" actions={<Pill tone="blue">{txns.length}</Pill>}>
-          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} onEdit={(x) => x.pay && setEditingPay(x.pay)} />
+          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} foreign={foreign} onEdit={(x) => x.pay && setEditingPay(x.pay)} />
         </Panel>
       </div>
 
@@ -909,6 +997,17 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, onChanged }: { t: Wor
             }}
           />
         )}
+        {clearing && (
+          <ClearClient
+            t={t} c={c}
+            onClose={() => setClearing(false)}
+            onDone={() => {
+              setClearing(false)
+              setFlash({ text: `Clear request sent — ${c.name}'s history wipes once the admin approves.`, bad: false })
+              onChanged?.()
+            }}
+          />
+        )}
       </AnimatePresence>
     </>
   )
@@ -953,6 +1052,8 @@ function ProfileHead({ t, c, live, current, hasCredit, owed, bookingCount }: {
           <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
         )}
         {c.in_house && current?.status !== 'occupied' && <Pill tone="blue">In house now</Pill>}
+        {c.cleared && <Pill tone="slate">History cleared</Pill>}
+        {c.clear_pending && <Pill tone="amber">History clear pending</Pill>}
       </div>
     </div>
   )
@@ -1044,11 +1145,13 @@ function VouchersBody({ t, vouchers, loading, th }: {
 
 /** The client's money ledger — deposits and payments across their bookings.
  *  The same table fills the panel and the transactions sheet. */
-function TxnsBody({ t, txns, loading, th, onEdit }: {
+function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
   t: WorkspaceTheme
   txns: Txn[]
   loading: boolean
   th: string
+  /** A stay from another branch — its payments stay read-only. */
+  foreign?: (b: Booking) => boolean
   /** Opens the correction sheet — only desk-money payments can be edited. */
   onEdit?: (x: Txn) => void
 }) {
@@ -1082,7 +1185,7 @@ function TxnsBody({ t, txns, loading, th, onEdit }: {
               <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold">{formatMoney(x.amount)}</td>
               <td className="px-1 py-2 text-right">
                 <span className="flex justify-end gap-1">
-                  {onEdit && x.pay && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && (
+                  {onEdit && x.pay && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
                     <button
                       type="button" onClick={() => onEdit(x)}
                       title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
@@ -1111,29 +1214,17 @@ function TxnsBody({ t, txns, loading, th, onEdit }: {
   )
 }
 
-/** Every booking the client has made at the branch, with per-stay actions.
- *  The same table fills the panel and the stay-history sheet. */
-function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, onEditBill, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
+/** Every booking the client has made at the branch. Stay actions live in the
+ *  portal's single Actions menu — this table is the read-only ledger. */
+function HistoryBody({ t, bookings, loading, th, charge, foreign, onEditBill }: {
   t: WorkspaceTheme
   bookings: Booking[] | null
   loading: boolean
   th: string
   charge: (b: Booking) => number
-  busy: number
-  /** The client's outstanding house-held credit — feeds each row's redeem item. */
-  credit: number
-  onEdit: (b: Booking) => void
+  /** A stay from another branch — its billed figure stays read-only. */
+  foreign?: (b: Booking) => boolean
   onEditBill: (b: Booking) => void
-  onCheckin: (b: Booking) => void
-  onConvert: (b: Booking) => void
-  onAllocate: (b: Booking) => void
-  onMove: (b: Booking) => void
-  onAdd: (b: Booking) => void
-  onPay: (b: Booking) => void
-  onExtend: (b: Booking) => void
-  onRedeem: (b: Booking) => void
-  onCheckout: (b: Booking) => void
-  onCancel: (b: Booking) => void
 }) {
   if (loading) return <Loading t={t} />
   return (
@@ -1147,7 +1238,6 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, o
             <th className={`${th} text-right`}>Billed</th>
             <th className={`${th} text-right`}>Paid</th>
             <th className={`${th} text-right`}>Status</th>
-            <th className={`w-40 ${th} text-right`}>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -1157,7 +1247,7 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, o
               <tr key={b.id} className={`border-b align-top last:border-b-0 ${t.sidebarDivider}`}>
                 <td className="px-3 py-3 text-xs">
                   <p className="flex items-center gap-1.5 font-medium"><BedDouble className="size-3.5 shrink-0" />{b.room_name}</p>
-                  <p className={`mt-0.5 ${t.muted}`}>{b.kind_label}</p>
+                  <p className={`mt-0.5 ${t.muted}`}>{b.kind_label}{foreign && b.branch_name ? ` · ${b.branch_name}` : ''}</p>
                   {(b.packages ?? []).map((x) => (
                     <p key={x.id} className={`mt-0.5 ${t.muted}`} title={`${x.payer} · ${formatMoney(x.amount)}`}>
                       <Package className="mr-1 inline size-3" />{x.name} — {x.payer}
@@ -1180,13 +1270,15 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, o
                   {b.status === 'cancelled' ? '—' : (
                     <span className="inline-flex items-center justify-end gap-1">
                       {formatMoney(charge(b))}
-                      <button
-                        type="button" onClick={() => onEditBill(b)}
-                        title={`Edit booking #${b.id}'s billing price`} aria-label={`Edit booking #${b.id}'s billing price`}
-                        className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
-                      >
-                        <Pencil className="size-3" />
-                      </button>
+                      {!foreign?.(b) && (
+                        <button
+                          type="button" onClick={() => onEditBill(b)}
+                          title={`Edit booking #${b.id}'s billing price`} aria-label={`Edit booking #${b.id}'s billing price`}
+                          className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                        >
+                          <Pencil className="size-3" />
+                        </button>
+                      )}
                     </span>
                   )}
                 </td>
@@ -1196,22 +1288,6 @@ function HistoryBody({ t, bookings, loading, th, charge, busy, credit, onEdit, o
                   {(b.vouchers ?? []).map((v) => (
                     <p key={v.id} className="mt-1 flex justify-end"><Pill tone="amber"><Ticket className="mr-1 inline size-3" />{v.code}</Pill></p>
                   ))}
-                </td>
-                <td className="px-3 py-3 text-right">
-                  <StayActions
-                    t={t} b={b} busy={busy === b.id} credit={credit}
-                    onEdit={() => onEdit(b)}
-                    onCheckin={() => onCheckin(b)}
-                    onConvert={() => onConvert(b)}
-                    onAllocate={() => onAllocate(b)}
-                    onMove={() => onMove(b)}
-                    onAdd={() => onAdd(b)}
-                    onPay={() => onPay(b)}
-                    onExtend={() => onExtend(b)}
-                    onRedeem={() => onRedeem(b)}
-                    onCheckout={() => void onCheckout(b)}
-                    onCancel={() => onCancel(b)}
-                  />
                 </td>
               </tr>
             )
@@ -1408,6 +1484,84 @@ function SuspendClient({ t, c, onClose, onDone }: {
   )
 }
 
+/** Ask the admin to wipe a client's history — the desk writes why, the admin
+ *  decides; on approval every stay and transaction under the client is erased
+ *  and only their details remain. */
+function ClearClient({ t, c, onClose, onDone }: {
+  t: WorkspaceTheme
+  c: ClientRow
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  async function confirm() {
+    if (!reason.trim()) { setErr('Say why the history should be cleared.'); return }
+    setBusy(true)
+    setErr('')
+    try {
+      await bnb.clearClient(c.key, reason.trim())
+      onDone()
+    } catch (e) {
+      setErr(parseApiError(e).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Clear ${c.name}'s history`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Eraser className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Clear client history</h3>
+              <p className={`text-xs ${t.muted}`}>{c.name}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="space-y-4 px-5 py-5">
+          <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            Sends {c.name}'s history for clearing — once the admin approves, every stay, payment, package and voucher under them is erased and only their details remain. This can't be undone.
+          </p>
+          <Textarea t={t} label="Reason" required value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. duplicate client record, guest requested a data reset" />
+          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button t={t} variant="danger" busy={busy} onClick={() => void confirm()}>
+            <Eraser className="size-4" /> Send for approval
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
 /** Confirms checking a guest out when there's money to settle — nights slept
  *  still owed go "Out on credit" so the debt stays visible; advance held for
  *  nights not slept refunds through a channel or stays with the house. */
@@ -1424,6 +1578,11 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
   const held = Number(b.held)
   const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
   const [method, setMethod] = useState<PaymentMethod>('cash')
+  /** Refund channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be handed out through it. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const picked = validMethod(methods, method) as PaymentMethod
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -1505,8 +1664,8 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
               </div>
               {settle === 'refund' && !tillBlock && (
                 <div className="mt-3">
-                  <Select t={t} label="Refund through" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-                    {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  <Select t={t} label="Refund through" value={picked} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                    {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </Select>
                 </div>
               )}
@@ -1516,7 +1675,7 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Keep them in</Button>
-          <Button t={t} busy={busy} disabled={refundOff} onClick={() => onConfirm({ settle, method: settle === 'refund' ? method : undefined })}>
+          <Button t={t} busy={busy} disabled={refundOff} onClick={() => onConfirm({ settle, method: settle === 'refund' ? picked : undefined })}>
             <LogOut className="size-4" /> Check out{due > 0 ? ' on credit' : ''}
           </Button>
         </footer>
@@ -1531,36 +1690,42 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
     ? `Added ${a.name} and collected ${formatMoney(a.paid)} on ${b.guest_name}'s booking.`
     : `Added ${a.name} (${formatMoney(a.amount)}) to ${b.guest_name}'s bill.`
 
-/** A stay's action links collapsed into one dropdown — room change, extra
- *  packages, payment and checkout. `position: fixed` so the menu isn't clipped
- *  by the table's horizontal scroll container. */
-function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
+/** The portal's one action menu — a stay picker first (live stays lead, then
+ *  the rest), and drilling into a stay shows its action links: room change,
+ *  extra packages, payment and checkout. `position: fixed` so the menu isn't
+ *  clipped by the card's overflow. */
+function PortalActions({ t, bookings, busy, credit, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
   t: WorkspaceTheme
-  b: Booking
-  busy: boolean
+  /** Stays the desk can act on — foreign-branch bookings never reach this list. */
+  bookings: Booking[]
+  /** Booking id a checkout/redeem is running for — its item shows progress. */
+  busy: number
   /** The client's outstanding house-held credit — the redeem item shows past 0. */
   credit: number
-  onEdit: () => void
-  onCheckin: () => void
-  onConvert: () => void
-  onAllocate: () => void
-  onMove: () => void
-  onAdd: () => void
-  onPay: () => void
-  onExtend: () => void
-  onRedeem: () => void
-  onCheckout: () => void
-  onCancel: () => void
+  onEdit: (b: Booking) => void
+  onCheckin: (b: Booking) => void
+  onConvert: (b: Booking) => void
+  onAllocate: (b: Booking) => void
+  onMove: (b: Booking) => void
+  onAdd: (b: Booking) => void
+  onPay: (b: Booking) => void
+  onExtend: (b: Booking) => void
+  onRedeem: (b: Booking) => void
+  onCheckout: (b: Booking) => void
+  onCancel: (b: Booking) => void
 }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, right: 0 })
+  /** The stay drilled into — null lists the pickable stays. */
+  const [stay, setStay] = useState<Booking | null>(null)
   const box = useRef<HTMLSpanElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const ref = useRef<HTMLButtonElement>(null)
 
+  const close = () => { setOpen(false); setStay(null) }
+
   useEffect(() => {
     if (!open) return
-    const close = () => setOpen(false)
     const onDown = (e: PointerEvent) => {
       const el = e.target as Node
       if (box.current?.contains(el) || menu.current?.contains(el)) return
@@ -1575,20 +1740,94 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('scroll', close, true)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   const toggle = () => {
-    if (!open && ref.current) {
+    if (open) return close()
+    if (ref.current) {
       const r = ref.current.getBoundingClientRect()
       setPos({ top: r.bottom + 6, right: window.innerWidth - r.right })
     }
-    setOpen((o) => !o)
+    setOpen(true)
   }
 
-  // Day rests bill by the hour — the nightly-rate change math doesn't apply.
-  const active = b.status === 'occupied' || b.status === 'reserved'
+  /** Live stays lead the picker, then the rest in the ledger's own order. */
+  const stays = useMemo(() => {
+    const live = bookings.filter((b) => b.status === 'occupied' || b.status === 'reserved' || b.status === 'credit')
+    const past = bookings.filter((b) => b.status === 'completed' || b.status === 'cancelled')
+    return [...live, ...past]
+  }, [bookings])
+  /** A lone actionable stay skips the picker — its items show straight away. */
+  const shown = stay ?? (stays.length === 1 ? stays[0] : null)
   const item = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs font-semibold transition ${t.radius} ${t.navIdle}`
-  const go = (fn: () => void) => () => { setOpen(false); fn() }
+  const go = (b: Booking, fn: (b: Booking) => void) => () => { close(); fn(b) }
+
+  const stayItems = (b: Booking) => {
+    // Day rests bill by the hour — the nightly-rate change math doesn't apply.
+    const active = b.status === 'occupied' || b.status === 'reserved'
+    const isBusy = busy === b.id
+    return (
+      <>
+        <button type="button" role="menuitem" onClick={go(b, onEdit)} className={item}>
+          <Pencil className="size-3.5" /> Edit stay
+        </button>
+        {b.status === 'reserved' && (
+          <button type="button" role="menuitem" onClick={go(b, onCheckin)} className={item}>
+            <LogIn className="size-3.5" /> Check in
+          </button>
+        )}
+        {active && b.kind === 'day_rest' && (
+          <button type="button" role="menuitem" onClick={go(b, onConvert)} className={item}>
+            <MoonStar className="size-3.5" /> Convert to check-in
+          </button>
+        )}
+        {active && b.kind !== 'day_rest' && (
+          <button type="button" role="menuitem" onClick={go(b, b.room == null ? onAllocate : onMove)} className={item}>
+            {b.room == null
+              ? <><BedDouble className="size-3.5" /> Allocate room</>
+              : <><ArrowLeftRight className="size-3.5" /> Change room</>}
+          </button>
+        )}
+        {active && b.kind !== 'day_rest' && b.room != null && (
+          <button type="button" role="menuitem" onClick={go(b, onExtend)} className={item}>
+            <CalendarPlus className="size-3.5" /> Extend stay
+          </button>
+        )}
+        {active && (
+          <button type="button" role="menuitem" onClick={go(b, onAdd)} className={item}>
+            <PackagePlus className="size-3.5" /> Pay for package
+          </button>
+        )}
+        {active && (
+          <button type="button" role="menuitem" onClick={go(b, onPay)} className={item}>
+            <Banknote className="size-3.5" /> Pay for accommodation
+          </button>
+        )}
+        {credit > 0 && (active || b.status === 'credit') && (
+          <button type="button" role="menuitem" onClick={go(b, onRedeem)} className={item}>
+            <Ticket className="size-3.5" /> Apply advance {formatMoney(credit)}
+          </button>
+        )}
+        {b.status === 'credit' && (
+          <button type="button" role="menuitem" onClick={go(b, onPay)} className={item}>
+            <Banknote className="size-3.5" /> Settle balance
+          </button>
+        )}
+        {b.status === 'occupied' && (
+          <button type="button" role="menuitem" disabled={isBusy} onClick={go(b, onCheckout)} className={`${item} disabled:opacity-50`}>
+            <LogOut className="size-3.5" /> {isBusy ? 'Checking out…' : 'Check out'}
+          </button>
+        )}
+        {active && (
+          <button type="button" role="menuitem" onClick={go(b, onCancel)} className={`${item} hover:!text-rose-500`}>
+            <Ban className="size-3.5" /> Cancel booking
+          </button>
+        )}
+      </>
+    )
+  }
+
   return (
     <span ref={box} className="inline-flex">
       <button
@@ -1608,62 +1847,34 @@ function StayActions({ t, b, busy, credit, onEdit, onCheckin, onConvert, onAlloc
             exit={{ opacity: 0, y: -4, scale: 0.97 }}
             transition={{ duration: 0.15 }}
             style={{ top: pos.top, right: pos.right }}
-            className={`fixed z-[70] w-44 origin-top-right overflow-hidden p-1 ${t.radius} ${t.card} shadow-xl shadow-black/10 dark:shadow-black/40`}
+            className={`fixed z-[70] w-60 origin-top-right overflow-hidden p-1 ${t.radius} ${t.card} shadow-xl shadow-black/10 dark:shadow-black/40`}
           >
-            <button type="button" role="menuitem" onClick={go(onEdit)} className={item}>
-              <Pencil className="size-3.5" /> Edit stay
-            </button>
-            {b.status === 'reserved' && (
-              <button type="button" role="menuitem" onClick={go(onCheckin)} className={item}>
-                <LogIn className="size-3.5" /> Check in
-              </button>
-            )}
-            {active && b.kind === 'day_rest' && (
-              <button type="button" role="menuitem" onClick={go(onConvert)} className={item}>
-                <MoonStar className="size-3.5" /> Convert to check-in
-              </button>
-            )}
-            {active && b.kind !== 'day_rest' && (
-              <button type="button" role="menuitem" onClick={go(b.room == null ? onAllocate : onMove)} className={item}>
-                {b.room == null
-                  ? <><BedDouble className="size-3.5" /> Allocate room</>
-                  : <><ArrowLeftRight className="size-3.5" /> Change room</>}
-              </button>
-            )}
-            {active && b.kind !== 'day_rest' && b.room != null && (
-              <button type="button" role="menuitem" onClick={go(onExtend)} className={item}>
-                <CalendarPlus className="size-3.5" /> Extend stay
-              </button>
-            )}
-            {active && (
-              <button type="button" role="menuitem" onClick={go(onAdd)} className={item}>
-                <PackagePlus className="size-3.5" /> Pay for package
-              </button>
-            )}
-            {active && (
-              <button type="button" role="menuitem" onClick={go(onPay)} className={item}>
-                <Banknote className="size-3.5" /> Pay
-              </button>
-            )}
-            {credit > 0 && (active || b.status === 'credit') && (
-              <button type="button" role="menuitem" onClick={go(onRedeem)} className={item}>
-                <Ticket className="size-3.5" /> Apply advance {formatMoney(credit)}
-              </button>
-            )}
-            {b.status === 'credit' && (
-              <button type="button" role="menuitem" onClick={go(onPay)} className={item}>
-                <Banknote className="size-3.5" /> Settle balance
-              </button>
-            )}
-            {b.status === 'occupied' && (
-              <button type="button" role="menuitem" disabled={busy} onClick={go(onCheckout)} className={`${item} disabled:opacity-50`}>
-                <LogOut className="size-3.5" /> {busy ? 'Checking out…' : 'Check out'}
-              </button>
-            )}
-            {active && (
-              <button type="button" role="menuitem" onClick={go(onCancel)} className={`${item} hover:!text-rose-500`}>
-                <Ban className="size-3.5" /> Cancel booking
-              </button>
+            {shown ? (
+              <>
+                {stays.length > 1 && (
+                  <button type="button" role="menuitem" onClick={() => setStay(null)} className={item}>
+                    <ArrowLeft className="size-3.5" /> All stays
+                  </button>
+                )}
+                <div className={`border-b px-3 pb-2 pt-1.5 ${t.sidebarDivider}`}>
+                  <p className="truncate text-xs font-semibold">{shown.room_name ?? 'Unallocated stay'}</p>
+                  <p className={`mt-0.5 text-[10.5px] ${t.muted}`}>{fmtD(shown.start)} → {fmtD(shown.end)} · {shown.status_label}</p>
+                </div>
+                {stayItems(shown)}
+              </>
+            ) : (
+              <div className="max-h-80 overflow-y-auto">
+                {stays.map((b) => (
+                  <button key={b.id} type="button" role="menuitem" onClick={() => setStay(b)} className={item}>
+                    <BedDouble className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{b.room_name ?? 'Unallocated stay'}</span>
+                      <span className={`block text-[10.5px] font-normal ${t.muted}`}>{fmtD(b.start)} → {fmtD(b.end)} · {b.status_label}</span>
+                    </span>
+                    <ChevronRight className="size-3.5 shrink-0" />
+                  </button>
+                ))}
+              </div>
             )}
           </motion.div>
           )}
@@ -2019,10 +2230,13 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
           next = (await bnb.redeemCredit(b.id)).booking
         } catch { /* The conversion stands — the credit stays redeemable. */ }
       }
-      // The top-up's receipt prints straight away, like a desk payment.
+      // The top-up's receipts print straight away, like a desk payment.
       try {
-        const p = (next.payments ?? []).find((x) => x.receipt_number === r.applied.receipt)
-        if (p && r.applied.receipt) await printPaymentReceipt(next, receiptPayment(p))
+        const receipts = r.applied.payments?.map((x) => x.receipt) ?? [r.applied.receipt]
+        for (const rn of receipts) {
+          const p = (next.payments ?? []).find((x) => x.receipt_number === rn)
+          if (p && rn) await printPaymentReceipt(next, receiptPayment(p))
+        }
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(next, r.applied)
     } catch (e) {
@@ -2245,6 +2459,11 @@ function CancelStay({ t, b, me, onClose, onDone }: {
   const paid = Number(b.paid)
   const [settle, setSettle] = useState<CancelSettle>('refund')
   const [method, setMethod] = useState<PaymentMethod>('cash')
+  /** Refund channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be handed out through it. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const picked = validMethod(methods, method) as PaymentMethod
   const [ref, setRef] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -2276,7 +2495,7 @@ function CancelStay({ t, b, me, onClose, onDone }: {
       const next = await bnb.cancelBooking(
         b.id,
         paid > 0
-          ? { settle, method: settle === 'refund' ? method : undefined, reference: ref.trim() || undefined }
+          ? { settle, method: settle === 'refund' ? picked : undefined, reference: ref.trim() || undefined }
           : {},
       )
       onDone(next, settle, paid)
@@ -2347,8 +2566,8 @@ function CancelStay({ t, b, me, onClose, onDone }: {
 
               {settle === 'refund' && !tillBlock && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Select t={t} label="Refund through" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-                    {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  <Select t={t} label="Refund through" value={picked} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                    {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </Select>
                   <Input t={t} label="Reference (optional)" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Receipt or transaction ref" />
                 </div>
@@ -2395,6 +2614,11 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const [option, setOption] = useState<RoomChangeOption | ''>('')
   const [keep, setKeep] = useState(1)
   const [method, setMethod] = useState<PaymentMethod>('cash')
+  /** Settlement channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't settle the difference. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const picked = validMethod(methods, method) as PaymentMethod
   const [ref, setRef] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -2497,7 +2721,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         room: room.id,
         option,
         nights: option === 'split' ? keep : undefined,
-        method: needsMethod ? method : undefined,
+        method: needsMethod ? picked : undefined,
         reference: ref.trim() || undefined,
       })
       onDone(r.booking, r.applied)
@@ -2681,8 +2905,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
                   {needsMethod && (
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <Select t={t} label={option === 'refund' ? 'Refund through' : 'Paid via'} value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-                        {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      <Select t={t} label={option === 'refund' ? 'Refund through' : 'Paid via'} value={picked} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+                        {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </Select>
                       <Input t={t} label="Reference (optional)" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Receipt or transaction ref" />
                     </div>
@@ -2705,17 +2929,22 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   )
 }
 
-/** Success flash for a recorded payment — mentions the nights when the stay stretched. */
-const payText = (b: Booking, a: PayResult['applied'], next: Booking) =>
-  a.method === 'later'
+/** Success flash for a recorded payment — mentions the nights when the stay
+ *  stretched and the channel split when the guest paid two ways. */
+const payText = (b: Booking, a: PayResult['applied'], next: Booking) => {
+  const split = a.payments?.length === 2
+    ? ` — split ${a.payments.map((p) => `${formatMoney(p.amount)} via ${COLLECT_METHODS.find((o) => o.value === p.method)?.label ?? p.method}`).join(' + ')}`
+    : ''
+  return a.method === 'later'
     ? a.extra_nights
       ? `${b.guest_name} pays later — stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
       : `${b.guest_name} pays later — the amount stays on the bill.`
     : a.extra_nights
-      ? `Collected ${formatMoney(a.amount)} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
+      ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
       : b.status === 'credit' && next.status === 'completed'
-        ? `Collected ${formatMoney(a.amount)} — ${b.guest_name}'s balance is settled and the stay shows completed.`
-        : `Collected ${formatMoney(a.amount)} on ${b.guest_name}'s booking.`
+        ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name}'s balance is settled and the stay shows completed.`
+        : `Collected ${formatMoney(a.amount)}${split} on ${b.guest_name}'s booking.`
+}
 
 /** A top-up on a live stay — record a payment, and optionally buy extra nights
  *  on the same room at its nightly rate. Money needs the counter till open and,
@@ -2737,6 +2966,12 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   const [dirty, setDirty] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
   const [ref, setRef] = useState('')
+  // Split across two channels — the guest pays part one way, part the other.
+  const [split, setSplit] = useState(false)
+  const [method2, setMethod2] = useState<PaymentMethod | ''>('')
+  const [leg1, setLeg1] = useState('')
+  const [leg2, setLeg2] = useState('')
+  const [ref2, setRef2] = useState('')
   const [note, setNote] = useState('')
   const [paidAt, setPaidAt] = useState('')
   const [err, setErr] = useState('')
@@ -2750,6 +2985,17 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
+
+  /** Collect channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker; a stale pick clears so nothing
+   *  disabled is submitted. */
+  const profile = useBranchProfile().data
+  const collectMethods = useMemo(() => enabledMethods(profile, COLLECT_METHODS), [profile])
+  useEffect(() => {
+    if (method && !collectMethods.some((m) => m.value === method)) setMethod('')
+    if (method2 && !collectMethods.some((m) => m.value === method2)) setMethod2('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectMethods])
 
   const open = (tills.data ?? []).find((s) => s.status === 'open')
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
@@ -2772,15 +3018,43 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
   // Prefills — the extension cost when extending, else the balance still due — until typed over.
   const shown = dirty ? amount : (extra ? String(extCost) : due > 0 ? String(due) : '')
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+  const legLabel = (m: PaymentMethod | '') => COLLECT_METHODS.find((o) => o.value === m)?.label ?? 'Amount'
+  // Split legs — a leg the desk hasn't typed into auto-fills to the rest of
+  // the target total; typing either side settles the other to the remainder.
+  const l1Touched = useRef(false)
+  const l2Touched = useRef(false)
+  const rest = (v: string) => String(Math.max(0, Math.round((Number(shown || 0) - (Number(v) || 0)) * 100) / 100))
+  useEffect(() => {
+    if (!split) return
+    const a1 = l1Touched.current ? leg1 : rest(leg2)
+    const a2 = l2Touched.current ? leg2 : rest(a1)
+    if (a1 !== leg1 || a2 !== leg2) { setLeg1(a1); setLeg2(a2) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, split])
+
+  const n1 = Number(leg1) || 0, n2 = Number(leg2) || 0
+  const splitTotal = n1 + n2
   // A pay-later marker moves no money — no amount needed and the till can stay shut.
-  const ok = !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
+  const ok = split
+    ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock
+      && (!needsRef(method) || !!ref.trim()) && (!needsRef(method2) || !!ref2.trim())
+      && !extClash && !extShort && (!extend || extra > 0)
+    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
 
   async function confirm() {
     if (!ok || !method) return
     setBusy(true)
     setErr('')
     try {
-      const r = await bnb.payBooking(b.id, {
+      const r = await bnb.payBooking(b.id, split ? {
+        payments: [
+          { amount: n1, method, reference: ref.trim() || undefined },
+          { amount: n2, method: method2 as PaymentMethod, reference: ref2.trim() || undefined },
+        ],
+        note: note.trim() || undefined,
+        paid_at: new Date(shownPaidAt).toISOString(),
+        extend_nights: extra > 0 ? extra : undefined,
+      } : {
         amount: method === 'later' ? 0 : Number(shown),
         method,
         reference: method === 'cash' || method === 'later' ? undefined : ref.trim() || undefined,
@@ -2788,11 +3062,14 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
         paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
         extend_nights: extra > 0 ? extra : undefined,
       })
-      // The paid receipt prints straight away — the same copy the
+      // The paid receipts print straight away — the same copies the
       // transactions list can reprint later. A pay-later marker prints nothing.
       try {
-        const p = (r.booking.payments ?? []).find((x) => x.receipt_number === r.applied.receipt)
-        if (p && method !== 'later') await printPaymentReceipt(r.booking, receiptPayment(p))
+        const receipts = r.applied.payments?.map((x) => x.receipt) ?? [r.applied.receipt]
+        for (const rn of receipts) {
+          const p = (r.booking.payments ?? []).find((x) => x.receipt_number === rn)
+          if (p && method !== 'later') await printPaymentReceipt(r.booking, receiptPayment(p))
+        }
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(r.booking, r.applied)
     } catch (e) {
@@ -2865,28 +3142,106 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Select
-              t={t} label="Method" value={method} required
+              t={t} label={split ? 'Method 1' : 'Method'} value={method} required
               onChange={(e) => {
                 const m = e.target.value as PaymentMethod | ''
                 setMethod(m)
                 if (m === 'cash' || m === 'later') setRef('')
+                if (m === 'later') {
+                  setSplit(false)
+                  setMethod2(''); setRef2(''); setLeg2('')
+                }
               }}
             >
               <option value="" disabled>Pick a method</option>
-              {COLLECT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {collectMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
-            <Input
-              t={t} label="Amount received" type="number" min={0} step="0.01" required
-              disabled={method === 'later'}
-              value={method === 'later' ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true) }}
-            />
+            {split ? (
+              <Input
+                t={t} label={`${legLabel(method)} amount`} type="number" min={0} step="0.01" required
+                value={leg1}
+                onChange={(e) => {
+                  l1Touched.current = true
+                  setLeg1(e.target.value)
+                  if (!l2Touched.current) setLeg2(rest(e.target.value))
+                }}
+              />
+            ) : (
+              <Input
+                t={t} label="Amount received" type="number" min={0} step="0.01" required
+                disabled={method === 'later'}
+                value={method === 'later' ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
+              />
+            )}
           </div>
           {method !== '' && method !== 'cash' && method !== 'later' && (
             <Input
-              t={t} label={needsRef(method) ? 'Reference' : 'Reference (optional)'} required={needsRef(method)}
+              t={t} label={needsRef(method) ? (split ? 'Reference 1' : 'Reference') : (split ? 'Reference 1 (optional)' : 'Reference (optional)')} required={needsRef(method)}
               value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
               placeholder="Transaction / M-Pesa code" autoComplete="off"
             />
+          )}
+          {method !== '' && method !== 'later' && (
+            <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold ${t.radius} ${t.chip}`}>
+              <input
+                type="checkbox" checked={split}
+                onChange={(e) => {
+                  const on = e.target.checked
+                  setSplit(on)
+                  if (on) {
+                    // An amount the desk already typed stays manual; leg 2
+                    // auto-fills to the rest until it's overridden too.
+                    l1Touched.current = dirty
+                    l2Touched.current = false
+                    setLeg1(shown)
+                    setLeg2('0')
+                    setMethod2(''); setRef2('')
+                  }
+                }}
+                className="size-4 shrink-0 accent-sky-600"
+              />
+              Split across two methods — e.g. M-Pesa + cash
+            </label>
+          )}
+          {split && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select
+                  t={t} label="Method 2" value={method2} required
+                  onChange={(e) => {
+                    const m = e.target.value as PaymentMethod | ''
+                    setMethod2(m)
+                    if (m === 'cash') setRef2('')
+                  }}
+                >
+                  <option value="" disabled>Pick a method</option>
+                  {collectMethods.filter((o) => o.value !== 'later').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </Select>
+                <Input
+                  t={t} label={`${legLabel(method2)} amount`} type="number" min={0} step="0.01" required
+                  value={leg2} disabled={method2 === ''}
+                  onChange={(e) => {
+                    l2Touched.current = true
+                    setLeg2(e.target.value)
+                    if (!l1Touched.current) setLeg1(rest(e.target.value))
+                  }}
+                />
+              </div>
+              {method2 !== '' && method2 !== 'cash' && (
+                <Input
+                  t={t} label={needsRef(method2) ? 'Reference 2' : 'Reference 2 (optional)'} required={needsRef(method2)}
+                  value={ref2} onChange={(e) => setRef2(e.target.value.toUpperCase())}
+                  placeholder="Transaction / M-Pesa code" autoComplete="off"
+                />
+              )}
+              {method2 !== '' && splitTotal !== Number(shown || 0) && (
+                <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                  {splitTotal < Number(shown || 0)
+                    ? `${formatMoney(splitTotal)} collected now — ${formatMoney(Number(shown || 0) - splitTotal)} stays on the bill.`
+                    : `${formatMoney(splitTotal)} collected — ${formatMoney(splitTotal - Number(shown || 0))} over the amount due, held as advance.`}
+                </p>
+              )}
+            </>
           )}
           <Input
             t={t} label="Time paid" type="datetime-local" disabled={method === 'later'}
@@ -2938,6 +3293,16 @@ function AddPackage({ t, b, me, onClose, onDone }: {
   const [ref, setRef] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+
+  /** Collect channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker; a stale pick clears so nothing
+   *  disabled is submitted. */
+  const profile = useBranchProfile().data
+  const collectMethods = useMemo(() => enabledMethods(profile, COLLECT_METHODS), [profile])
+  useEffect(() => {
+    if (method && !collectMethods.some((m) => m.value === method)) setMethod('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectMethods])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -3092,7 +3457,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
                 }}
               >
                 <option value="" disabled>Pick a method</option>
-                {COLLECT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {collectMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
               {method !== '' && method !== 'cash' && method !== 'later' && (
                 <Input

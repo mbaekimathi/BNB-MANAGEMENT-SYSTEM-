@@ -8,7 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Stat, Textarea } from '../../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
-import { bnb, DRAWING_LABEL, EXPENSE_CATEGORIES, type DrawingMethod, type PaymentMethod, type TillSession } from '../../lib/bnb'
+import { bnb, DRAWING_LABEL, EXPENSE_CATEGORIES, methodOn, useBranchProfile, type DrawingMethod, type PaymentMethod, type TillSession } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import { Dialog, DialogFooter } from './Dialog'
@@ -186,6 +186,14 @@ interface TillRow {
 }
 
 export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?: string }) {
+  const profile = useBranchProfile().data
+  /** Channel columns — a money channel switched off in branch settings drops
+   *  out of the till matrix; credits and advances always show. */
+  const chans = ([
+    { key: 'mpesa' as const, label: 'M-Pesa', icon: Smartphone },
+    { key: 'cash' as const, label: 'Cash', icon: Wallet },
+    { key: 'visa' as const, label: 'Visa', icon: CreditCard },
+  ]).filter((c) => methodOn(profile, c.key))
   const num = (v: string | null) => (v === null ? null : Number(v))
   const payCount = s.cash_in_count + s.mpesa_in_count + s.card_in_count
   const rows: TillRow[] = [
@@ -248,7 +256,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
   }
   /** Row totals take the credit owed too — advances stay out: that money is
    *  already counted in its channel. */
-  const rowTotal = (r: TillRow) => (r.mpesa ?? 0) + (r.cash ?? 0) + (r.visa ?? 0) + (r.credit ?? 0)
+  const rowTotal = (r: TillRow) => chans.reduce((n, c) => n + (r[c.key] ?? 0), 0) + (r.credit ?? 0)
   const th = 'px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wider'
   const td = 'border-t border-slate-900/10 px-3 py-2.5 text-right text-sm dark:border-white/10'
   return (
@@ -258,15 +266,11 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
           <thead>
             <tr className={t.muted}>
               <th className={`${th} text-left`}> </th>
-              <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><Smartphone className="size-3.5" /> M-Pesa</span>
-              </th>
-              <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><Wallet className="size-3.5" /> Cash</span>
-              </th>
-              <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><CreditCard className="size-3.5" /> Visa</span>
-              </th>
+              {chans.map((c) => (
+                <th key={c.key} className={th}>
+                  <span className="inline-flex items-center gap-1.5"><c.icon className="size-3.5" /> {c.label}</span>
+                </th>
+              ))}
               <th className={th}>
                 <span className="inline-flex items-center gap-1.5"><HandCoins className="size-3.5" /> Credits</span>
               </th>
@@ -283,9 +287,9 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                   <span className="font-medium">{r.label}</span>
                   {r.hint && <span className={`block text-[11px] font-normal ${t.muted}`}>{r.hint}</span>}
                 </td>
-                <td className={td}>{cell(r.mpesa, r.sign)}</td>
-                <td className={td}>{cell(r.cash, r.sign)}</td>
-                <td className={td}>{cell(r.visa, r.sign)}</td>
+                {chans.map((c) => (
+                  <td key={c.key} className={td}>{cell(r[c.key], r.sign)}</td>
+                ))}
                 <td className={td}>{r.credit ? <span className="text-teal-700 dark:text-teal-300">{formatMoney(r.credit)}</span> : dash}</td>
                 <td className={td}>{r.advance ? <span className="text-violet-700 dark:text-violet-300">{formatMoney(r.advance)}</span> : dash}</td>
                 <td className={td}>{cell(rowTotal(r), r.sign)}</td>
@@ -294,9 +298,9 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
           </tbody>
         </table>
       </div>
-      {s.drawings.length > 0 && (
+      {s.drawings.filter((d) => methodOn(profile, d.method)).length > 0 && (
         <ul className="mt-2 divide-y divide-slate-900/5 border-t border-slate-900/10 dark:divide-white/5 dark:border-white/10">
-          {s.drawings.map((d) => (
+          {s.drawings.filter((d) => methodOn(profile, d.method)).map((d) => (
             <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
               <span className={`min-w-0 truncate ${t.muted}`}>
                 {fmtT(d.created_at)} · {DRAWING_LABEL[d.method]} · {d.reason || 'Drawing'}{d.given_to ? ` — ${d.given_to}` : ''}{d.created_by_name ? ` (${d.created_by_name})` : ''}
@@ -328,6 +332,14 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
 /* ---------------- Past sessions — expandable rows, each with its report ---------------- */
 
 export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean }) {
+  const profile = useBranchProfile().data
+  /** The summary line names only the channels still switched on. */
+  const chanBits = ([
+    { key: 'cash', txt: `float ${formatMoney(s.opening_float)}` },
+    { key: 'mpesa', txt: `mpesa ${formatMoney(s.opening_mpesa)}` },
+    { key: 'visa', txt: `card ${formatMoney(s.opening_card)}` },
+    { key: 'cash', txt: `cash in ${formatMoney(s.cash_in)}` },
+  ]).filter((c) => methodOn(profile, c.key))
   const overShort = s.over_short === null ? null : Number(s.over_short)
   return (
     <motion.li
@@ -344,7 +356,7 @@ export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: 
           </p>
           <p className={`truncate text-xs ${t.muted}`}>
             {showOwner && s.opened_by_name ? `${s.opened_by_name} · ` : ''}
-            float {formatMoney(s.opening_float)} · mpesa {formatMoney(s.opening_mpesa)} · card {formatMoney(s.opening_card)} · cash in {formatMoney(s.cash_in)} · out {formatMoney(Number(s.drawings_total) + Number(s.expenses_total) + Number(s.stock_out))}
+            {chanBits.map((c) => c.txt).join(' · ')}{chanBits.length ? ' · ' : ''}out {formatMoney(Number(s.drawings_total) + Number(s.expenses_total) + Number(s.stock_out))}
             {s.closed_by_name ? ` · closed by ${s.closed_by_name}` : ''}
           </p>
         </div>
@@ -378,6 +390,7 @@ export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: 
 /* ---------------- The three popups ---------------- */
 
 function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Employee; onClose: () => void; onSaved: (msg: string) => void }) {
+  const profile = useBranchProfile().data
   const [cash, setCash] = useState('')
   const [mpesa, setMpesa] = useState('')
   const [card, setCard] = useState('')
@@ -413,15 +426,21 @@ function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Em
       footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Open till" />}>
       <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
         <p className={`text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Opening balances</p>
-        <Input t={t} label="Cash" type="number" min="0" step="0.01" required autoFocus
-          placeholder="Cash in the drawer to start with"
-          value={cash} onChange={(e) => setCash(e.target.value)} error={errors.opening_float} />
-        <Input t={t} label="M-Pesa" type="number" min="0" step="0.01"
-          placeholder="M-Pesa balance to start with"
-          value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.opening_mpesa} />
-        <Input t={t} label="Credit card" type="number" min="0" step="0.01"
-          placeholder="Card balance to start with"
-          value={card} onChange={(e) => setCard(e.target.value)} error={errors.opening_card} />
+        {methodOn(profile, 'cash') && (
+          <Input t={t} label="Cash" type="number" min="0" step="0.01" required autoFocus
+            placeholder="Cash in the drawer to start with"
+            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.opening_float} />
+        )}
+        {methodOn(profile, 'mpesa') && (
+          <Input t={t} label="M-Pesa" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+            placeholder="M-Pesa balance to start with"
+            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.opening_mpesa} />
+        )}
+        {methodOn(profile, 'visa') && (
+          <Input t={t} label="Credit card" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+            placeholder="Card balance to start with"
+            value={card} onChange={(e) => setCard(e.target.value)} error={errors.opening_card} />
+        )}
         <Textarea t={t} label="Note (optional)" placeholder="Anything the next shift should know."
           value={note} onChange={(e) => setNote(e.target.value)} error={errors.note} />
       </div>
@@ -430,6 +449,7 @@ function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Em
 }
 
 export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; session: TillSession; onClose: () => void; onSaved: (msg: string) => void }) {
+  const profile = useBranchProfile().data
   const [cash, setCash] = useState('')
   const [mpesa, setMpesa] = useState('')
   const [card, setCard] = useState('')
@@ -439,13 +459,13 @@ export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTh
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
-  /** One drawing entry per channel that has an amount — sent as a batch. */
+  /** One drawing entry per enabled channel that has an amount — sent as a batch. */
   const entries = ([
     ['cash', cash],
     ['mpesa', mpesa],
     ['visa', card],
   ] as [DrawingMethod, string][])
-    .filter(([, v]) => v.trim() !== '')
+    .filter(([m, v]) => methodOn(profile, m) && v.trim() !== '')
     .map(([method, v]) => ({ method, amount: Number(v) }))
 
   async function submit(e: FormEvent) {
@@ -491,15 +511,21 @@ export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTh
       footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Register drawing" />}>
       <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
         <p className={`text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Amount drawn per channel</p>
-        <Input t={t} label="Cash" type="number" min="0.01" step="0.01" autoFocus
-          placeholder="Drawn from the drawer"
-          value={cash} onChange={(e) => setCash(e.target.value)} error={errors.cash} />
-        <Input t={t} label="M-Pesa" type="number" min="0.01" step="0.01"
-          placeholder="Drawn from the M-Pesa line"
-          value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.mpesa} />
-        <Input t={t} label="Visa card" type="number" min="0.01" step="0.01"
-          placeholder="Drawn from the card account"
-          value={card} onChange={(e) => setCard(e.target.value)} error={errors.visa} />
+        {methodOn(profile, 'cash') && (
+          <Input t={t} label="Cash" type="number" min="0.01" step="0.01" autoFocus
+            placeholder="Drawn from the drawer"
+            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.cash} />
+        )}
+        {methodOn(profile, 'mpesa') && (
+          <Input t={t} label="M-Pesa" type="number" min="0.01" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+            placeholder="Drawn from the M-Pesa line"
+            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.mpesa} />
+        )}
+        {methodOn(profile, 'visa') && (
+          <Input t={t} label="Visa card" type="number" min="0.01" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+            placeholder="Drawn from the card account"
+            value={card} onChange={(e) => setCard(e.target.value)} error={errors.visa} />
+        )}
         <Input t={t} label="Reason" placeholder="e.g. Change for a guest, banking drop"
           value={reason} onChange={(e) => setReason(e.target.value)} error={errors.reason} />
         <Input t={t} label="Given to" placeholder="Who received the money"
@@ -510,6 +536,7 @@ export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTh
 }
 
 function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; session: TillSession; onClose: () => void; onSaved: (msg: string) => void }) {
+  const profile = useBranchProfile().data
   const [cash, setCash] = useState('')
   const [mpesa, setMpesa] = useState('')
   const [card, setCard] = useState('')
@@ -518,12 +545,13 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
-  /** Per-channel count state, each compared against its expected total. */
+  /** Per-channel count state, each compared against its expected total —
+   *  channels switched off in branch settings aren't counted. */
   const channels = [
-    { label: 'Cash', value: cash, expected: Number(session.expected) },
-    { label: 'M-Pesa', value: mpesa, expected: Number(session.expected_mpesa) },
-    { label: 'Visa', value: card, expected: Number(session.expected_card) },
-  ]
+    { key: 'cash', label: 'Cash', value: cash, expected: Number(session.expected) },
+    { key: 'mpesa', label: 'M-Pesa', value: mpesa, expected: Number(session.expected_mpesa) },
+    { key: 'visa', label: 'Visa', value: card, expected: Number(session.expected_card) },
+  ].filter((c) => methodOn(profile, c.key))
   const diffs = channels
     .filter((c) => c.value !== '')
     .map((c) => ({ label: c.label, diff: Number(c.value) - c.expected }))
@@ -536,9 +564,9 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
     setMessage('')
     try {
       await bnb.closeTill(session.id, {
-        closing_count: Number(cash),
-        closing_mpesa: mpesa === '' ? null : Number(mpesa),
-        closing_card: card === '' ? null : Number(card),
+        closing_count: methodOn(profile, 'cash') ? Number(cash) : Number(session.expected),
+        closing_mpesa: methodOn(profile, 'mpesa') ? (mpesa === '' ? null : Number(mpesa)) : null,
+        closing_card: methodOn(profile, 'visa') ? (card === '' ? null : Number(card)) : null,
         closing_note: note.trim(),
       })
       onSaved('Till closed — the session report is saved in the history below.')
@@ -556,28 +584,40 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
       footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Close till" />}>
       <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
         <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
-          <div className="flex items-center justify-between gap-3">
-            <span className={t.muted}>Expected — cash</span>
-            <span className="font-semibold">{formatMoney(session.expected)}</span>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className={t.muted}>Expected — M-Pesa</span>
-            <span className="font-semibold">{formatMoney(session.expected_mpesa)}</span>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className={t.muted}>Expected — Visa card</span>
-            <span className="font-semibold">{formatMoney(session.expected_card)}</span>
-          </div>
+          {methodOn(profile, 'cash') && (
+            <div className="flex items-center justify-between gap-3">
+              <span className={t.muted}>Expected — cash</span>
+              <span className="font-semibold">{formatMoney(session.expected)}</span>
+            </div>
+          )}
+          {methodOn(profile, 'mpesa') && (
+            <div className="flex items-center justify-between gap-3">
+              <span className={t.muted}>Expected — M-Pesa</span>
+              <span className="font-semibold">{formatMoney(session.expected_mpesa)}</span>
+            </div>
+          )}
+          {methodOn(profile, 'visa') && (
+            <div className="flex items-center justify-between gap-3">
+              <span className={t.muted}>Expected — Visa card</span>
+              <span className="font-semibold">{formatMoney(session.expected_card)}</span>
+            </div>
+          )}
         </div>
-        <Input t={t} label="Cash counted" type="number" min="0" step="0.01" required autoFocus
-          placeholder="Cash counted in the drawer"
-          value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
-        <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01"
-          placeholder="M-Pesa balance at close"
-          value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
-        <Input t={t} label="Visa card counted" type="number" min="0" step="0.01"
-          placeholder="Card balance at close"
-          value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
+        {methodOn(profile, 'cash') && (
+          <Input t={t} label="Cash counted" type="number" min="0" step="0.01" required autoFocus
+            placeholder="Cash counted in the drawer"
+            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
+        )}
+        {methodOn(profile, 'mpesa') && (
+          <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+            placeholder="M-Pesa balance at close"
+            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
+        )}
+        {methodOn(profile, 'visa') && (
+          <Input t={t} label="Visa card counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+            placeholder="Card balance at close"
+            value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
+        )}
         {diffs.length > 0 && (
           <p className={`text-xs ${balanced ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
             {balanced

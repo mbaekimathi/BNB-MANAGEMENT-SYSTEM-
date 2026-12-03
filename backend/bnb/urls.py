@@ -20,9 +20,12 @@ router.register("kiosk-items", views.KioskItemViewSet, basename="bnb-kiosk-item"
 router.register("kiosk-movements", views.KioskMovementViewSet, basename="bnb-kiosk-movement")
 router.register("kiosk-receipts", views.KioskReceiptViewSet, basename="bnb-kiosk-receipt")
 router.register("kiosk-purchases", views.KioskPurchaseViewSet, basename="bnb-kiosk-purchase")
+router.register("client-clear-requests", views.ClientClearRequestViewSet, basename="bnb-client-clear-request")
 
 urlpatterns = [
     path("my-branch/", views.BranchProfileView.as_view(), name="my-branch"),
+    path("my-branch/sheet-sync/", views.BranchSheetSyncView.as_view(), name="my-branch-sheet-sync"),
     path("clients/<str:key>/", views.ClientPortalView.as_view(), name="client-portal"),
+    path("clients/<str:key>/clear/", views.ClientClearView.as_view(), name="client-clear"),
     *router.urls,
 ]

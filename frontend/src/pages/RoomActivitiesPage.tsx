@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { BedDouble, Building2, Pencil, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { BedDouble, Building2, Pencil, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
 import { ACTIVITY_CATEGORIES, bnb, type ActivityCategory, type ActivityEdit, type Branch, type PayStatus, type Room, type RoomActivity } from '../lib/bnb'
@@ -17,6 +18,10 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
   const [formOpen, setFormOpen] = useState(false)
   const [deleting, setDeleting] = useState<RoomActivity | null>(null)
   const [flash, setFlash] = useState({ text: '', bad: false })
+  /** The register popup sits behind `?register` — the sidebar link sets it;
+   *  removing it closes the popup. */
+  const [params, setParams] = useSearchParams()
+  const closeForm = () => { setFormOpen(false); setEditing(null); setParams({}) }
 
   /** Company roles (Admin/IT Support) manage activities across every branch and
    *  pick a branch per activity — branch staff are locked to their own. */
@@ -44,13 +49,6 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
         icon={item.icon}
         title={item.label}
         text={item.description}
-        actions={
-          me.branch || company ? (
-            <Button t={t} onClick={() => { setEditing(null); setFormOpen(true) }}>
-              <Plus className="size-3.5" /> Register activity
-            </Button>
-          ) : undefined
-        }
       />
 
       {!me.branch && !company ? (
@@ -184,13 +182,12 @@ export default function RoomActivitiesPage({ item, t, me }: { item: NavItem; t: 
         t={t}
         company={company}
         branches={branches.data ?? []}
-        open={formOpen}
+        open={formOpen || params.has('register')}
         editing={editing}
-        onClose={() => { setFormOpen(false); setEditing(null) }}
+        onClose={closeForm}
         onSaved={(a) => {
           setData((l) => (editing ? (l?.map((x) => (x.id === a.id ? a : x)) ?? null) : [a, ...(l ?? [])]))
-          setFormOpen(false)
-          setEditing(null)
+          closeForm()
           setFlash({ text: editing ? `${a.name} was updated.` : `${a.name} was registered.`, bad: false })
         }}
       />

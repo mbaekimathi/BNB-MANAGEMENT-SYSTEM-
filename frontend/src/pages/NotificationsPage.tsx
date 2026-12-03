@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, Flash, LinkButton, PageHeader, Panel, Pill } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, PAYMENT_METHODS, type Booking, type CheckoutRequest, type PaymentMethod } from '../lib/bnb'
+import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type PaymentMethod } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import { departCountdown, fmtTime, markAllNoticesRead, sameDay, useDeskNotices, type DeskNotice } from '../lib/notifications'
 import { clientPath } from '../lib/roles'
@@ -35,6 +35,11 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
 }) {
   const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
+  /** Refund channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be handed out through it. */
+  const profile = useBranchProfile().data
+  const refundMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const refundPick = validMethod(refundMethods, refundMethod) as PaymentMethod
   const b = live.get(n.bookingId)
   const held = Number(b?.held ?? 0)
   const end = b?.end ?? n.end
@@ -117,12 +122,12 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
             </select>
             {settle === 'refund' && (
               <select
-                value={refundMethod}
+                value={refundPick}
                 onChange={(e) => setRefundMethod(e.target.value as PaymentMethod)}
                 aria-label="Refund channel"
                 className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:text-slate-100`}
               >
-                {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                {refundMethods.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
               </select>
             )}
           </span>
@@ -130,7 +135,7 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
         {b && (
           <Button
             t={t} busy={busy} className="h-8 px-2.5" title={`Check ${n.guest} out of ${b.room_name}`}
-            onClick={() => onCheckOut(b, { settle, ...(held > 0 && settle === 'refund' ? { method: refundMethod } : {}) })}
+            onClick={() => onCheckOut(b, { settle, ...(held > 0 && settle === 'refund' ? { method: refundPick } : {}) })}
           >
             <LogOut className="size-3.5" /> Check out
           </Button>

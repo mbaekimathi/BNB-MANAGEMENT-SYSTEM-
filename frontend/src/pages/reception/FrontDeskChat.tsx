@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
 import {
-  bnb, CHECKIN_METHODS, clientKeyOf, GUEST_ID_TYPES, PAYMENT_METHODS, type Booking, type BookingRegister,
+  bnb, CHECKIN_METHODS, clientKeyOf, enabledMethods, GUEST_ID_TYPES, PAYMENT_METHODS, useBranchProfile, type Booking, type BookingRegister,
   type ClientCredit, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room, type TillSession,
 } from '../../lib/bnb'
 import { phoneComplete, tail9ish } from './wa-util'
@@ -135,6 +135,11 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   const clients = useMemo(() => clientDirectory(bookings), [bookings])
   const liveBookings = useMemo(() => bookings.filter((b) => b.status === 'reserved' || b.status === 'occupied'), [bookings])
   const activePackages = useMemo(() => packages.filter((p) => p.status === 'active'), [packages])
+  /** Money channels the branch accepts — a method switched off in branch
+   *  settings drops out of the payment chips the flow offers. */
+  const profile = useBranchProfile().data
+  const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
+  const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
 
   const open = tills.find((s) => s.status === 'open')
   const foreign = !!open && open.opened_by !== me.id
@@ -346,7 +351,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
           billMsg(d),
           {
             text: 'How is the guest paying?',
-            chips: CHECKIN_METHODS.map((m) => ({ act: `pay:${m.value}`, label: m.label })),
+            chips: checkinMethods.map((m) => ({ act: `pay:${m.value}`, label: m.label })),
           },
         ])
         break
@@ -387,7 +392,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
       case 'premethod':
         bot([{
           text: `How did they pay the ${formatMoney(Number(d.deposit) || 0)}?`,
-          chips: PAYMENT_METHODS.map((m) => ({ act: `prepay:${m.value}`, label: m.label })),
+          chips: payMethods.map((m) => ({ act: `prepay:${m.value}`, label: m.label })),
         }])
         break
       case 'preref':
@@ -443,7 +448,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
         break
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [me.first_name, rooms, activePackages, liveBookings, creditTotal, owedTotal, applyCredit])
+  }, [me.first_name, rooms, activePackages, liveBookings, creditTotal, owedTotal, applyCredit, checkinMethods, payMethods])
 
   /** Rooms offered to party position gi (-1 = main guest, n = companion n) —
    *  free rooms first, taken ones greyed at the bottom. */

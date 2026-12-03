@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
 import { fmtD, fmtDT } from './wa-util'
 import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, wa } from './chat-ui'
@@ -67,6 +67,10 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   const next = history.find((b) => b.status === 'reserved' && new Date(b.start).getTime() > Date.now())
   const open = tills.find((s) => s.status === 'open')
   const foreign = !!open && open.opened_by !== me.id
+  /** Money channels the branch accepts — a method switched off in branch
+   *  settings drops out of the payment chips the flow offers. */
+  const profile = useBranchProfile().data
+  const checkinMethods = enabledMethods(profile, CHECKIN_METHODS)
 
   const push = useCallback((m: Omit<Msg, 'id' | 'ts'>) => {
     setMsgs((ms) => [...ms, { ...m, id: idRef.current++, ts: Date.now() }])
@@ -157,7 +161,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method' })
     bot([{
       text: `${b.guest_name} owes ${formatMoney(owing)} on this booking. How are they paying?`,
-      chips: CHECKIN_METHODS.filter((m) => m.value !== 'later').map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+      chips: checkinMethods.filter((m) => m.value !== 'later').map((m) => ({ act: `pm:${m.value}`, label: m.label })),
     }])
   }
 
@@ -186,7 +190,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
     setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method', checkin: true })
     bot([{
       text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation — how are they settling it?`,
-      chips: CHECKIN_METHODS.map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+      chips: checkinMethods.map((m) => ({ act: `pm:${m.value}`, label: m.label })),
     }])
   }
 
@@ -237,7 +241,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         if (!open) return bot([{ text: 'The counter till is closed — open it before refunding.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
         return bot([{
           text: `Refunding ${formatMoney(held)} — which channel hands it back?`,
-          chips: CHECKIN_METHODS.filter((m) => m.value !== 'later').map((m) => ({ act: `cor:${m.value}:${b.id}`, label: m.label })),
+          chips: checkinMethods.filter((m) => m.value !== 'later').map((m) => ({ act: `cor:${m.value}:${b.id}`, label: m.label })),
         }])
       }
       case 'cor': {

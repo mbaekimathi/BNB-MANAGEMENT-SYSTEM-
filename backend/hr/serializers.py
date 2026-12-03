@@ -13,6 +13,7 @@ BRANCH_ROLES = {
     User.Role.BRANCH_RECEPTIONIST,
     User.Role.BRANCH_STORE_MANAGER,
     User.Role.BRANCH_EMPLOYEE,
+    User.Role.BRANCH_HOUSEKEEPING,
 }
 
 # Staff roles a branch manager is allowed to hand out (no branch_manager — that's an HR decision).
@@ -20,6 +21,7 @@ TEAM_ROLES = {
     User.Role.BRANCH_RECEPTIONIST,
     User.Role.BRANCH_STORE_MANAGER,
     User.Role.BRANCH_EMPLOYEE,
+    User.Role.BRANCH_HOUSEKEEPING,
 }
 
 

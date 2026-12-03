@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, PAYMENT_METHODS, stayLength, type Booking, type PaymentMethod } from '../lib/bnb'
+import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type PaymentMethod } from '../lib/bnb'
 import { clientPath, rolePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { CheckinPayDialog } from './CheckinPay'
@@ -699,6 +699,11 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
    *  through a channel, or the house holds it as client credit. */
   const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
+  /** Refund channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be handed out through it. */
+  const profile = useBranchProfile().data
+  const refundMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const refundPick = validMethod(refundMethods, refundMethod) as PaymentMethod
   const now = useNow(30_000).getTime()
   const base = rolePath(me.role)
 
@@ -718,6 +723,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   /** Selected guests' paid-ahead money — held for nights not yet slept. */
   const heldPicked = chosen.filter((b) => Number(b.held) > 0)
   const heldTotal = heldPicked.reduce((s, b) => s + Number(b.held), 0)
+  const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
   function toggle(id: number) {
     setPicked((s) => {
@@ -749,7 +755,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
       try {
         done.push(await bnb.checkoutBooking(b.id, {
           settle,
-          ...(settle === 'refund' ? { method: refundMethod } : {}),
+          ...(settle === 'refund' ? { method: refundPick } : {}),
         }))
       } catch (err) {
         failed.push(`${b.guest_name}: ${parseApiError(err).message}`)
@@ -768,7 +774,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
           ? `${done.length} ${done.length === 1 ? 'guest' : 'guests'} checked out — ${done.map((d) => d.room_name).join(', ')} ${done.length === 1 ? 'is' : 'are'} free.`
           : '',
         credit.length ? `${credit.map((d) => d.guest_name).join(', ')} left on credit — balance still due.` : '',
-        refunding && done.length ? `${formatMoney(heldTotal)} of held advance refunded via ${refundMethod}.` : '',
+        refunding && done.length ? `${formatMoney(heldTotal)} of held advance refunded via ${refundPick}.` : '',
         settle === 'keep' && heldTotal > 0 && done.length ? `${formatMoney(heldTotal)} held as advance credit on their accounts.` : '',
         ...failed,
       ]
@@ -845,16 +851,9 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
               ) : (
                 <>
                   <div className={`mb-3 flex flex-wrap items-center gap-3`}>
-                    <label className={`flex cursor-pointer items-center gap-2 text-xs font-semibold ${t.muted}`}>
-                      <input
-                        type="checkbox"
-                        checked={allPicked}
-                        onChange={toggleAll}
-                        aria-label="Select all guests due out"
-                        className="size-4 cursor-pointer accent-sky-500"
-                      />
+                    <span className={`text-xs font-semibold ${t.muted}`}>
                       {chosen.length ? `${chosen.length} of ${list.length} selected` : 'Tick the guests leaving now'}
-                    </label>
+                    </span>
                     {unpaid > 0 && <span className={`text-[11px] ${t.muted}`}>· {unpaid} still {unpaid === 1 ? 'owes' : 'owe'} a balance</span>}
                     {heldPicked.length > 0 && (
                       <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -873,12 +872,12 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
                         </select>
                         {settle === 'refund' && (
                           <select
-                            value={refundMethod}
+                            value={refundPick}
                             onChange={(e) => setRefundMethod(e.target.value as PaymentMethod)}
                             aria-label="Refund channel"
                             className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
                           >
-                            {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                            {refundMethods.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
                           </select>
                         )}
                       </span>
@@ -894,18 +893,41 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
                       </Button>
                     </div>
                   </div>
-                  <ul className="space-y-1.5">
-                    <AnimatePresence initial={false}>
-                      {list.map((b, i) => (
-                        <DepartureRow
-                          key={b.id} t={t} b={b} i={i} now={now}
-                          checked={picked.has(b.id)} disabled={busy}
-                          onToggle={() => toggle(b.id)}
-                          to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
-                        />
-                      ))}
-                    </AnimatePresence>
-                  </ul>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[64rem] table-fixed border-collapse">
+                      <thead>
+                        <tr className={`border-b ${t.sidebarDivider}`}>
+                          <th className={`w-11 ${th}`}>
+                            <input
+                              type="checkbox"
+                              checked={allPicked}
+                              onChange={toggleAll}
+                              aria-label="Select all guests due out"
+                              className="size-4 cursor-pointer accent-sky-500"
+                            />
+                          </th>
+                          <th className={th}>Guest</th>
+                          <th className={`w-40 ${th}`}>Room</th>
+                          <th className={`w-52 ${th}`}>Due out</th>
+                          <th className={`w-32 ${th}`}>Payment</th>
+                          <th className={`w-36 ${th}`}>Status</th>
+                          <th className={`w-28 ${th} text-right`}>Portal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <AnimatePresence initial={false}>
+                          {list.map((b, i) => (
+                            <DepartureRow
+                              key={b.id} t={t} b={b} i={i} now={now}
+                              checked={picked.has(b.id)} disabled={busy}
+                              onToggle={() => toggle(b.id)}
+                              to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                            />
+                          ))}
+                        </AnimatePresence>
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
             </Panel>
@@ -916,8 +938,8 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   )
 }
 
-/** A departure card — one compact line with the tick box, guest, room,
- *  payment, countdown and the portal shortcut. */
+/** A departure row — tick box, guest, room, due time, payment, countdown
+ *  and the portal shortcut, aligned to the board's columns. */
 function DepartureRow({ t, b, i, now, checked, disabled, onToggle, to }: {
   t: WorkspaceTheme
   b: Booking
@@ -931,47 +953,80 @@ function DepartureRow({ t, b, i, now, checked, disabled, onToggle, to }: {
   const left = timeLeft(b.end, now)
   const isOverdue = left.tone === 'red'
   return (
-    <motion.li
-      layout
+    <motion.tr
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, x: -12 }}
+      exit={{ opacity: 0 }}
       transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
-      className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 ${t.radius} ${t.chip} ${checked ? 'ring-1 ring-sky-500/40' : ''}`}
+      className={`border-b transition-colors last:border-b-0 ${t.sidebarDivider} ${checked ? 'bg-sky-500/[0.07]' : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'}`}
     >
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={onToggle}
-        aria-label={`Select ${b.guest_name} for check out`}
-        className="size-4 shrink-0 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
-      />
-      <Link to={to} title={`Open ${b.guest_name}'s portal`} className="group min-w-0 flex-1 basis-48">
-        <p className="truncate text-sm font-semibold group-hover:underline">
-          {b.guest_name}
-          {b.guest_phone && (
-            <span className={`ml-2 text-xs font-normal ${t.muted}`}>
-              <Phone className="mr-0.5 inline size-3" />{b.guest_phone}
-            </span>
-          )}
+      <td className="px-3 py-3 align-top">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={onToggle}
+          aria-label={`Select ${b.guest_name} for check out`}
+          className="mt-1 size-4 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
+        />
+      </td>
+      <td className="max-w-0 px-3 py-3 align-top">
+        <Link to={to} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 gap-3">
+          <span className={`grid size-10 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
+            {initials(b.guest_name)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
+            {b.guest_phone && (
+              <p className={`truncate text-xs ${t.muted}`}>
+                <Phone className="mr-1 inline size-3" />{b.guest_phone}
+              </p>
+            )}
+            {b.guest_id_number && (
+              <p className={`truncate text-xs ${t.muted}`}>
+                <IdCard className="mr-1 inline size-3" />{b.guest_id_type_label ?? 'ID'} {b.guest_id_number}
+              </p>
+            )}
+            {b.guest_notes && (
+              <p className={`truncate text-xs ${t.muted}`} title={b.guest_notes}>
+                <MessageSquare className="mr-1 inline size-3" />{b.guest_notes}
+              </p>
+            )}
+          </div>
+        </Link>
+      </td>
+      <td className="px-3 py-3 align-top text-xs">
+        <p className={`flex items-center gap-1.5 font-medium ${b.room_name ? '' : 'text-amber-600 dark:text-amber-400'}`}>
+          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name ?? 'Not allocated'}</span>
         </p>
-        <p className={`truncate text-[11px] ${isOverdue ? 'text-rose-500' : t.muted}`}>
-          <Clock className="mr-0.5 inline size-3" />Due {new Date(b.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          {b.guests > 1 && <span className="ml-1.5">· {b.guests} guests</span>}
-          {b.guest_notes && <span className="ml-1.5" title={b.guest_notes}>· {b.guest_notes}</span>}
+        <p className={`mt-1 ${t.muted}`}>
+          <Users className="mr-1 inline size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
         </p>
-      </Link>
-      <span className="flex w-28 shrink-0 items-center gap-1 truncate text-xs font-medium">
-        <BedDouble className="size-3.5 shrink-0" />{b.room_name}
-      </span>
-      <PayState t={t} b={b} />
-      <Pill tone={left.tone}>{left.text}</Pill>
-      <span className="ml-auto flex shrink-0 items-center">
-        <LinkButton t={t} to={to} className="h-8 px-2.5" title={`Open ${b.guest_name}'s portal`}>
-          <ArrowUpRight className="size-3.5" /> Portal
-        </LinkButton>
-      </span>
-    </motion.li>
+        {(b.companions?.length ?? 0) > 0 && (
+          <p className={`truncate ${t.muted}`} title={b.companions.map((c) => c.name).join(', ')}>
+            with {b.companions.map((c) => (c.room_name ? `${c.name} · ${c.room_name}` : c.name)).join(', ')}
+          </p>
+        )}
+      </td>
+      <td className="px-3 py-3 align-top text-xs">
+        <p className={`font-medium ${isOverdue ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+          <CalendarClock className="mr-1 inline size-3" />{fmtDT(b.end)}
+        </p>
+        <p className={`mt-0.5 ${t.muted}`}>In {fmtD(b.start)} · {stayLength(b)}</p>
+      </td>
+      <td className="px-3 py-3 align-top">
+        <PayState t={t} b={b} />
+      </td>
+      <td className="px-3 py-3 align-top">
+        <Pill tone={left.tone}><Clock className="mr-1 inline size-3" />{left.text}</Pill>
+      </td>
+      <td className="px-3 py-3 align-top">
+        <div className="flex items-center justify-end">
+          <LinkButton t={t} to={to} title={`Open ${b.guest_name}'s portal`}>
+            <ArrowUpRight className="size-3.5" /> Portal
+          </LinkButton>
+        </div>
+      </td>
+    </motion.tr>
   )
 }

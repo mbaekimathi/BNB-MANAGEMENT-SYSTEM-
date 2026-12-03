@@ -7,7 +7,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError } from '../lib/api'
 import {
-  bnb, CHECKIN_METHODS, PAYMENT_METHODS, type Booking, type BookingEdit, type BookingPayment,
+  bnb, CHECKIN_METHODS, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
   type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type Room,
 } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
@@ -100,6 +100,12 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
     return pays.find((p) => p.note?.trim()) ?? pays.find((p) => p.method !== 'later' && p.method !== 'voucher')
   }, [b.payments])
 
+  /** Money channels the branch accepts — a method switched off in branch
+   *  settings drops out of the pickers below and can't be submitted. */
+  const profile = useBranchProfile().data
+  const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
+
   const referral = b.referral
   /** A redeemed voucher is handed over — the referrer's details are locked. */
   const refLocked = !!referral?.redeemed_at
@@ -176,6 +182,9 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
    *  matured commission settled, or all of it already paid to the referrer. */
   const payoutState: 'not_paid' | 'partial' | 'paid' =
     Number(referral?.paid_out ?? 0) <= 0 ? 'not_paid' : payout > 0 ? 'partial' : 'paid'
+  /** The channel a payout leaves through — falls back to the first enabled
+   *  one when the referral's stored channel has since been switched off. */
+  const payoutChan = validMethod(payMethods, payoutMethod) as ExpenseMethod
   /** What the toggle hands over — a blank amount pays the whole outstanding. */
   const payoutNow = payoutOn ? (payoutAmount.trim() === '' ? payout : Number(payoutAmount) || 0) : 0
   const payoutBad = payoutOn && (payoutNow <= 0 || payoutNow > payout)
@@ -207,7 +216,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
       }
       if (referral && payoutChange) {
         try {
-          const ref = await bnb.payReferral(referral.id, { amount: payoutNow, method: payoutMethod })
+          const ref = await bnb.payReferral(referral.id, { amount: payoutNow, method: payoutChan })
           next = { ...next, referral: ref }
         } catch (e2) {
           // The edits above already saved — refresh the booking quietly and
@@ -251,7 +260,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
     act(async () => {
       const r = await bnb.addPackage(b.id, {
         package: Number(pkgId), guest: Number(pkgGuest), quantity: Number(pkgQty) || 1,
-        method: pkgMethod || undefined, reference: pkgRef.trim() || undefined,
+        method: (validMethod(payMethods, pkgMethod) || undefined) as PaymentMethod | undefined, reference: pkgRef.trim() || undefined,
       })
       setPkgId(''); setPkgQty('1'); setPkgMethod(''); setPkgRef('')
       return r.booking
@@ -261,7 +270,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
     act(async () => {
       const r = await bnb.payBooking(b.id, {
         amount: payMethod === 'later' ? 0 : Number(payAmount) || 0,
-        method: payMethod,
+        method: validMethod(checkinMethods, payMethod) as PaymentMethod,
         reference: payRef.trim() || undefined,
         note: payNote.trim() || undefined,
         paid_at: payAt ? new Date(payAt).toISOString() : undefined,
@@ -459,9 +468,9 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                   </div>
                 )}
                 <div className="w-36">
-                  <Select t={t} label="Collect via" value={pkgMethod} onChange={(e) => setPkgMethod(e.target.value as PaymentMethod | '')}>
+                  <Select t={t} label="Collect via" value={validMethod(payMethods, pkgMethod)} onChange={(e) => setPkgMethod(e.target.value as PaymentMethod | '')}>
                     <option value="">On the bill</option>
-                    {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    {payMethods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </Select>
                 </div>
                 {pkgMethod && (
@@ -505,8 +514,8 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                 {payoutOn && payout > 0 && (
                   <div className="mt-2.5 flex flex-wrap items-end gap-2">
                     <div className="w-36">
-                      <Select t={t} label="Method" value={payoutMethod} onChange={(e) => setPayoutMethod(e.target.value as ExpenseMethod)}>
-                        {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      <Select t={t} label="Method" value={payoutChan} onChange={(e) => setPayoutMethod(e.target.value as ExpenseMethod)}>
+                        {payMethods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </Select>
                     </div>
                     <div className="w-36">
@@ -533,7 +542,7 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                           ? 'Left unpaid — the commission settles automatically as the client pays.'
                           : 'Left unpaid — the commission stays owed on the voucher.'
                         : payoutNow >= payout
-                          ? `Pays the full ${formatMoney(payout)} through ${payoutMethod} — the till must be open.`
+                          ? `Pays the full ${formatMoney(payout)} through ${payoutChan} — the till must be open.`
                           : `Pays ${formatMoney(payoutNow)} now — the other ${formatMoney(payout - payoutNow)} stays owed.`}
                 </p>
               </div>
@@ -599,8 +608,8 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
                     <Input t={t} label="Amount" type="number" min={0} step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} disabled={payMethod === 'later'} />
                   </div>
                   <div className="w-36">
-                    <Select t={t} label="Method" value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
-                      {CHECKIN_METHODS.filter((m) => m.value !== 'voucher').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                    <Select t={t} label="Method" value={validMethod(checkinMethods, payMethod)} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                      {checkinMethods.filter((m) => m.value !== 'voucher').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                     </Select>
                   </div>
                   <div className="w-40">
@@ -667,6 +676,13 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
 }) {
   const [amount, setAmount] = useState(String(Number(p.amount)))
   const [method, setMethod] = useState<PaymentMethod>(p.method)
+  /** Correction targets — the branch's enabled channels plus the payment's
+   *  own method, which stays editable even after it's been switched off. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => {
+    const ms = enabledMethods(profile, PAYMENT_METHODS)
+    return ms.some((m) => m.value === p.method) ? ms : [{ value: p.method, label: p.method_label }, ...ms]
+  }, [profile, p.method, p.method_label])
   const [ref, setRef] = useState(p.reference)
   const [note, setNote] = useState(p.note)
   const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
@@ -750,7 +766,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
 
           <div className="grid gap-3 sm:grid-cols-2">
             <Select t={t} label="Method" value={method} required onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
             <Input
               t={t} label="Amount" type="number" min={0} step="0.01" required

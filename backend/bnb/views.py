@@ -5,6 +5,7 @@ from math import ceil
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.http import JsonResponse
 from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Ceil, Coalesce, Greatest
 from django.shortcuts import get_object_or_404
@@ -12,14 +13,14 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import mixins, parsers, serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
 from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
 
@@ -165,6 +166,33 @@ class BranchViewSet(
         return Response({"code": code, "available": not taken})
 
 
+def _profile_branch(request):
+    """Which branch a profile/sync request works on — company roles pick with
+    `?branch=<id>`, branch staff always work their own branch."""
+    user = request.user
+    if user.role in BNB_ROLES:
+        branch_id = request.query_params.get("branch")
+        if not branch_id:
+            raise serializers.ValidationError({"branch": "Pick a branch."})
+        branch = Branch.objects.filter(pk=branch_id).first()
+        if branch is None:
+            raise NotFound("That branch doesn't exist.")
+        return branch
+    if user.branch_id is None:
+        raise serializers.ValidationError({"detail": "Your account isn't allocated to a branch yet."})
+    return user.branch
+
+
+def _sheet_status(settings_obj):
+    return {
+        "enabled": bool(settings_obj and settings_obj.sheet_sync_enabled),
+        "configured": bool(settings_obj and settings_obj.sheet_webapp_url),
+        "dirty": bool(settings_obj and settings_obj.sheet_dirty),
+        "last_synced_at": settings_obj.sheet_last_synced_at if settings_obj else None,
+        "last_error": settings_obj.sheet_last_error if settings_obj else "",
+    }
+
+
 class BranchProfileView(APIView):
     """The caller's own branch profile — details, payment methods and guest
     messaging. Branch staff read it; the branch manager (and Admin/IT Support)
@@ -173,27 +201,35 @@ class BranchProfileView(APIView):
     permission_classes = [CanManageBranchProfile]
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
-    def _branch(self, request):
-        user = request.user
-        if user.role in BNB_ROLES:
-            branch_id = request.query_params.get("branch")
-            if not branch_id:
-                raise serializers.ValidationError({"branch": "Pick a branch."})
-            branch = Branch.objects.filter(pk=branch_id).first()
-            if branch is None:
-                raise NotFound("That branch doesn't exist.")
-            return branch
-        if user.branch_id is None:
-            raise serializers.ValidationError({"detail": "Your account isn't allocated to a branch yet."})
-        return user.branch
-
     def get(self, request):
-        return Response(BranchProfileSerializer(self._branch(request)).data)
+        return Response(BranchProfileSerializer(_profile_branch(request)).data)
 
     def patch(self, request):
-        serializer = BranchProfileSerializer(self._branch(request), data=request.data, partial=True)
+        serializer = BranchProfileSerializer(_profile_branch(request), data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         return Response(BranchProfileSerializer(serializer.save()).data)
+
+
+class BranchSheetSyncView(APIView):
+    """The branch's Google Sheets mirror — GET reports the push status, POST
+    pushes a fresh snapshot right now (the "Sync now" button)."""
+
+    permission_classes = [CanManageBranchProfile]
+
+    def get(self, request):
+        return Response(_sheet_status(getattr(_profile_branch(request), "settings", None)))
+
+    def post(self, request):
+        branch = _profile_branch(request)
+        settings_obj = getattr(branch, "settings", None)
+        if not (settings_obj and settings_obj.sheet_sync_enabled):
+            raise serializers.ValidationError({"sheet_sync_enabled": "Turn on Google Sheets sync first."})
+        if not settings_obj.sheet_webapp_url:
+            raise serializers.ValidationError({"sheet_webapp_url": "Paste the Apps Script web app URL first."})
+        from .sheetsync import flush_branch
+        ok = flush_branch(branch.pk)
+        settings_obj.refresh_from_db()
+        return Response({"ok": ok, **_sheet_status(settings_obj)})
 
 
 class RoomViewSet(viewsets.ModelViewSet):
@@ -355,6 +391,10 @@ class BookingViewSet(
         if user.role in BNB_ROLES:
             if branch := params.get("branch"):
                 qs = qs.filter(branch_id=branch)
+        elif self.action == "list" and params.get("scope") == "all" and user.role == User.Role.BRANCH_MANAGER:
+            # The guest-history client portal reads a client's chain-wide stay
+            # history — list-only, so every write action stays branch-scoped.
+            pass
         else:
             qs = qs.filter(branch=user.branch)
         # Filters all roles can use to keep list payloads small: `active` = live
@@ -460,13 +500,20 @@ class BookingViewSet(
     def checkin(self, request, pk=None):
         """A reservation's guest arrived — the room is now occupied. `amount`
         and `method` collect money in the same call (an open till is needed,
-        like every payment); a `later` method leaves a pay-later marker and a
-        blank body checks the guest in with the whole bill still due."""
+        like every payment) — `payments` splits it across two channels; a
+        `later` method leaves a pay-later marker and a blank body checks the
+        guest in with the whole bill still due."""
         ser = CheckinBookingSerializer(data=request.data or {})
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
         method = vd.get("method")
         amount = vd.get("amount") or Decimal(0)
+        # A split (`payments`) hands over two ready-made legs; otherwise the
+        # single method/amount pair is the one leg — 'later' a zero marker.
+        legs = vd.get("payments")
+        if legs is None:
+            legs = ([{"amount": Decimal(0) if method == "later" else amount,
+                      "method": method, "reference": vd.get("reference")}] if method else [])
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
@@ -479,33 +526,39 @@ class BookingViewSet(
                     {"detail": f"This booking is {booking.get_status_display().lower()}."}
                 )
             # Collecting money lands inside a till session, like every other payment.
-            if method and method != "later" and not self._till_open(booking.branch):
+            if any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
             booking.status = Booking.Status.OCCUPIED
             booking.save(update_fields=["status", "updated_at"])
-            payment = None
-            if method:
-                payment = BookingPayment.objects.create(
+            made = [
+                BookingPayment.objects.create(
                     booking=booking,
-                    amount=Decimal(0) if method == "later" else amount,
-                    method=method,
-                    reference=(vd.get("reference") or "").strip() or (
-                        "Pays later" if method == "later" else "Check-in payment"),
+                    amount=leg["amount"],
+                    method=leg["method"],
+                    reference=(leg.get("reference") or "").strip() or (
+                        "Pays later" if leg["method"] == "later" else "Check-in payment"),
                     note=(vd.get("note") or "").strip(),
                     paid_at=vd.get("paid_at"),
                 )
+                for leg in legs
+            ]
             # A collected payment matures the referral's commission too.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
 
         _clear_prefetch(booking)
         applied = {}
-        if payment:
-            applied["method"] = payment.method
-            applied["amount"] = str(payment.amount)
-            applied["receipt"] = payment.receipt_number
+        if made:
+            applied["method"] = made[0].method
+            applied["amount"] = str(sum(p.amount for p in made))
+            applied["receipt"] = made[0].receipt_number
+            if len(made) > 1:
+                applied["payments"] = [
+                    {"method": p.method, "amount": str(p.amount), "receipt": p.receipt_number}
+                    for p in made
+                ]
         if payout:
             applied["commission_paid"] = str(payout.amount)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
@@ -893,10 +946,16 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"room": f"{room.name} is already {other.status} for that period ({other.guest_name})."}
                 )
+            # A split (`payments`) hands over two ready-made legs; otherwise
+            # the single method/amount pair is the one leg — 'later' a marker.
             method = vd.get("method")
             amount = vd.get("amount") or Decimal(0)
+            legs = vd.get("payments")
+            if legs is None:
+                legs = ([{"amount": Decimal(0) if method == "later" else amount,
+                          "method": method, "reference": vd.get("reference")}] if method else [])
             # Collecting money lands inside a till session, like every other payment.
-            if method and method != "later" and not self._till_open(booking.branch):
+            if any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
@@ -908,16 +967,16 @@ class BookingViewSet(
             # blank falls back to the room's listed nightly rate.
             booking.rate = vd.get("rate")
             booking.save(update_fields=["kind", "status", "room", "end", "rate", "updated_at"])
-            payment = None
-            if method:
-                payment = BookingPayment.objects.create(
-                    booking=booking, amount=Decimal(0) if method == "later" else amount,
-                    method=method,
-                    reference=(vd.get("reference") or "").strip() or (
-                        "Pays later" if method == "later" else "Check-in top-up"),
+            made = [
+                BookingPayment.objects.create(
+                    booking=booking, amount=leg["amount"], method=leg["method"],
+                    reference=(leg.get("reference") or "").strip() or (
+                        "Pays later" if leg["method"] == "later" else "Check-in top-up"),
                     note=(vd.get("note") or "").strip(),
                     paid_at=vd.get("paid_at"),
                 )
+                for leg in legs
+            ]
             # A collected top-up matures the referral's commission too.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
@@ -927,11 +986,17 @@ class BookingViewSet(
             "nights": nights,
             "rate": str(booking.rate if booking.rate is not None else room.price),
         }
-        if payment:
-            applied["method"] = payment.method
-            if payment.amount:
-                applied["topup"] = str(payment.amount)
-            applied["receipt"] = payment.receipt_number
+        if made:
+            applied["method"] = made[0].method
+            collected = sum(p.amount for p in made)
+            if collected:
+                applied["topup"] = str(collected)
+            applied["receipt"] = made[0].receipt_number
+            if len(made) > 1:
+                applied["payments"] = [
+                    {"method": p.method, "amount": str(p.amount), "receipt": p.receipt_number}
+                    for p in made
+                ]
         if payout:
             applied["commission_paid"] = str(payout.amount)
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
@@ -939,9 +1004,10 @@ class BookingViewSet(
     @action(detail=True, methods=["post"])
     def pay(self, request, pk=None):
         """Record a payment on a live booking — a top-up against the bill, or
-        extra nights bought on the spot. The money lands in the open till and,
-        when `extend_nights` is set and the room stays free, the checkout pushes
-        out by that many nights at the room's nightly rate."""
+        extra nights bought on the spot; `payments` splits it across two
+        channels, a row and receipt per leg. The money lands in the open till
+        and, when `extend_nights` is set and the room stays free, the checkout
+        pushes out by that many nights at the room's nightly rate."""
         ser = PayBookingSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
@@ -954,8 +1020,11 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"detail": f"This booking is {booking.get_status_display().lower()} — only live stays take payments."}
                 )
+            # A split (`payments`) hands over two ready-made legs; otherwise
+            # the single method/amount pair is the one leg — 'later' a marker.
+            legs = vd.get("payments")
+            marker = legs is None and vd.get("method") == "later"
             # A pay-later marker moves no money — it doesn't need the drawer.
-            marker = vd["method"] == "later"
             if not marker and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
@@ -993,17 +1062,26 @@ class BookingViewSet(
                 booking.end = new_end
                 booking.save(update_fields=["end", "updated_at"])
 
-            payment = BookingPayment.objects.create(
-                booking=booking, amount=vd["amount"], method=vd["method"],
-                reference=(vd.get("reference") or "").strip() or (
-                    "Pays later" if marker else "Stay extension" if extra
-                    else "Balance settlement" if booking.status == Booking.Status.CREDIT
-                    else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
-                ),
-                note=(vd.get("note") or "").strip(),
-                paid_at=vd.get("paid_at"),
-                prepayment=booking.status == Booking.Status.RESERVED and not marker,
+            entries = legs if legs is not None else [{
+                "amount": vd.get("amount") or Decimal(0),
+                "method": vd.get("method"),
+                "reference": vd.get("reference"),
+            }]
+            fallback = (
+                "Pays later" if marker else "Stay extension" if extra
+                else "Balance settlement" if booking.status == Booking.Status.CREDIT
+                else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
             )
+            made = [
+                BookingPayment.objects.create(
+                    booking=booking, amount=e["amount"], method=e["method"],
+                    reference=(e.get("reference") or "").strip() or fallback,
+                    note=(vd.get("note") or "").strip(),
+                    paid_at=vd.get("paid_at"),
+                    prepayment=booking.status == Booking.Status.RESERVED and not marker,
+                )
+                for e in entries
+            ]
             if booking.status == Booking.Status.CREDIT:
                 # The guest came back and settled — a cleared balance reads as
                 # an ordinary completed stay again. A referenced bill's VAT
@@ -1023,7 +1101,16 @@ class BookingViewSet(
             payout = referral.auto_settle(created_by=request.user) if referral else None
 
         _clear_prefetch(booking)
-        applied = {"amount": str(vd["amount"]), "method": vd["method"], "receipt": payment.receipt_number}
+        applied = {
+            "amount": str(sum(p.amount for p in made)),
+            "method": made[0].method,
+            "receipt": made[0].receipt_number,
+        }
+        if len(made) > 1:
+            applied["payments"] = [
+                {"method": p.method, "amount": str(p.amount), "receipt": p.receipt_number}
+                for p in made
+            ]
         if payout:
             applied["commission_paid"] = str(payout.amount)
         if extra:
@@ -1292,8 +1379,12 @@ class BookingViewSet(
         """Per-client rollup — groups bookings by the same client key the app
         assigns, so the directory stays one grouped query at any table size.
         `?from=&to=` (ISO) also returns per-client range stats: a stay is
-        "in range" when it overlaps the period at all."""
+        "in range" when it overlaps the period at all. `?scope=all` widens the
+        directory to every client in the system — the manager's guest history
+        isn't limited to their own branch's register."""
         base = self.get_queryset()
+        if request.query_params.get("scope") == "all" and request.user.role == User.Role.BRANCH_MANAGER:
+            base = Booking.objects.all()
         qs = (
             base.annotate(n=_booking_nights(), late=_booking_late_nights())
             # The stored rollup key — grouping on the indexed column avoids a
@@ -1387,6 +1478,72 @@ class BookingViewSet(
             r["suspended"] = r["key"] in susp_map
             r["suspend_reason"] = max(susp_map[r["key"]]) if r["key"] in susp_map else None
             r["credit"] = credit_map.get(r["key"], Decimal(0))
+        # Which houses each client has used — the system-wide directory lists
+        # them on the Branch column; `in_house_at` names where they're checked
+        # in right now so the In-house flag says which house.
+        branch_names: dict[str, set[str]] = {}
+        house_at: dict[str, set[str]] = {}
+        for key, bname, bstatus in base.values_list("client_key", "branch__name", "status").distinct():
+            branch_names.setdefault(key, set()).add(bname)
+            if bstatus == Booking.Status.OCCUPIED:
+                house_at.setdefault(key, set()).add(bname)
+        for r in rows:
+            r["branches"] = sorted(branch_names.get(r["key"], ()))
+            r["in_house_at"] = " · ".join(sorted(house_at.get(r["key"], ()))) or None
+        # Stays per branch — the directory column counts each house's stays.
+        # A user allocated to a branch only ever sees their own house's tally.
+        stay_counts = base.exclude(status=Booking.Status.CANCELLED)
+        if request.user.branch_id:
+            stay_counts = stay_counts.filter(branch_id=request.user.branch_id)
+        stays_at: dict[str, list[dict]] = {}
+        for key, bname, n in (
+            stay_counts.values_list("client_key", "branch__name")
+            .annotate(n=Count("id")).order_by("branch__name")
+        ):
+            stays_at.setdefault(key, []).append({"branch": bname, "stays": n})
+        for r in rows:
+            r["stays_at"] = stays_at.get(r["key"], [])
+        # Clear requests — pending ones flag their rows so the desk sees the
+        # wipe waits on the admin; approved ones keep the client listed on
+        # their snapshot with an empty history, until a fresh booking under
+        # the same key rebuilds the rollup row.
+        cleared_qs = ClientClearRequest.objects.filter(
+            status=ClientClearRequest.Status.APPROVED
+        ).select_related("branch")
+        pending_qs = ClientClearRequest.objects.filter(status=ClientClearRequest.Status.PENDING)
+        if request.user.role not in BNB_ROLES:
+            cleared_qs = cleared_qs.filter(branch=request.user.branch)
+            pending_qs = pending_qs.filter(branch=request.user.branch)
+        cleared = list(cleared_qs)
+        pending_keys = set(pending_qs.values_list("key", flat=True))
+        susp_by_pair = {
+            (b, k): reason for b, k, reason in ClientSuspension.objects
+            .filter(key__in=[cr.key for cr in cleared])
+            .values_list("branch_id", "key", "reason")
+        }
+        have = {r["key"] for r in rows}
+        for r in rows:
+            r["cleared"] = False
+            r["cleared_at"] = None
+            r["clear_pending"] = r["key"] in pending_keys
+        for cr in cleared:
+            if cr.key in have or cr.key in pending_keys:
+                continue
+            susp_reason = susp_by_pair.get((cr.branch_id, cr.key))
+            rows.append({
+                "key": cr.key, "name": cr.guest_name, "phone": cr.guest_phone,
+                "email": cr.guest_email, "id_type": cr.guest_id_type,
+                "id_number": cr.guest_id_number, "nationality": cr.guest_nationality,
+                "notes": cr.guest_notes, "bookings": 0, "stays": 0, "nights": 0,
+                "billed": Decimal(0), "paid": Decimal(0), "last_visit": None,
+                "since": cr.created_at, "in_house": 0, "has_credit": 0,
+                "has_reservation": 0, "has_day_rest": 0,
+                "in_range": 0 if (frm and to) else 1, "visits": 0,
+                "suspended": susp_reason is not None, "suspend_reason": susp_reason,
+                "credit": Decimal(0), "branches": [cr.branch.name], "in_house_at": None,
+                "stays_at": [{"branch": cr.branch.name, "stays": 0}],
+                "cleared": True, "cleared_at": cr.cleared_at, "clear_pending": False,
+            })
         # Min/Max avoid CONVERT_TZ, which returns NULL on MySQL installs whose
         # timezone tables aren't loaded (that's what .dates()/`__year` rely on).
         span = base.aggregate(mn=Min("start"), mx=Max("end"))
@@ -1482,6 +1639,116 @@ class ClientPortalView(APIView):
                 return Response({"key": new_key, "suspended": True, "reason": susp.reason})
             ClientSuspension.objects.filter(branch=branch, key=new_key).delete()
             return Response({"key": new_key, "suspended": False, "reason": ""})
+
+
+def _clear_request_dict(r):
+    """One client-clear request — who asked, why, the admin's decision, and
+    the guest-details snapshot a cleared client keeps as their profile."""
+    return {
+        "id": r.id,
+        "branch": r.branch_id,
+        "branch_name": r.branch.name,
+        "key": r.key,
+        "name": r.guest_name,
+        "phone": r.guest_phone,
+        "email": r.guest_email,
+        "id_type": r.guest_id_type,
+        "id_number": r.guest_id_number,
+        "nationality": r.guest_nationality,
+        "notes": r.guest_notes,
+        "reason": r.reason,
+        "status": r.status,
+        "requested_by": r.requested_by_id,
+        "requested_by_name": r.requested_by.get_full_name() if r.requested_by_id else None,
+        "decided_by_name": r.decided_by.get_full_name() if r.decided_by_id else None,
+        "decided_at": r.decided_at,
+        "cleared_at": r.cleared_at,
+        "created_at": r.created_at,
+    }
+
+
+class ClientClearView(APIView):
+    """Ask for a client's history to be wiped — the request snapshots the
+    guest's details and records the reason, then waits for an admin's
+    approval before anything is erased."""
+
+    permission_classes = [CanManageBookings]
+
+    def post(self, request, key):
+        reason = (request.data.get("reason") or "").strip()
+        if not reason:
+            raise serializers.ValidationError({"reason": "Say why this client's history should be cleared."})
+        branch = request.user.branch
+        if branch is None:
+            raise serializers.ValidationError({"detail": "Your account isn't allocated to a branch yet."})
+        latest = Booking.objects.filter(branch=branch, client_key=key).order_by("-start").first()
+        if latest is None:
+            raise NotFound("No client matches that link.")
+        if ClientClearRequest.objects.filter(
+            branch=branch, key=key, status=ClientClearRequest.Status.PENDING
+        ).exists():
+            raise serializers.ValidationError({"detail": "A clear request for this client is already waiting for approval."})
+        req = ClientClearRequest.objects.create(
+            branch=branch, key=key, reason=reason, requested_by=request.user,
+            guest_name=latest.guest_name, guest_phone=latest.guest_phone,
+            guest_email=latest.guest_email, guest_id_type=latest.guest_id_type,
+            guest_id_number=latest.guest_id_number,
+            guest_nationality=latest.guest_nationality, guest_notes=latest.guest_notes,
+        )
+        return Response(_clear_request_dict(req), status=status.HTTP_201_CREATED)
+
+
+class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """History-clear requests — the desk files them with a reason; the admin
+    reads pending ones and approves or declines. Approving erases every
+    booking and transaction under the key at the branch; the guest's details
+    survive on the request itself, so the client keeps a bare profile."""
+
+    permission_classes = [CanManageBookings]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = ClientClearRequest.objects.select_related("branch", "requested_by", "decided_by")
+        user = self.request.user
+        if user.role not in BNB_ROLES:
+            qs = qs.filter(branch=user.branch)
+        if s := self.request.query_params.get("status"):
+            qs = qs.filter(status=s)
+        return qs[:200]
+
+    def list(self, request, *args, **kwargs):
+        return Response([_clear_request_dict(r) for r in self.get_queryset()])
+
+    def _decide(self, request, pk, approve):
+        """Decide a pending request — admins only. Approving erases the
+        client's bookings at the branch; their details live on the request."""
+        if request.user.role != User.Role.ADMIN:
+            raise PermissionDenied("Only the admin approves client clears.")
+        with transaction.atomic():
+            req = get_object_or_404(
+                ClientClearRequest.objects.select_for_update().select_related("branch"), pk=pk
+            )
+            if req.status != ClientClearRequest.Status.PENDING:
+                raise serializers.ValidationError({"detail": f"This request is already {req.status}."})
+            deleted = 0
+            if approve:
+                # Companions, packages, payments, corrections, vouchers and
+                # the referral cascade off the bookings; tickets lose their link.
+                deleted, _ = Booking.objects.filter(branch_id=req.branch_id, client_key=req.key).delete()
+                req.cleared_at = timezone.now()
+            req.status = ClientClearRequest.Status.APPROVED if approve else ClientClearRequest.Status.DECLINED
+            req.decided_by = request.user
+            req.decided_at = timezone.now()
+            req.save(update_fields=["status", "decided_by", "decided_at", "cleared_at"])
+        return Response({"request": _clear_request_dict(req), "deleted": deleted})
+
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        return self._decide(request, pk, approve=True)
+
+    @action(detail=True, methods=["post"])
+    def decline(self, request, pk=None):
+        return self._decide(request, pk, approve=False)
 
 
 class ReferralViewSet(
@@ -1702,7 +1969,7 @@ class TillViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = (
-            TillSession.objects.select_related("branch", "opened_by", "closed_by")
+            TillSession.objects.select_related("branch", "opened_by", "closed_by", "close_requested_by")
             .prefetch_related(
                 "drawings__created_by", "expenses__created_by", "stock_purchases__created_by"
             )
@@ -1878,6 +2145,56 @@ class TillViewSet(
             session.save(update_fields=["closing_count", "closing_mpesa", "closing_card", "closing_note", "closed_by", "closed_at"])
             self._clock_out(session.opened_by)
         return Response(self.get_serializer(session).data)
+
+    @staticmethod
+    def _light(session):
+        """The live session's status without the report numbers — the desk gate
+        polls this on a timer, so it skips the list endpoint's aggregation."""
+        return {
+            "id": session.pk,
+            "opened_by": session.opened_by_id,
+            "opened_by_name": session.opened_by.get_full_name() if session.opened_by_id else None,
+            "opened_at": session.opened_at,
+            "close_requested_by": session.close_requested_by_id,
+            "close_requested_by_name": (
+                session.close_requested_by.get_full_name() if session.close_requested_by_id else None
+            ),
+            "close_requested_at": session.close_requested_at,
+        }
+
+    @action(detail=False, methods=["get"])
+    def current(self, request):
+        """The branch's open session as a light status — null when the till is closed."""
+        session = self.get_queryset().filter(closed_at__isnull=True).first()
+        if session is None:
+            return JsonResponse(None, safe=False)
+        return Response(self._light(session))
+
+    @action(detail=True, methods=["post"], url_path="request-close")
+    def request_close(self, request, pk=None):
+        """A colleague waiting on the till asks the holder to close — the
+        holder's gate flags the request until they dismiss it or close."""
+        session = self.get_object()
+        if session.closed_at:
+            raise serializers.ValidationError({"detail": "This till session is already closed."})
+        if session.opened_by_id == request.user.id:
+            raise serializers.ValidationError({"detail": "This session is yours — just close it."})
+        session.close_requested_by = request.user
+        session.close_requested_at = timezone.now()
+        session.save(update_fields=["close_requested_by", "close_requested_at"])
+        return Response(self._light(session))
+
+    @action(detail=True, methods=["post"], url_path="dismiss-request")
+    def dismiss_request(self, request, pk=None):
+        """The holder clears a colleague's close request — a fresh request
+        re-flags it."""
+        session = self.get_object()
+        if session.opened_by_id != request.user.id and request.user.role not in BNB_ROLES:
+            raise PermissionDenied("Only the till holder can dismiss a close request.")
+        session.close_requested_by = None
+        session.close_requested_at = None
+        session.save(update_fields=["close_requested_by", "close_requested_at"])
+        return Response(self._light(session))
 
     @action(detail=True, methods=["post"])
     def drawings(self, request, pk=None):

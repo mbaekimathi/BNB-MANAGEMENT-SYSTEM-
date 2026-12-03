@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, Calculator, ChevronDown, Clock, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, BellRing, Calculator, Check, ChevronDown, ChevronUp, Clock, DoorClosed, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
@@ -7,11 +7,12 @@ import { ThemeToggle } from '../ThemeToggle'
 import { parseApiError, type Employee } from '../../lib/api'
 import { bnb } from '../../lib/bnb'
 import { hr, useApi, type ClockAction } from '../../lib/hr'
-import { useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
+import { chime, useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
 import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
+import { ClearRequestNags } from './ClearRequestNags'
 import { DepartureNags } from './DepartureNags'
 
 /** An in-page section the sidebar links to by anchor — the client portal's
@@ -371,25 +372,167 @@ function UserMenu({ workspace, user, basePath, onLogout }: {
 }
 
 /** Till gate for receptionists — no open session prompts them to open one ("clock
- *  in"); a session held by a colleague puts the desk into view-only. The owner
- *  sees nothing and works normally. Rendered above the page content. */
+ *  in"); a session held by a colleague puts the desk into view-only behind a
+ *  popup that can ask them to close or dismiss into a corner widget. The owner
+ *  sees nothing but a colleague's close request and works normally. Rendered
+ *  above the page content. */
 function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: Employee; basePath: string }) {
   const t = workspace.theme
   const gated = user.role === 'branch_receptionist' && !!user.branch
-  const { data } = useApi(() => (gated ? bnb.tills({ open: '1' }) : Promise.resolve(null)), [gated])
+  const { data, reload } = useApi(async () => ({ open: gated ? await bnb.currentTill() : null }), [gated])
   const [dismissed, setDismissed] = useState(false)
-  if (!gated || !data) return null
-  const open = data.find((s) => s.status === 'open')
-  if (open?.opened_by === user.id) return null
+  const [busy, setBusy] = useState(false)
+  const [flash, setFlash] = useState('')
+  const open = data?.open ?? null
+  const mine = !!open && open.opened_by === user.id
+  const held = !!open && !mine
 
-  if (open) {
+  // Poll while gated so a colleague's request — or the till freeing up — lands live.
+  useEffect(() => {
+    if (!gated) return
+    const i = setInterval(reload, 30_000)
+    return () => clearInterval(i)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gated])
+
+  // The held till closing re-arms the prompt so the open-till modal pops.
+  const wasHeld = useRef(false)
+  useEffect(() => {
+    if (wasHeld.current && !held) setDismissed(false)
+    wasHeld.current = held
+  }, [held])
+
+  // A fresh close request chimes the holder — once per request, not on mount.
+  const seenRequest = useRef<string | null | undefined>(undefined)
+  const requestAt = mine ? open?.close_requested_at ?? null : null
+  useEffect(() => {
+    if (seenRequest.current === undefined) {
+      seenRequest.current = requestAt
+      return
+    }
+    if (requestAt && requestAt !== seenRequest.current) chime()
+    seenRequest.current = requestAt
+  }, [requestAt])
+
+  if (!gated || !data) return null
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true)
+    setFlash('')
+    try {
+      await fn()
+      reload()
+    } catch (e) {
+      setFlash(parseApiError(e).message)
+      setDismissed(false) // reopen the popup so the error is visible
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // The holder's side — a colleague asked them to close the till.
+  if (mine) {
+    if (!open?.close_requested_at) return null
     return (
       <div className={`mb-5 flex items-center gap-3 px-4 py-3 text-sm ${t.radius} ${t.chip}`}>
-        <Lock className="size-4 shrink-0" />
+        <BellRing className="size-4 shrink-0" />
         <p className="min-w-0 flex-1">
-          <b>View only</b> — {open.opened_by_name ?? 'Another receptionist'} has the till open. You can look around, but nothing can be changed until they close it.
+          <b>{open.close_requested_by_name ?? 'A colleague'}</b> asked you to close the till — hand it over when you're done.
+          {flash ? <span className="mt-0.5 block text-xs text-red-500">{flash}</span> : null}
         </p>
+        <Link to={`${basePath}/accounts/counter`} className={`inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navActive}`}>
+          <Calculator className="size-3.5" /> Open counter
+        </Link>
+        <button
+          type="button" disabled={busy}
+          onClick={() => act(() => bnb.dismissTillRequest(open.id))}
+          className={`shrink-0 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navIdle} disabled:opacity-60`}
+        >
+          Dismiss
+        </button>
       </div>
+    )
+  }
+
+  if (held && open) {
+    const name = open.opened_by_name ?? 'Another receptionist'
+    const first = open.opened_by_name?.split(' ')[0] ?? 'them'
+    /** A close request already waits on the holder — mine or a colleague's. */
+    const asked = !!open.close_requested_at
+    const ask = () =>
+      act(async () => {
+        await bnb.requestTillClose(open.id)
+        setDismissed(true) // dock to the corner — the widget shows the request waiting
+      })
+
+    if (dismissed) {
+      return (
+        <motion.div
+          role="status" aria-label="Till held by a colleague"
+          initial={{ opacity: 0, y: 16, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+          className={`fixed bottom-24 right-4 z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden shadow-2xl md:bottom-6 md:right-6 ${t.radius} ${t.root}`}
+        >
+          <div className="flex items-center gap-3 px-4 py-3">
+            <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Lock className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold">View only</p>
+              <p className={`truncate text-[11px] ${t.muted}`}>{name} has the till</p>
+            </div>
+            <button
+              type="button" onClick={() => setDismissed(false)}
+              aria-label="Show till options" title="Show till options"
+              className={`grid size-8 shrink-0 place-items-center ${t.radius} ${t.navIdle}`}
+            >
+              <ChevronUp className="size-4" />
+            </button>
+          </div>
+          <button
+            type="button" disabled={busy || asked} onClick={ask}
+            className={`flex w-full items-center justify-center gap-2 border-t px-4 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${t.navIdle}`}
+          >
+            {asked ? <><Check className="size-3.5" /> Close requested</> : busy ? 'Asking…' : <><DoorClosed className="size-3.5" /> Ask {first} to close</>}
+          </button>
+        </motion.div>
+      )
+    }
+
+    return (
+      <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+        <button type="button" aria-label="Dismiss" onClick={() => setDismissed(true)} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+        <motion.div
+          role="dialog" aria-modal="true" aria-label="Till held by a colleague"
+          initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+          transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+          className={`relative my-auto w-full max-w-md overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+        >
+          <div className="flex items-center gap-3 px-5 py-4">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Lock className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`text-base ${t.heading}`}>View only — {name} has the till</h3>
+              <p className={`text-xs ${t.muted}`}>Session open at {user.branch_name ?? 'your branch'}</p>
+            </div>
+          </div>
+          <p className={`px-5 text-sm ${t.muted}`}>
+            You can look around, but nothing can be changed until the till is yours — ask {first} to close it, or wait for the handover and open your own.
+            {flash ? <span className="mt-1 block text-red-500">{flash}</span> : null}
+          </p>
+          <div className="flex items-center justify-end gap-2 px-5 py-4">
+            <button type="button" onClick={() => setDismissed(true)} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle}`}>Dismiss</button>
+            <button
+              type="button" disabled={busy || asked} onClick={ask}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}
+            >
+              {asked ? <><Check className="size-4" /> Request sent</> : busy ? 'Asking…' : <><DoorClosed className="size-4" /> Ask {first} to close</>}
+            </button>
+          </div>
+        </motion.div>
+      </motion.div>
     )
   }
   if (dismissed) return null
@@ -754,6 +897,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
+            {user.role === 'admin' && <ClearRequestNags t={t} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

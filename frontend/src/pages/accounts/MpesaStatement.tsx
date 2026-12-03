@@ -1,7 +1,7 @@
 import { Banknote, HandCoins, ReceiptText, Users } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, type Booking } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
@@ -63,7 +63,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, profile } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -120,6 +120,15 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
+      ) : profile != null && !methodOn(profile, 'mpesa') ? (
+        <Panel t={t}>
+          <Empty
+            t={t}
+            icon={Banknote}
+            title="M-Pesa is switched off"
+            text="The M-Pesa channel is disabled under Branch settings → Payments, so this statement has nothing to report on. Switch it back on and M-Pesa collections reappear here."
+          />
+        </Panel>
       ) : loading ? (
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (

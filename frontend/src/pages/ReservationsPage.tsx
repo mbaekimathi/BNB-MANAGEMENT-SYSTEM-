@@ -12,7 +12,7 @@ import { printReceipt, type ReceiptLine } from './receiptDoc'
 import { printGuestList } from './guestListDoc'
 import { clientPath } from '../lib/roles'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, clientKeyOf, dayRestHours, PAYMENT_METHODS, stayLength, type Booking, type BookingStatus, type ClientCredit, type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room } from '../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, clientKeyOf, dayRestHours, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type BookingStatus, type ClientCredit, type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room } from '../lib/bnb'
 import { localDigits, phoneComplete } from '../lib/countries'
 import { formatMoney, useApi } from '../lib/hr'
 import { useNow } from '../lib/time'
@@ -1048,6 +1048,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // The tax-reference popup — an optional extra on card 3, opened by its chip.
   const [taxOpen, setTaxOpen] = useState(false)
   const [payEdits, setPayEdits] = useState<Partial<Record<number, PayEdit>>>({})
+  /** Money channels the branch accepts — a method switched off in branch
+   *  settings drops out of the pickers below and can't be submitted. */
+  const profile = useBranchProfile().data
+  const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
   // Extra packages picked per room-holder — `picked[gi]` lists catalogue ids;
   // the same party-position key payments use (0 = main guest). `pkgFor` holds
   // which guest's package popup is open.
@@ -1445,7 +1450,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         // rest) pays out automatically as the client pays.
         ...(hasRef ? {
           referrer_payout_status: refStatus,
-          referrer_payout_method: (form.ref_payout_method || 'cash') as ExpenseMethod,
+          referrer_payout_method: validMethod(payMethods, form.ref_payout_method || 'cash') as ExpenseMethod,
           referrer_payout_amount: refStatus === 'partial' ? refPayAmount : null,
         } : {}),
         // Package picks travel with the booking — the same party-position key
@@ -1465,7 +1470,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         payments: mode === 'reserve' && !payers.length
           ? tillOpen && Number(preRow.amount) > 0
             ? [{
-                guest: 0, amount: Number(preRow.amount), method: preRow.method as PaymentMethod,
+                guest: 0, amount: Number(preRow.amount), method: validMethod(payMethods, preRow.method) as PaymentMethod,
                 reference: preRow.reference.trim() || 'Reservation prepayment',
                 note: preRow.note.trim(),
                 paid_at: preRow.paid_at ? new Date(preRow.paid_at).toISOString() : null,
@@ -1479,7 +1484,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   // and the guest settles it on arrival or during the stay.
                   const later = r.method === 'later'
                   return {
-                    guest: p.gi, amount: later ? 0 : Number(r.amount), method: r.method as PaymentMethod,
+                    guest: p.gi, amount: later ? 0 : Number(r.amount), method: validMethod(checkinMethods, r.method) as PaymentMethod,
                     reference: later ? '' : r.reference.trim(),
                     note: r.note.trim(),
                     paid_at: later ? null : r.paid_at ? new Date(r.paid_at).toISOString() : null,
@@ -1992,11 +1997,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 <option value="paid" disabled={paidNow < billTotal}>Paid (full amount)</option>
               </Select>
               <Select
-                t={t} label="Payout method" value={form.ref_payout_method || 'cash'}
+                t={t} label="Payout method" value={validMethod(payMethods, form.ref_payout_method || 'cash')}
                 onChange={(e) => { put('ref_payout_method', e.target.value); clearErr('referrer_payout_method') }}
                 error={errors.referrer_payout_method}
               >
-                {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {payMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
               {refStatus === 'partial' && (
                 <Input
@@ -2413,7 +2418,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   error={errors.pre_amount} placeholder="0.00"
                 />
                 <Select
-                  t={t} label="Method" value={preRow.method}
+                  t={t} label="Method" value={validMethod(payMethods, preRow.method)}
                   onChange={(e) => {
                     const m = e.target.value as PaymentMethod | ''
                     setPreField('method', m)
@@ -2423,7 +2428,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   error={errors.pre_method}
                 >
                   <option value="">No prepayment</option>
-                  {PAYMENT_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  {payMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </Select>
                 {preRow.method !== '' && preRow.method !== 'cash' && (
                   <Input
@@ -2486,7 +2491,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   </p>
                   <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                     <Select
-                      t={t} label="Method" value={row.method}
+                      t={t} label="Method" value={validMethod(checkinMethods, row.method)}
                       onChange={(e) => {
                         const m = e.target.value as PaymentMethod | ''
                         setPay(p.gi, 'method', m)
@@ -2505,7 +2510,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                       error={errors[`p${p.gi}method`]}
                     >
                       <option value="" disabled>Pick a method</option>
-                      {CHECKIN_METHODS.map((o) => <option key={o.value} value={o.value}>{mode === 'reserve' && o.value === 'later' ? 'Pays on arrival' : o.label}</option>)}
+                      {checkinMethods.map((o) => <option key={o.value} value={o.value}>{mode === 'reserve' && o.value === 'later' ? 'Pays on arrival' : o.label}</option>)}
                     </Select>
                     <Input
                       t={t} label={dayRest ? 'House charge' : 'House rate / night'} type="number" min={0} step="0.01"

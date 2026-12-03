@@ -9,6 +9,7 @@ export const ROLE_SLUGS: Record<Role, string> = {
   branch_manager: 'branch-manager',
   branch_receptionist: 'branch-receptionist',
   branch_employee: 'branch-employee',
+  branch_housekeeping: 'branch-housekeeping',
 }
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -20,10 +21,11 @@ export const ROLE_LABELS: Record<Role, string> = {
   branch_manager: 'Branch Manager',
   branch_receptionist: 'Branch Receptionist',
   branch_employee: 'Branch Employee',
+  branch_housekeeping: 'Branch Housekeeping',
 }
 
 /** Roles that work at a single BnB branch (rather than company-wide). */
-export const BRANCH_ROLES: Role[] = ['branch_manager', 'branch_receptionist', 'branch_store_manager', 'branch_employee']
+export const BRANCH_ROLES: Role[] = ['branch_manager', 'branch_receptionist', 'branch_store_manager', 'branch_employee', 'branch_housekeeping']
 
 export const isBranchRole = (role: Role) => BRANCH_ROLES.includes(role)
 

@@ -8,6 +8,7 @@ BRANCH_ROLES = {
     User.Role.BRANCH_RECEPTIONIST,
     User.Role.BRANCH_STORE_MANAGER,
     User.Role.BRANCH_EMPLOYEE,
+    User.Role.BRANCH_HOUSEKEEPING,
 }
 
 ROOM_VIEW_ROLES = BNB_ROLES | BRANCH_ROLES
@@ -155,6 +156,11 @@ class TillOwnerWriteOnly(BasePermission):
         user = request.user
         if not (user and user.is_authenticated):
             return False
+        # A colleague's "please close" ping is the one write a non-owner
+        # receptionist gets — the action itself checks the session is open
+        # and not theirs.
+        if getattr(view, "action", None) == "request_close":
+            return True
         # The lock is on the front-desk role; managers and company roles keep
         # their oversight writes, and other staff keep theirs.
         if user.role != User.Role.BRANCH_RECEPTIONIST or user.branch_id is None:

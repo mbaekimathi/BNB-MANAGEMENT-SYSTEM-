@@ -1,7 +1,7 @@
 import { ArrowDownToLine, ArrowLeftRight, Banknote, HandCoins, Scale, TrendingUp, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, type Tone } from '../../components/hr/ui'
-import { bnb, DRAWING_LABEL, type Expense, type PaymentMethod } from '../../lib/bnb'
+import { bnb, DRAWING_LABEL, methodOn, type Expense, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
@@ -25,7 +25,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, profile } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -168,8 +168,15 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, credits: creditBal, advances: report.advHeld },
   ]
   const netCh = { cash: closeBal.cash - openBal.cash, mpesa: closeBal.mpesa - openBal.mpesa, visa: closeBal.visa - openBal.visa }
+  /** Channel columns — a money channel switched off in branch settings drops
+   *  out of the matrix; credits and advances are channel-less, they always show. */
+  const chans = ([
+    { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash },
+    { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa },
+    { key: 'visa' as const, label: 'Visa', hue: CH_HUE.visa },
+  ]).filter((c) => methodOn(profile, c.key))
   /** Row totals skip advances — that money is already counted in its channel. */
-  const rowTotal = (r: MatrixRow) => sum([r.cash, r.mpesa, r.visa, r.credits].filter((c): c is number => c != null))
+  const rowTotal = (r: MatrixRow) => sum([...chans.map((c) => r[c.key]), r.credits].filter((c): c is number => c != null))
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
   const totalIn = report.payments.reduce((s, { p }) => s + Number(p.amount), 0) + report.deposits
@@ -188,10 +195,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`General money flow report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
     lines.push('MONEY FLOW BY CHANNEL')
-    lines.push(',Cash,M-Pesa,Visa,Credits,Advances,Total')
+    lines.push(['', ...chans.map((c) => c.label), 'Credits', 'Advances', 'Total'].map(esc).join(','))
     const csvNum = (n: number | null) => (n == null ? '' : n.toFixed(2))
-    matrix.forEach((r) => lines.push([r.label, csvNum(r.cash), csvNum(r.mpesa), csvNum(r.visa), csvNum(r.credits), csvNum(r.advances), rowTotal(r).toFixed(2)].map(esc).join(',')))
-    lines.push(['Net change', netCh.cash.toFixed(2), netCh.mpesa.toFixed(2), netCh.visa.toFixed(2), '', (netCh.cash + netCh.mpesa + netCh.visa).toFixed(2)].map(esc).join(','))
+    matrix.forEach((r) => lines.push([r.label, ...chans.map((c) => csvNum(r[c.key])), csvNum(r.credits), csvNum(r.advances), rowTotal(r).toFixed(2)].map(esc).join(',')))
+    lines.push(['Net change', ...chans.map((c) => netCh[c.key].toFixed(2)), '', chans.reduce((n, c) => n + netCh[c.key], 0).toFixed(2)].map(esc).join(','))
     lines.push('')
     lines.push('SALES')
     lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
@@ -255,9 +262,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                     <th className={`${TH} ${t.muted}`}> </th>
-                    <th className={`${TH} text-right ${TXT[CH_HUE.cash]}`}>Cash</th>
-                    <th className={`${TH} text-right ${TXT[CH_HUE.mpesa]}`}>M-Pesa</th>
-                    <th className={`${TH} text-right ${TXT[CH_HUE.visa]}`}>Visa</th>
+                    {chans.map((c) => (
+                      <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
+                    ))}
                     <th className={`${TH} text-right ${TXT.teal}`}>Credits</th>
                     <th className={`${TH} text-right ${TXT.violet}`}>Advances</th>
                     <th className={`${TH} text-right ${t.muted}`}>Total</th>
@@ -267,9 +274,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                   {matrix.map((r) => (
                     <tr key={r.label} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                       <td className={`${TD} text-xs font-semibold`}>{r.label}</td>
-                      <td className={`${TD} text-right`}>{cell(r.cash, CH_HUE.cash)}</td>
-                      <td className={`${TD} text-right`}>{cell(r.mpesa, CH_HUE.mpesa)}</td>
-                      <td className={`${TD} text-right`}>{cell(r.visa, CH_HUE.visa)}</td>
+                      {chans.map((c) => (
+                        <td key={c.key} className={`${TD} text-right`}>{cell(r[c.key], c.hue)}</td>
+                      ))}
                       <td className={`${TD} text-right`}>{cell(r.credits, 'teal')}</td>
                       <td className={`${TD} text-right`}>{cell(r.advances, 'violet')}</td>
                       <td className={`${TD} text-right font-semibold`}>{rowTotal(r) ? formatMoney(rowTotal(r)) : dash}</td>
@@ -279,12 +286,12 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <tfoot>
                   <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                     <td className={`border-r ${GRID} px-2 py-2.5`}>Net change</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.cash]}`}>{formatMoney(netCh.cash)}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.mpesa]}`}>{formatMoney(netCh.mpesa)}</td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.visa]}`}>{formatMoney(netCh.visa)}</td>
+                    {chans.map((c) => (
+                      <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{formatMoney(netCh[c.key])}</td>
+                    ))}
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
-                    <td className="px-2 py-2.5 text-right">{formatMoney(netCh.cash + netCh.mpesa + netCh.visa)}</td>
+                    <td className="px-2 py-2.5 text-right">{formatMoney(chans.reduce((n, c) => n + netCh[c.key], 0))}</td>
                   </tr>
                 </tfoot>
               </table>

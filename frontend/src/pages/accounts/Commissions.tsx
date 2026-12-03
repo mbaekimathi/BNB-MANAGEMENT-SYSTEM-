@@ -1,9 +1,9 @@
 import { AnimatePresence } from 'framer-motion'
 import { Award, Banknote, CheckCircle2, Gift, Hourglass, Users, Wallet } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Select, Stat, type Tone } from '../../components/hr/ui'
 import { parseApiError, type FieldErrors } from '../../lib/api'
-import { bnb, PAYMENT_METHODS, type ExpenseMethod, type Referral, type ReferralMaturity } from '../../lib/bnb'
+import { bnb, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type ExpenseMethod, type Referral, type ReferralMaturity } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { Dialog, DialogFooter, TillGateDialog } from './Dialog'
 import type { AccountPageProps } from './types'
@@ -166,6 +166,11 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
 }) {
   const due = outstanding(r)
   const [method, setMethod] = useState<ExpenseMethod>('cash')
+  /** Payout channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be paid out through it. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const picked = validMethod(methods, method) as ExpenseMethod
   const [amount, setAmount] = useState(due.toFixed(2))
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
@@ -180,7 +185,7 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
     setBusy(true)
     setMessage('')
     try {
-      const next = await bnb.payReferral(r.id, { amount: amt, method })
+      const next = await bnb.payReferral(r.id, { amount: amt, method: picked })
       onPaid(next, amt)
     } catch (err) {
       const p = parseApiError(err)
@@ -199,8 +204,8 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
       footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Pay commission" />}
     >
       <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
-        <Select t={t} label="Payment method" value={method} onChange={(e) => setMethod(e.target.value as ExpenseMethod)} error={errors.method}>
-          {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+        <Select t={t} label="Payment method" value={picked} onChange={(e) => setMethod(e.target.value as ExpenseMethod)} error={errors.method}>
+          {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
         </Select>
         <Input
           t={t} label="Amount" type="number" min="0.01" max={due} step="0.01" required autoFocus

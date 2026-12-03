@@ -9,6 +9,7 @@ export type Role =
   | 'branch_manager'
   | 'branch_receptionist'
   | 'branch_employee'
+  | 'branch_housekeeping'
 
 export interface BranchInfo {
   id: number

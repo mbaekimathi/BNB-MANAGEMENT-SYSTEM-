@@ -22,10 +22,10 @@ class PayTests(APITestCase):
         self.till = TillSession.objects.create(branch=self.branch, opening_float=0, opened_by=self.recep)
         self.client.force_authenticate(self.recep)
 
-    def book(self, start_offset_h=-1, end_offset_d=3, room=None, kind="stay"):
+    def book(self, start_offset_h=-1, end_offset_d=3, room=None, kind="stay", status=None):
         r = self.client.post("/api/bnb/bookings/", {
             "room": (room or self.room).id, "guest_name": "Main Guest", "guest_phone": "0712345678",
-            "guests": 1, "kind": kind,
+            "guests": 1, "kind": kind, **({"status": status} if status else {}),
             "start": (timezone.now() + timedelta(hours=start_offset_h)).isoformat(),
             "end": (timezone.now() + timedelta(days=end_offset_d)).isoformat(),
         }, format="json")
@@ -92,6 +92,83 @@ class PayTests(APITestCase):
         b.status = Booking.Status.COMPLETED
         b.save(update_fields=["status"])
         self.assertEqual(self.pay(b, amount="1000", method="cash").status_code, 400)
+
+    def test_split_payment(self):
+        """A guest settling two ways at once — each leg records its own
+        payment row and receipt, `applied` carries the pair."""
+        b = self.book()
+        r = self.pay(b, payments=[
+            {"amount": "3000", "method": "mpesa", "reference": "MPX1"},
+            {"amount": "2000", "method": "cash"},
+        ])
+        self.assertEqual(r.status_code, 200, r.content)
+        applied = r.json()["applied"]
+        self.assertEqual((applied["amount"], applied["method"]), ("5000.00", "mpesa"))
+        self.assertEqual(len(applied["payments"]), 2)
+        pays = list(BookingPayment.objects.filter(booking=b).order_by("created_at", "id"))
+        self.assertEqual(len(pays), 2)
+        self.assertEqual((pays[0].amount, pays[0].method, pays[0].reference), (Decimal("3000"), "mpesa", "MPX1"))
+        self.assertEqual((pays[1].amount, pays[1].method, pays[1].reference), (Decimal("2000"), "cash", "Top-up"))
+        self.assertNotEqual(pays[0].receipt_number, pays[1].receipt_number)
+
+    def test_split_extension(self):
+        """A split can cover bought nights too — the stay still stretches."""
+        b = self.book()
+        end = b.end
+        r = self.pay(b, extend_nights=2, payments=[
+            {"amount": "6000", "method": "mpesa", "reference": "MPX2"},
+            {"amount": "4000", "method": "visa", "reference": "V123"},
+        ])
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["extra_nights"], 2)
+        b.refresh_from_db()
+        self.assertEqual(b.end, end + timedelta(days=2))
+
+    def test_split_guards(self):
+        b = self.book()
+        # Split legs replace the single method/amount — mixing them is a mistake.
+        r = self.pay(b, amount="200", method="cash", payments=[
+            {"amount": "100", "method": "cash"}, {"amount": "100", "method": "mpesa"},
+        ])
+        self.assertEqual(r.status_code, 400)
+        # One leg isn't a split, and a leg can't be 'later' or carry no money.
+        self.assertEqual(self.pay(b, payments=[{"amount": "100", "method": "cash"}]).status_code, 400)
+        self.assertEqual(self.pay(b, payments=[
+            {"amount": "100", "method": "later"}, {"amount": "100", "method": "cash"},
+        ]).status_code, 400)
+        self.assertEqual(self.pay(b, payments=[
+            {"amount": "0", "method": "cash"}, {"amount": "100", "method": "cash"},
+        ]).status_code, 400)
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
+
+    def test_checkin_split_payment(self):
+        """Checking in a reservation collects both legs in the same call —
+        the guest lands in the room and each channel gets its row."""
+        b = self.book(status="reserved")
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/checkin/", {
+            "payments": [
+                {"amount": "3000", "method": "visa", "reference": "V123"},
+                {"amount": "2000", "method": "mpesa", "reference": "M123"},
+            ],
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["booking"]["status"], "occupied")
+        applied = r.json()["applied"]
+        self.assertEqual(applied["amount"], "5000.00")
+        self.assertEqual([p["method"] for p in applied["payments"]], ["visa", "mpesa"])
+        pays = BookingPayment.objects.filter(booking=b)
+        self.assertEqual(pays.count(), 2)
+        self.assertEqual({p.reference for p in pays}, {"V123", "M123"})
+
+    def test_split_needs_open_till(self):
+        b = self.book()
+        self.till.closed_at = timezone.now()
+        self.till.save(update_fields=["closed_at"])
+        r = self.pay(b, payments=[
+            {"amount": "100", "method": "cash"}, {"amount": "100", "method": "mpesa"},
+        ])
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
 
     def checkout(self, booking):
         return self.client.post(f"/api/bnb/bookings/{booking.pk}/checkout/", {}, format="json")

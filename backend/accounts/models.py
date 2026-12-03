@@ -49,6 +49,7 @@ class User(AbstractUser):
         BRANCH_MANAGER = "branch_manager", "Branch Manager"
         BRANCH_RECEPTIONIST = "branch_receptionist", "Branch Receptionist"
         BRANCH_EMPLOYEE = "branch_employee", "Branch Employee"
+        BRANCH_HOUSEKEEPING = "branch_housekeeping", "Branch Housekeeping"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending activation"

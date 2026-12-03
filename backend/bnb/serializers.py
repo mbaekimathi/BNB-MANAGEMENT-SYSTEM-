@@ -1,5 +1,6 @@
 import json
 import re
+import secrets
 from decimal import Decimal
 
 from django.contrib.auth import password_validation
@@ -480,6 +481,13 @@ BRANCH_SETTINGS_FIELDS = (
     "opens_at", "closes_at", "checkin_from", "checkout_by",
     "shift_clock_in", "shift_clock_out", "shift_roles", "reports_by_session",
     "role_themes",
+    "sheet_sync_enabled", "sheet_url", "sheet_webapp_url",
+)
+
+# Settings fields the profile answers with but never accepts writes for —
+# the sheet mirror's generated token and push status.
+BRANCH_SETTINGS_READONLY = (
+    "sheet_token", "sheet_dirty", "sheet_last_synced_at", "sheet_last_error",
 )
 
 
@@ -547,6 +555,11 @@ class BranchProfileSerializer(serializers.Serializer):
 
     # Appearance — theme name per staff role
     role_themes = serializers.JSONField(required=False)
+
+    # Google Sheets sync — the branch's live spreadsheet mirror
+    sheet_sync_enabled = serializers.BooleanField(required=False)
+    sheet_url = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    sheet_webapp_url = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
     updated_at = serializers.DateTimeField(read_only=True)
 
@@ -631,6 +644,17 @@ class BranchProfileSerializer(serializers.Serializer):
             raise serializers.ValidationError("The picture must be smaller than 3 MB.")
         return value
 
+    def validate_sheet_webapp_url(self, value):
+        value = value.strip()
+        if value and not re.match(r"^https://script\.(google|googleusercontent)\.com/", value):
+            raise serializers.ValidationError(
+                "Paste the Apps Script web app URL — it starts https://script.google.com/."
+            )
+        return value
+
+    def validate_sheet_url(self, value):
+        return value.strip()
+
     def update(self, instance, validated_data):
         settings_data = {k: validated_data.pop(k) for k in BRANCH_SETTINGS_FIELDS if k in validated_data}
         for key, value in validated_data.items():
@@ -640,11 +664,18 @@ class BranchProfileSerializer(serializers.Serializer):
             settings_obj = getattr(instance, "settings", None) or BranchSettings(branch=instance)
             for key, value in settings_data.items():
                 setattr(settings_obj, key, value)
+            if not settings_obj.sheet_token:
+                settings_obj.sheet_token = secrets.token_hex(24)
             settings_obj.save()
         return instance
 
     def to_representation(self, instance):
         settings_obj = getattr(instance, "settings", None) or BranchSettings(branch=instance)
+        if not settings_obj.sheet_token:
+            # The Apps Script needs this secret before the first push — hand it
+            # out on read so the settings page always has one to show.
+            settings_obj.sheet_token = secrets.token_hex(24)
+            settings_obj.save()
         data = {
             "id": instance.id,
             "name": instance.name,
@@ -658,6 +689,8 @@ class BranchProfileSerializer(serializers.Serializer):
             "updated_at": instance.updated_at,
         }
         for key in BRANCH_SETTINGS_FIELDS:
+            data[key] = getattr(settings_obj, key)
+        for key in BRANCH_SETTINGS_READONLY:
             data[key] = getattr(settings_obj, key)
         return data
 
@@ -1741,6 +1774,24 @@ class CancelBookingSerializer(serializers.Serializer):
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
 
 
+class PaymentLegSerializer(serializers.Serializer):
+    """One leg of a split payment — a guest settling through two channels at
+    once (M-Pesa plus cash, say) records a payment row and receipt per leg."""
+
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    method = serializers.ChoiceField(choices=MONEY_METHODS)
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+
+
+def _reject_mixed_payment(attrs):
+    """A `payments` split carries each leg's own method/amount/reference —
+    mixing it with the single-payment fields is a mistake."""
+    if attrs.get("method") or attrs.get("amount") is not None or attrs.get("reference"):
+        raise serializers.ValidationError(
+            {"payments": "Split legs carry their own method and amount — send `payments` alone."}
+        )
+
+
 class CheckoutBookingSerializer(serializers.Serializer):
     """What happens to advance held when a guest leaves before their booked
     checkout — 'refund' hands it back through a channel (the till must be open)
@@ -1753,17 +1804,23 @@ class CheckoutBookingSerializer(serializers.Serializer):
 
 
 class PayBookingSerializer(serializers.Serializer):
-    """A top-up on a live booking — one new payment row. `extend_nights` also
+    """A top-up on a live booking — one new payment row, or two through
+    `payments` when the guest splits across channels. `extend_nights` also
     buys extra nights on the same room when it's free past checkout. A `later`
     method writes a zero marker instead — the charge stays on the bill."""
 
-    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0"))
+    amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
     # 'voucher' rows are written by the redeem-credit action only — the desk
     # can't record credit payments by hand.
     method = serializers.ChoiceField(
-        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"]
+        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"],
+        required=False,
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    # A split payment — two legs, each its own channel, amount and code.
+    payments = serializers.ListField(
+        child=PaymentLegSerializer(), min_length=2, max_length=2, required=False
+    )
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
@@ -1772,7 +1829,15 @@ class PayBookingSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """'later' rows are markers only — they carry no amount, while every
-        real money channel names a positive one."""
+        real money channel names a positive one. A `payments` split replaces
+        the single method/amount with two ready-made legs."""
+        if attrs.get("payments") is not None:
+            _reject_mixed_payment(attrs)
+            return attrs
+        if not attrs.get("method"):
+            raise serializers.ValidationError({"method": "Pick how the payment comes in."})
+        if attrs.get("amount") is None:
+            raise serializers.ValidationError({"amount": "Enter the amount collected."})
         if attrs["method"] == "later":
             if attrs["amount"] != Decimal(0):
                 raise serializers.ValidationError({"amount": "A pay-later marker carries no amount."})
@@ -1828,13 +1893,21 @@ class ConvertStaySerializer(serializers.Serializer):
         choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    # A split top-up — two legs, each its own channel, amount and code.
+    payments = serializers.ListField(
+        child=PaymentLegSerializer(), min_length=2, max_length=2, required=False
+    )
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate(self, attrs):
         """Money named without a channel — or a channel without money — is a
-        mistake, and a pay-later marker never carries an amount."""
+        mistake, and a pay-later marker never carries an amount. A `payments`
+        split replaces the single method/amount with two ready-made legs."""
+        if attrs.get("payments") is not None:
+            _reject_mixed_payment(attrs)
+            return attrs
         method, amount = attrs.get("method"), attrs.get("amount")
         if method == "later":
             if amount:
@@ -1857,13 +1930,21 @@ class CheckinBookingSerializer(serializers.Serializer):
         choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    # A split payment — two legs, each its own channel, amount and code.
+    payments = serializers.ListField(
+        child=PaymentLegSerializer(), min_length=2, max_length=2, required=False
+    )
     note = serializers.CharField(required=False, allow_blank=True, max_length=200)
     # When the money actually moved — blank means it was paid as it was recorded.
     paid_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate(self, attrs):
         """Money named without a channel — or a channel without money — is a
-        mistake, and a pay-later marker never carries an amount."""
+        mistake, and a pay-later marker never carries an amount. A `payments`
+        split replaces the single method/amount with two ready-made legs."""
+        if attrs.get("payments") is not None:
+            _reject_mixed_payment(attrs)
+            return attrs
         method, amount = attrs.get("method"), attrs.get("amount")
         if method == "later":
             if amount:
@@ -2352,6 +2433,8 @@ class TillSessionSerializer(serializers.ModelSerializer):
     opened_by = serializers.PrimaryKeyRelatedField(read_only=True)
     opened_by_name = serializers.CharField(source="opened_by.get_full_name", read_only=True, default=None)
     closed_by_name = serializers.CharField(source="closed_by.get_full_name", read_only=True, default=None)
+    close_requested_by = serializers.PrimaryKeyRelatedField(read_only=True)
+    close_requested_by_name = serializers.CharField(source="close_requested_by.get_full_name", read_only=True, default=None)
     drawings = TillDrawingSerializer(many=True, read_only=True)
     spend = serializers.SerializerMethodField()
     drawings_total = serializers.SerializerMethodField()
@@ -2384,6 +2467,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "id", "branch", "branch_name", "status",
             "opened_by", "opened_by_name", "opened_at", "opening_float", "opening_mpesa", "opening_card", "note",
             "closed_by_name", "closed_at", "closing_count", "closing_mpesa", "closing_card", "closing_note",
+            "close_requested_by", "close_requested_by_name", "close_requested_at",
             "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
             "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
@@ -2615,6 +2699,9 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "closing_mpesa": _dec(obj.closing_mpesa),
             "closing_card": _dec(obj.closing_card),
             "closing_note": obj.closing_note,
+            "close_requested_by": obj.close_requested_by_id,
+            "close_requested_by_name": obj.close_requested_by.get_full_name() if obj.close_requested_by_id else None,
+            "close_requested_at": _iso(obj.close_requested_at),
             "drawings": [_drawing_dict(d) for d in obj.drawings.all()],
             "spend": [_spend_dict(r) for r in self._spend_rows(obj)],
             "drawings_total": self.get_drawings_total(obj),

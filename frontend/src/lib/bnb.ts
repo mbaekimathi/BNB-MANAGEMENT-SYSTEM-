@@ -1,4 +1,5 @@
 import { api, share, type Role } from './api'
+import { useApi } from './hr'
 
 export type BranchStatus = 'active' | 'suspended'
 
@@ -79,6 +80,14 @@ export interface BranchProfile {
   reports_by_session: boolean
   // Appearance — workspace theme name per staff role
   role_themes: Partial<Record<Role, string>>
+  // Google Sheets mirror — the branch's register pushed to its own spreadsheet
+  sheet_sync_enabled: boolean
+  sheet_url: string
+  sheet_webapp_url: string
+  sheet_token: string
+  sheet_dirty: boolean
+  sheet_last_synced_at: string | null
+  sheet_last_error: string
   updated_at: string
 }
 
@@ -91,7 +100,19 @@ export interface MessageDraft {
   body: string
 }
 
-export type BranchProfileEdit = Partial<Omit<BranchProfile, 'id' | 'code' | 'status' | 'status_label' | 'updated_at'>>
+export type BranchProfileEdit = Partial<Omit<BranchProfile,
+  'id' | 'code' | 'status' | 'status_label' | 'updated_at'
+  | 'sheet_token' | 'sheet_dirty' | 'sheet_last_synced_at' | 'sheet_last_error'>>
+
+/** Answer of the sheet-sync status / manual push endpoint. */
+export interface SheetSyncStatus {
+  enabled: boolean
+  configured: boolean
+  dirty: boolean
+  last_synced_at: string | null
+  last_error: string
+  ok?: boolean
+}
 
 export type RoomStatus = 'active' | 'maintenance' | 'suspended'
 export type RoomType = 'single' | 'double' | 'twin' | 'queen' | 'king' | 'deluxe' | 'executive' | 'suite' | 'family'
@@ -204,6 +225,14 @@ export const CHECKIN_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'later', label: 'Pay later' },
 ]
 
+/** One leg of a split payment — a guest settling through two channels at
+ *  once (M-Pesa plus cash, say) records a payment row and receipt per leg. */
+export interface PaymentLeg {
+  amount: number
+  method: PaymentMethod
+  reference?: string
+}
+
 /** Method picks for collecting on a live booking — the desk takes pay-later
  *  markers instead of bank transfers; a `later` row carries no amount. */
 export const COLLECT_METHODS: { value: PaymentMethod; label: string }[] = [
@@ -213,6 +242,38 @@ export const COLLECT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'later', label: 'Pay later' },
   { value: 'other', label: 'Other' },
 ]
+
+/** The branch-settings toggle each money channel answers to — 'other',
+ *  'later' and 'voucher' aren't toggled and always stay available. */
+const METHOD_FLAG: Partial<Record<PaymentMethod, keyof BranchProfile>> = {
+  mpesa: 'mpesa_enabled',
+  cash: 'cash_enabled',
+  visa: 'card_enabled',
+  bank: 'bank_enabled',
+}
+
+/** Whether a money channel is switched on under Branch settings → Payments.
+ *  A null profile — still loading, or a company role reporting across
+ *  branches — leaves every channel on. */
+export function methodOn(profile: BranchProfile | null | undefined, method: string): boolean {
+  const flag = METHOD_FLAG[method as PaymentMethod]
+  return flag == null || profile == null || Boolean(profile[flag])
+}
+
+/** A method list with the branch's disabled channels dropped — the picks a
+ *  payment section or report column offers while a toggle is off. */
+export function enabledMethods<M extends { value: string }>(profile: BranchProfile | null | undefined, methods: M[]): M[] {
+  return methods.filter((m) => methodOn(profile, m.value))
+}
+
+/** Whether the picked method stays available — a disabled channel picked
+ *  earlier (or set as a default) can't stay selected; fall back to the first
+ *  enabled pick so the dropdown and the request always agree. Pass `''` for
+ *  pickers that allow "not picked". */
+export function validMethod<M extends { value: string }>(methods: M[], selected: string, fallback = ''): string {
+  if (!selected) return fallback
+  return methods.some((m) => m.value === selected) ? selected : methods[0]?.value ?? fallback
+}
 
 /** Money received for a booking — `companion` null means the main guest paid. */
 export interface BookingPayment {
@@ -442,6 +503,8 @@ export interface ConvertStayRequest {
   amount?: number
   method?: PaymentMethod
   reference?: string
+  /** A split top-up — two legs replacing `amount`/`method`/`reference`. */
+  payments?: PaymentLeg[]
   /** A free-text desk note on the top-up payment — optional. */
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
@@ -458,6 +521,8 @@ export interface ConvertStayResult {
     /** Money collected now — the shortfall the guest topped up. */
     topup?: string
     receipt?: string
+    /** Both legs when the top-up was split across two channels. */
+    payments?: { method: PaymentMethod; amount: string; receipt?: string }[]
     commission_paid?: string
   }
 }
@@ -527,9 +592,11 @@ export interface RedeemCreditResult {
 }
 
 export interface PayRequest {
-  amount: number
-  method: PaymentMethod
+  amount?: number
+  method?: PaymentMethod
   reference?: string
+  /** A split payment — two legs replacing `amount`/`method`/`reference`. */
+  payments?: PaymentLeg[]
   /** A free-text desk note on the payment — optional. */
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
@@ -546,6 +613,8 @@ export interface PayResult {
     method?: PaymentMethod
     /** Receipt number issued to the recorded payment. */
     receipt?: string
+    /** Both legs when the payment was split across two channels. */
+    payments?: { method: PaymentMethod; amount: string; receipt?: string }[]
     extra_nights?: number
     /** The extra nights' total at the room's nightly rate. */
     cost?: string
@@ -617,6 +686,8 @@ export interface CheckinRequest {
   amount?: number
   method?: PaymentMethod
   reference?: string
+  /** A split payment — two legs replacing `amount`/`method`/`reference`. */
+  payments?: PaymentLeg[]
   /** A free-text desk note on the payment — optional. */
   note?: string
   /** When the money actually moved — optional, defaults to the record time. */
@@ -630,6 +701,8 @@ export interface CheckinResult {
     method?: PaymentMethod
     /** Receipt number issued to the recorded payment. */
     receipt?: string
+    /** Both legs when the payment was split across two channels. */
+    payments?: { method: PaymentMethod; amount: string; receipt?: string }[]
     /** Referral commission the payment settled on the spot. */
     commission_paid?: string
   }
@@ -931,6 +1004,9 @@ export interface BookingQuery {
   activity_to?: string
   /** Company roles only — scope the list to one branch. */
   branch?: number
+  /** 'all' — branch managers only — reads every branch's bookings; the guest
+   *  history portal uses it for a client's chain-wide stay history. */
+  scope?: 'all'
   /** Newest N rows — the server caps this at 500. */
   limit?: number
 }
@@ -970,7 +1046,8 @@ export interface ClientRow {
   billed: string
   /** Deposits + payments received, across non-cancelled bookings. */
   paid: string
-  last_visit: string
+  /** Cleared rows carry details only — no last visit. */
+  last_visit: string | null
   since: string
   in_house: boolean
   /** Any booking still awaiting check-in. */
@@ -989,6 +1066,44 @@ export interface ClientRow {
   /** House-held credit on the rollup key — unredeemed vouchers the client can
    *  spend on a future stay. */
   credit: string
+  /** Every branch the client has booked — the system directory's Branch column. */
+  branches: string[]
+  /** Branch name(s) where the client is checked in right now, joined — the
+   *  In-house flag says which house when the directory spans branches. */
+  in_house_at: string | null
+  /** Stay count per branch — scoped to the viewer's own branch when they're
+   *  allocated one; unallocated roles see every house's tally. */
+  stays_at: { branch: string; stays: number }[]
+  /** An admin-approved history wipe ran — the row carries details only. */
+  cleared: boolean
+  /** When the wipe ran — cleared rows only. */
+  cleared_at: string | null
+  /** A history-clear request on this client waits on the admin's decision. */
+  clear_pending: boolean
+}
+
+/** A desk request to wipe a client's history — pending the admin's decision;
+ *  on approval the row keeps the guest's details as their whole profile. */
+export interface ClientClearRequest {
+  id: number
+  branch: number
+  branch_name: string
+  key: string
+  name: string
+  phone: string
+  email: string
+  id_type: GuestIdType | ''
+  id_number: string
+  nationality: string
+  notes: string
+  reason: string
+  status: 'pending' | 'approved' | 'declined'
+  requested_by: number | null
+  requested_by_name: string | null
+  decided_by_name: string | null
+  decided_at: string | null
+  cleared_at: string | null
+  created_at: string
 }
 
 /** Editable client profile fields — updates fan out to every booking under the
@@ -1213,6 +1328,11 @@ export interface TillSession {
   closing_mpesa: string | null
   closing_card: string | null
   closing_note: string
+  /** A colleague waiting on the till asked the holder to close — the holder's
+   *  gate flags it until they dismiss it or close the session. */
+  close_requested_by: number | null
+  close_requested_by_name: string | null
+  close_requested_at: string | null
   drawings: TillDrawing[]
   /** Paid expenses, payouts and stock buys that left through the till. */
   spend: TillSpend[]
@@ -1251,6 +1371,18 @@ export interface TillSession {
   over_short: string | null
   over_short_mpesa: string | null
   over_short_card: string | null
+}
+
+/** The live session's light status — what the desk gate polls (`null` = no
+ *  open till). Skips the report numbers the full session carries. */
+export interface TillStatus {
+  id: number
+  opened_by: number | null
+  opened_by_name: string | null
+  opened_at: string
+  close_requested_by: number | null
+  close_requested_by_name: string | null
+  close_requested_at: string | null
 }
 
 export interface TillOpen {
@@ -1520,7 +1652,7 @@ export const bnb = {
 
   /** The caller's own branch profile — details, payments and guest messaging.
    *  Admin/IT Support pass `branch` to read another branch's settings. */
-  myBranch: (params: { branch?: number } = {}) => api.get<BranchProfile>('/bnb/my-branch/', { params }).then((r) => r.data),
+  myBranch: share((params: { branch?: number } = {}) => api.get<BranchProfile>('/bnb/my-branch/', { params }).then((r) => r.data)),
   /** `photo`: a File replaces the picture, `null` removes it, `undefined` keeps it. */
   updateMyBranch: (data: BranchProfileEdit, photo?: File | null) => {
     if (photo instanceof File) {
@@ -1531,6 +1663,9 @@ export const bnb = {
     }
     return api.patch<BranchProfile>('/bnb/my-branch/', photo === null ? { ...data, photo: null } : data).then((r) => r.data)
   },
+  /** Push the branch's register to its Google Sheet now — the "Sync now" button. */
+  syncMyBranchSheet: (branch?: number) =>
+    api.post<SheetSyncStatus>('/bnb/my-branch/sheet-sync/', {}, { params: branch ? { branch } : {} }).then((r) => r.data),
 
   /** `branch` scopes the list — company roles only. */
   rooms: share((params: { branch?: number } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data)),
@@ -1586,7 +1721,7 @@ export const bnb = {
 
   bookings: share((params: BookingQuery = {}) => api.get<Booking[]>('/bnb/bookings/', { params }).then((r) => r.data)),
   roomAccounts: share(() => api.get<RoomAccountRow[]>('/bnb/bookings/accounts/').then((r) => r.data)),
-  clientRollup: share((params: { from?: string; to?: string } = {}) =>
+  clientRollup: share((params: { from?: string; to?: string; scope?: 'all' } = {}) =>
     api.get<ClientRollup>('/bnb/bookings/clients/', { params }).then((r) => r.data),
   ),
   /** Payment corrections stamped inside `from`/`to` — reports list them beside
@@ -1597,6 +1732,16 @@ export const bnb = {
   /** Edit a client's profile — fans out to their bookings — or suspend/reinstate them. */
   updateClient: (key: string, data: ClientProfileEdit) =>
     api.patch<ClientProfileResult>(`/bnb/clients/${encodeURIComponent(key)}/`, data).then((r) => r.data),
+  /** Ask the admin to wipe a client's history — their details stay. */
+  clearClient: (key: string, reason: string) =>
+    api.post<ClientClearRequest>(`/bnb/clients/${encodeURIComponent(key)}/clear/`, { reason }).then((r) => r.data),
+  /** Clear requests — company roles see every branch's; branch staff their own. */
+  clientClearRequests: share((params: { status?: string } = {}) =>
+    api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data),
+  ),
+  /** The admin's decision on a clear request — approving runs the wipe. */
+  decideClearRequest: (id: number, decision: 'approve' | 'decline') =>
+    api.post<{ request: ClientClearRequest; deleted: number }>(`/bnb/client-clear-requests/${id}/${decision}/`).then((r) => r.data),
   registerBooking: (data: BookingRegister) => api.post<Booking>('/bnb/bookings/', data).then((r) => r.data),
   /** Edit a booking's own fields — the agreed `rate` rebuilds its bill. */
   updateBooking: (id: number, data: BookingEdit) =>
@@ -1708,6 +1853,12 @@ export const bnb = {
   openTill: (data: TillOpen) => api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data),
   /** Close the till with each channel's counted total. */
   closeTill: (id: number, data: TillClose) => api.post<TillSession>(`/bnb/tills/${id}/close/`, data).then((r) => r.data),
+  /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
+  currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
+  /** Ask the receptionist holding the till to close it — their gate flags the request. */
+  requestTillClose: (id: number) => api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data),
+  /** The holder clears a colleague's close request. */
+  dismissTillRequest: (id: number) => api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data),
   /** Register cash drawn from an open till. */
   registerDrawing: (id: number, data: TillDrawingRegister) =>
     api.post<TillDrawing>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),
@@ -1750,6 +1901,13 @@ export const bnb = {
   /** Record a supplier stock-in — writes restock ledger lines, lifts stock levels
    *  and remembers the supplier for autocomplete, all atomically. */
   buyKioskStock: (data: KioskPurchaseRegister) => api.post<KioskPurchase>('/bnb/kiosk-purchases/', data).then((r) => r.data),
+}
+
+/** The caller's branch profile, or null for company roles without a branch
+ *  context (or when the read fails) — a null profile leaves every payment
+ *  channel visible. Pass `branch` when a company report is scoped to one. */
+export function useBranchProfile(branch?: number) {
+  return useApi(() => bnb.myBranch(branch ? { branch } : {}).catch(() => null), [branch])
 }
 
 export const BNB_PAGE_SLUGS = ['']

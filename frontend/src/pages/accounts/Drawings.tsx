@@ -3,7 +3,7 @@ import { ArrowDownToLine, CreditCard, DoorOpen, Lock, Smartphone, Wallet } from 
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Loading, Panel, Pill } from '../../components/hr/ui'
-import { bnb, DRAWING_LABEL, type DrawingMethod } from '../../lib/bnb'
+import { bnb, DRAWING_LABEL, methodOn, useBranchProfile, type DrawingMethod } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import { DrawingDialog } from './Counter'
 import { TillGateDialog } from './Dialog'
@@ -17,6 +17,7 @@ const METHOD_ICON: Record<DrawingMethod, typeof Wallet> = { cash: Wallet, mpesa:
  *  drawing" link opens the register popup. */
 export default function Drawings({ t, me }: AccountPageProps) {
   const { data, error, loading, reload } = useApi(() => bnb.tills({ open: '1' }))
+  const profile = useBranchProfile().data
   /** The popup sits behind `?register` — the sidebar link and the button on
    *  this page both set it; removing it closes the popup. */
   const [params, setParams] = useSearchParams()
@@ -25,7 +26,14 @@ export default function Drawings({ t, me }: AccountPageProps) {
   const current = (data ?? []).find((s) => s.status === 'open')
   /** Receptionists are locked to their own session — other roles keep write access. */
   const mine = !!current && (me.role !== 'branch_receptionist' || current.opened_by === me.id)
-  const drawings = current?.drawings ?? []
+  /** Channels switched off in branch settings drop out of the ledger too. */
+  const drawings = (current?.drawings ?? []).filter((d) => methodOn(profile, d.method))
+  /** The per-channel drawn figures, only for channels still switched on. */
+  const drawChans = ([
+    { key: 'cash', label: 'cash', amt: current?.drawings_cash },
+    { key: 'mpesa', label: 'M-Pesa', amt: current?.drawings_mpesa },
+    { key: 'visa', label: 'card', amt: current?.drawings_card },
+  ]).filter((c) => methodOn(profile, c.key))
   const dialog = mine && params.has('register')
 
   function saved(message: string) {
@@ -52,8 +60,8 @@ export default function Drawings({ t, me }: AccountPageProps) {
               <>
                 <p className="text-sm font-semibold">Till open — {formatMoney(current.drawings_total)} drawn so far</p>
                 <p className={`text-xs ${t.muted}`}>
-                  cash {formatMoney(current.drawings_cash)} · M-Pesa {formatMoney(current.drawings_mpesa)} · card {formatMoney(current.drawings_card)}
-                  {!mine ? ` — ${current.opened_by_name ?? 'Another receptionist'} is holding it, view only` : ''}
+                  {drawChans.map((c) => `${c.label} ${formatMoney(c.amt ?? 0)}`).join(' · ')}
+                  {!mine ? `${drawChans.length ? ' ' : ''}— ${current.opened_by_name ?? 'Another receptionist'} is holding it, view only` : ''}
                 </p>
               </>
             ) : (

@@ -1,9 +1,9 @@
 import { motion } from 'framer-motion'
 import { AlertTriangle, CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, Select } from '../components/hr/ui'
 import { parseApiError } from '../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, stayLength, type Booking, type CheckinRequest, type PaymentMethod } from '../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import type { WorkspaceTheme } from '../lib/workspaces'
 
@@ -16,40 +16,62 @@ const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: 's
 const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
 
 /** What the desk captures when checking in a reservation — the method, what
- *  was received, its transaction code and when it moved. */
+ *  was received, its transaction code and when it moved. `split` adds a
+ *  second channel for a guest paying two ways at once (M-Pesa plus cash). */
 export interface CheckinPayState {
   method: PaymentMethod | ''
   amount: string
   reference: string
+  split: boolean
+  method2: PaymentMethod | ''
+  amount2: string
+  reference2: string
   note: string
   paid_at: string
 }
 
 /** The payment row defaults to settling the whole balance now. */
 export const blankCheckinPay = (due: number): CheckinPayState => ({
-  method: '', amount: due > 0 ? String(due) : '', reference: '', note: '', paid_at: localDT(new Date()),
+  method: '', amount: due > 0 ? String(due) : '', reference: '',
+  split: false, method2: '', amount2: '', reference2: '',
+  note: '', paid_at: localDT(new Date()),
 })
 
 /** The check-in request a filled pay state builds — `null` when the state
  *  isn't submittable: no method picked, a non-positive amount, or a channel
  *  that leaves a transaction code without one recorded. A 'later' pick sends
- *  just the marker — it carries no money. */
+ *  just the marker — it carries no money. A split sends both legs. */
 export function checkinPayRequest(pay: CheckinPayState): CheckinRequest | null {
   if (!pay.method) return null
   if (pay.method === 'later') return { method: 'later', note: pay.note.trim() }
+  const note = pay.note.trim()
+  const paid_at = pay.paid_at ? new Date(pay.paid_at).toISOString() : null
+  if (pay.split) {
+    if (!pay.method2 || pay.method2 === 'later') return null
+    const a1 = Number(pay.amount), a2 = Number(pay.amount2)
+    if (!(a1 > 0) || !(a2 > 0)) return null
+    const r1 = pay.reference.trim(), r2 = pay.reference2.trim()
+    if ((needsRef(pay.method) && !r1) || (needsRef(pay.method2) && !r2)) return null
+    return {
+      payments: [
+        { amount: a1, method: pay.method, reference: r1 },
+        { amount: a2, method: pay.method2, reference: r2 },
+      ],
+      note, paid_at,
+    }
+  }
   const amount = Number(pay.amount)
   if (!(amount > 0)) return null
   const reference = pay.reference.trim()
   if (needsRef(pay.method) && !reference) return null
-  return {
-    amount, method: pay.method, reference, note: pay.note.trim(),
-    paid_at: pay.paid_at ? new Date(pay.paid_at).toISOString() : null,
-  }
+  return { amount, method: pay.method, reference, note, paid_at }
 }
 
 /** The shared check-in pay fields — one row: the channel (incl. 'Pay later'),
  *  what was received, the transaction code when the channel leaves one, and
- *  when the money moved. Money channels only list while a till is open. */
+ *  when the money moved. 'Split' adds a second channel row for a guest paying
+ *  two ways at once — typing either amount settles the other to the rest of
+ *  the due. Money channels only list while a till is open. */
 export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
   t: WorkspaceTheme
   /** What's still owed on the booking — shown as the 'Pay later' balance note. */
@@ -59,17 +81,55 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
   tillOpen: boolean
   err?: string
 }) {
+  // A leg the desk hasn't typed into keeps auto-filling to the rest of the
+  // due — typing either side settles the other to the remainder.
+  const l1Touched = useRef(false)
+  const l2Touched = useRef(false)
+  const rest = (v: string) => String(Math.max(0, Math.round((due - (Number(v) || 0)) * 100) / 100))
+  const legLabel = (m: PaymentMethod | '') => CHECKIN_METHODS.find((o) => o.value === m)?.label ?? 'Amount'
+
+  /** Money channels the branch accepts — a method switched off in branch
+   *  settings can't be picked here. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
+
+  // A pick that lands while a channel is switched off — or a caller seeding a
+  // disabled method — can't stay; clear it so nothing disabled is submitted.
+  useEffect(() => {
+    const bad1 = pay.method !== '' && !methods.some((m) => m.value === pay.method)
+    const bad2 = pay.method2 !== '' && !methods.some((m) => m.value === pay.method2)
+    if (bad1 || bad2) setPay({ ...pay, method: bad1 ? '' : pay.method, method2: bad2 ? '' : pay.method2 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [methods])
+
+  // A shifting due (a top-up repricing under the form) re-balances the leg
+  // the desk hasn't overridden.
+  useEffect(() => {
+    if (!pay.split) return
+    if (!l1Touched.current) {
+      const a1 = rest(pay.amount2)
+      if (a1 !== pay.amount) return setPay({ ...pay, amount: a1 })
+    }
+    if (!l2Touched.current) {
+      const a2 = rest(pay.amount)
+      if (a2 !== pay.amount2) setPay({ ...pay, amount2: a2 })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [due, pay.amount, pay.amount2, pay.split])
+
+  const splitTotal = (Number(pay.amount) || 0) + (Number(pay.amount2) || 0)
+
   return (
     <div>
       {tillOpen ? (
         <div className={`grid gap-3 sm:gap-4 sm:grid-cols-2`}>
           <Select
-            t={t} label="Method" value={pay.method} required
+            t={t} label={pay.split ? 'Method 1' : 'Method'} value={pay.method} required
             onChange={(e) => {
               const m = e.target.value as PaymentMethod | ''
               if (m === 'later') {
                 // Pay later moves no money — the row is a zero marker.
-                setPay({ ...pay, method: m, amount: '0', reference: '' })
+                setPay({ ...pay, method: m, amount: '0', reference: '', split: false, method2: '', amount2: '', reference2: '' })
               } else {
                 setPay({
                   ...pay, method: m,
@@ -82,11 +142,17 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
             }}
           >
             <option value="" disabled>Pick a method</option>
-            {CHECKIN_METHODS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
           <Input
-            t={t} label="Amount received" type="number" min={0} step="0.01" required={pay.method !== '' && pay.method !== 'later'}
-            value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })}
+            t={t} label={pay.split ? `${legLabel(pay.method)} amount` : 'Amount received'} type="number" min={0} step="0.01" required={pay.method !== '' && pay.method !== 'later'}
+            value={pay.amount}
+            onChange={(e) => {
+              l1Touched.current = true
+              const next = { ...pay, amount: e.target.value }
+              if (pay.split && !l2Touched.current) next.amount2 = rest(e.target.value)
+              setPay(next)
+            }}
             disabled={pay.method === 'later' || pay.method === ''}
           />
           {pay.method === 'later' ? (
@@ -97,7 +163,7 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
             <>
               {pay.method !== '' && pay.method !== 'cash' && (
                 <Input
-                  t={t} label={needsRef(pay.method) ? 'Reference' : 'Reference (optional)'} required={needsRef(pay.method)}
+                  t={t} label={needsRef(pay.method) ? (pay.split ? 'Reference 1' : 'Reference') : (pay.split ? 'Reference 1 (optional)' : 'Reference (optional)')} required={needsRef(pay.method)}
                   value={pay.reference}
                   onChange={(e) => setPay({ ...pay, reference: e.target.value.toUpperCase() })}
                   placeholder="Transaction / M-Pesa code" autoComplete="off"
@@ -107,6 +173,64 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
                 t={t} label="Time paid" type="datetime-local"
                 value={pay.paid_at} onChange={(e) => setPay({ ...pay, paid_at: e.target.value })}
               />
+            </>
+          )}
+          {pay.method !== '' && pay.method !== 'later' && (
+            <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold sm:col-span-2 ${t.radius} ${t.chip}`}>
+              <input
+                type="checkbox" checked={pay.split}
+                onChange={(e) => {
+                  const split = e.target.checked
+                  l2Touched.current = false
+                  setPay({
+                    ...pay, split,
+                    method2: '', reference2: '',
+                    amount2: split ? rest(pay.amount) : '',
+                  })
+                }}
+                className="size-4 shrink-0 accent-sky-600"
+              />
+              Split across two methods — e.g. M-Pesa + cash
+            </label>
+          )}
+          {pay.split && pay.method !== 'later' && (
+            <>
+              <Select
+                t={t} label="Method 2" value={pay.method2} required
+                onChange={(e) => {
+                  const m = e.target.value as PaymentMethod | ''
+                  setPay({ ...pay, method2: m, reference2: m === 'cash' ? '' : pay.reference2 })
+                }}
+              >
+                <option value="" disabled>Pick a method</option>
+                {methods.filter((o) => o.value !== 'later').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </Select>
+              <Input
+                t={t} label={`${legLabel(pay.method2)} amount`} type="number" min={0} step="0.01" required
+                value={pay.amount2}
+                onChange={(e) => {
+                  l2Touched.current = true
+                  const next = { ...pay, amount2: e.target.value }
+                  if (!l1Touched.current) next.amount = rest(e.target.value)
+                  setPay(next)
+                }}
+                disabled={pay.method2 === ''}
+              />
+              {pay.method2 !== '' && pay.method2 !== 'cash' && (
+                <Input
+                  t={t} label={needsRef(pay.method2) ? 'Reference 2' : 'Reference 2 (optional)'} required={needsRef(pay.method2)}
+                  value={pay.reference2}
+                  onChange={(e) => setPay({ ...pay, reference2: e.target.value.toUpperCase() })}
+                  placeholder="Transaction / M-Pesa code" autoComplete="off"
+                />
+              )}
+              {splitTotal !== due && (
+                <p className={`px-3 py-2.5 text-xs sm:col-span-2 ${t.radius} ${t.chip}`}>
+                  {splitTotal < due
+                    ? `${formatMoney(splitTotal)} collected now — ${formatMoney(due - splitTotal)} stays on the bill.`
+                    : `${formatMoney(splitTotal)} collected — ${formatMoney(splitTotal - due)} over the bill, held as advance.`}
+                </p>
+              )}
             </>
           )}
           <Input

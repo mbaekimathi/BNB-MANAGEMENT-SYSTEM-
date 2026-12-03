@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
-import { bnb, KIOSK_CATEGORIES, KIOSK_IN_REASONS, KIOSK_METHODS, KIOSK_OUT_REASONS, KIOSK_PAY_STATUSES, type KioskCategory, type KioskItem, type KioskItemEdit, type KioskMethod, type KioskMoveKind, type KioskMoveReason, type KioskPayStatus, type KioskPurchase, type KioskReceipt } from '../lib/bnb'
+import { bnb, enabledMethods, KIOSK_CATEGORIES, KIOSK_IN_REASONS, KIOSK_METHODS, KIOSK_OUT_REASONS, KIOSK_PAY_STATUSES, useBranchProfile, validMethod, type KioskCategory, type KioskItem, type KioskItemEdit, type KioskMethod, type KioskMoveKind, type KioskMoveReason, type KioskPayStatus, type KioskPurchase, type KioskReceipt } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import { shrinkPhoto } from '../lib/image'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -441,6 +441,11 @@ function StockMoveForm({ t, move, onClose, onDone }: {
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const selling = kind === 'out' && reason === 'sale'
+  /** Sale channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be paid through it. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, KIOSK_METHODS), [profile])
+  const picked = validMethod(methods, method) as KioskMethod
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -450,7 +455,7 @@ function StockMoveForm({ t, move, onClose, onDone }: {
     setMessage('')
     try {
       if (selling) {
-        const receipt = await bnb.sellKiosk({ method, note, sale_lines: [{ item: item.id, quantity: qty }] })
+        const receipt = await bnb.sellKiosk({ method: picked, note, sale_lines: [{ item: item.id, quantity: qty }] })
         onDone(item.id, receipt.lines[0]?.balance_after ?? item.quantity - qty, `Sold ${qty} × ${item.name} — receipt ${receipt.number} for ${formatMoney(receipt.total)}.`)
       } else {
         const mv = await bnb.moveKioskStock({ item: item.id, kind, reason, quantity: qty, note })
@@ -500,8 +505,8 @@ function StockMoveForm({ t, move, onClose, onDone }: {
             {reasons.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
           </Select>
           {selling && (
-            <Select t={t} label="Paid through" value={method} onChange={(e) => setMethod(e.target.value as KioskMethod)} error={errors.method}>
-              {KIOSK_METHODS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            <Select t={t} label="Paid through" value={picked} onChange={(e) => setMethod(e.target.value as KioskMethod)} error={errors.method}>
+              {methods.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </Select>
           )}
           <div className={selling ? '' : 'sm:col-span-2'}>
@@ -807,6 +812,11 @@ function SaleForm({ t, items, onClose, onDone }: { t: WorkspaceTheme; items: Kio
   const sellable = items.filter((i) => i.quantity > 0)
   const [rows, setRows] = useState<SaleRow[]>([{ item: '', quantity: '1' }])
   const [method, setMethod] = useState<KioskMethod>('cash')
+  /** Sale channels the branch accepts — a method switched off in branch
+   *  settings drops out of the picker and can't be paid through it. */
+  const profile = useBranchProfile().data
+  const methods = useMemo(() => enabledMethods(profile, KIOSK_METHODS), [profile])
+  const picked = validMethod(methods, method) as KioskMethod
   const [note, setNote] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
@@ -823,7 +833,7 @@ function SaleForm({ t, items, onClose, onDone }: { t: WorkspaceTheme; items: Kio
     setErrors({})
     setMessage('')
     try {
-      onDone(await bnb.sellKiosk({ method, note, sale_lines: lines }))
+      onDone(await bnb.sellKiosk({ method: picked, note, sale_lines: lines }))
     } catch (err) {
       const { message, fields } = parseApiError(err)
       setErrors(fields)
@@ -901,8 +911,8 @@ function SaleForm({ t, items, onClose, onDone }: { t: WorkspaceTheme; items: Kio
             <Plus className="size-3.5" /> Add another item
           </Button>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Select t={t} label="Paid through" value={method} onChange={(e) => setMethod(e.target.value as KioskMethod)} error={errors.method}>
-              {KIOSK_METHODS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            <Select t={t} label="Paid through" value={picked} onChange={(e) => setMethod(e.target.value as KioskMethod)} error={errors.method}>
+              {methods.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </Select>
             <Input t={t} label="Note (optional)" placeholder="e.g. Room 12 guest" value={note} onChange={(e) => setNote(e.target.value)} error={errors.note} />
           </div>
