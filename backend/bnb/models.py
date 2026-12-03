@@ -583,12 +583,11 @@ class Booking(models.Model):
         return max(self.earned_paid - self.earned_total, Decimal(0))
 
     @property
-    def proceed_nights(self):
-        """How many nights the held advance buys to reach the next checkout
-        boundary — 0 when the stay can't proceed on its own money. Nights
-        slept past checkout aren't billed until the extension pulls them
-        inside the booked span at the agreed rate, so coverage is judged on
-        the bill after the extension, not the one showing now."""
+    def next_boundary_nights(self):
+        """Nights that stretch the stay to the next checkout boundary past
+        now — what a proceed adds whether or not the money covers them; 0
+        on stays that can't proceed at all (not in house, a day rest, or
+        no room to bill against)."""
         from math import ceil
         if (
             self.status != Booking.Status.OCCUPIED
@@ -596,9 +595,19 @@ class Booking(models.Model):
             or not self.room_id
         ):
             return 0
-        now = timezone.now()
+        return max(1, ceil((timezone.now() - self.end).total_seconds() / 86400))
+
+    @property
+    def proceed_nights(self):
+        """How many nights the held advance buys to reach the next checkout
+        boundary — 0 when the stay can't proceed on its own money. Nights
+        slept past checkout aren't billed until the extension pulls them
+        inside the booked span at the agreed rate, so coverage is judged on
+        the bill after the extension, not the one showing now."""
+        needed = self.next_boundary_nights
+        if not needed:
+            return 0
         end = self.end
-        needed = max(1, ceil((now - end).total_seconds() / 86400))
         try:
             self.end = end + timedelta(days=needed)
             # The derived totals memoize — drop them so the check reprices

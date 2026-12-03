@@ -24,8 +24,9 @@ fi
 # Backend sanity — the Django system check catches broken imports/settings fast.
 if printf '%s\n' "$staged" | grep -qE '^backend/.*\.py$'; then
   echo "pre-commit: backend code staged — running manage.py check…"
+  # PY runs inside the backend/ subshell — keep it relative to there.
   PY=python
-  [ -x backend/.venv/Scripts/python.exe ] && PY=backend/.venv/Scripts/python.exe
-  [ -x backend/.venv/bin/python ] && PY=backend/.venv/bin/python
+  [ -x backend/.venv/Scripts/python.exe ] && PY=.venv/Scripts/python.exe
+  [ -x backend/.venv/bin/python ] && PY=.venv/bin/python
   (cd backend && "$PY" manage.py check)
 fi

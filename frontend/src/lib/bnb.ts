@@ -564,6 +564,13 @@ export interface CheckoutRequest {
   reference?: string
 }
 
+/** Keeping a guest in house past checkout — `credit` stretches the stay to
+ *  the next checkout boundary even when the held advance can't cover it;
+ *  the nights accrue on the guest's account. */
+export interface ProceedRequest {
+  credit?: boolean
+}
+
 /** A client's outstanding house-held credit, by rollup key. */
 export interface ClientCredit {
   /** Sum of the unredeemed vouchers on the key. */
@@ -1796,9 +1803,10 @@ export const bnb = {
   redeemCredit: (id: number) =>
     api.post<RedeemCreditResult>(`/bnb/bookings/${id}/redeem-credit/`).then((r) => r.data),
   /** The guest stayed on past checkout — the advance held pays for it;
-   *  pushes `end` out to the next checkout boundary it can cover. */
-  proceedBooking: (id: number) =>
-    api.post<Booking>(`/bnb/bookings/${id}/proceed/`).then((r) => r.data),
+   *  pushes `end` out to the next checkout boundary it can cover. `credit`
+   *  keeps a guest whose advance can't reach it in house on account. */
+  proceedBooking: (id: number, data?: ProceedRequest) =>
+    api.post<Booking>(`/bnb/bookings/${id}/proceed/`, data ?? {}).then((r) => r.data),
   cancelBooking: (id: number, data?: CancelRequest) =>
     api.post<Booking>(`/bnb/bookings/${id}/cancel/`, data).then((r) => r.data),
   /** Move a live stay to another room — `option` settles the price difference on the unused nights. */

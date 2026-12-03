@@ -22,7 +22,7 @@ from hr.models import Attendance
 
 from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -638,8 +638,12 @@ class BookingViewSet(
         pays for it. The stay's end pushes out enough nights to reach the
         next checkout boundary past now, the nights slept past checkout
         billing at the agreed rate once inside the booked span — but only
-        when the settled money covers the repriced bill; a guest whose
-        advance can't reach that boundary must pay or check out instead."""
+        when the settled money covers the repriced bill; `credit` keeps a
+        guest whose advance can't reach that boundary in house anyway, the
+        nights accruing on their account — otherwise they must pay or
+        check out instead."""
+        ser = ProceedBookingSerializer(data=request.data or {})
+        ser.is_valid(raise_exception=True)
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
@@ -655,10 +659,11 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"detail": "This booking has no room yet — allocate one first."}
                 )
-            nights = booking.proceed_nights
+            nights = booking.proceed_nights or (
+                booking.next_boundary_nights if ser.validated_data["credit"] else 0)
             if not nights:
                 raise serializers.ValidationError(
-                    {"detail": "The advance held doesn't cover the nights owed — take a payment or check the guest out."}
+                    {"detail": "The advance held doesn't cover the nights owed — take a payment, proceed on credit, or check the guest out."}
                 )
             end = booking.end
             # Lock the room, then confirm it stays free over the extension.

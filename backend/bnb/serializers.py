@@ -1832,6 +1832,14 @@ class CheckoutBookingSerializer(serializers.Serializer):
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
 
 
+class ProceedBookingSerializer(serializers.Serializer):
+    """`credit` keeps a guest in house past checkout when the held advance
+    can't reach the next boundary — the extra nights accrue on their
+    account instead of the stay stretching on its own money."""
+
+    credit = serializers.BooleanField(required=False, default=False)
+
+
 class PayBookingSerializer(serializers.Serializer):
     """A top-up on a live booking — one new payment row, or two through
     `payments` when the guest splits across channels. `extend_nights` also

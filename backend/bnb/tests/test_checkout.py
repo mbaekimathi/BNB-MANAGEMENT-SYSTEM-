@@ -235,8 +235,8 @@ class CheckoutTests(APITestCase):
         b.refresh_from_db()
         self.assertEqual(b.status, Booking.Status.RESERVED)
 
-    def proceed(self, booking):
-        return self.client.post(f"/api/bnb/bookings/{booking.pk}/proceed/")
+    def proceed(self, booking, **data):
+        return self.client.post(f"/api/bnb/bookings/{booking.pk}/proceed/", data, format="json")
 
     def test_proceed_spends_advance(self):
         """Past checkout with money still held — 'proceed' stretches the stay
@@ -312,6 +312,46 @@ class CheckoutTests(APITestCase):
         self.assertEqual(r.status_code, 400)
         b.refresh_from_db()
         self.assertEqual(b.end, end)
+
+    def test_proceed_on_credit_keeps_guest_in_house(self):
+        """Nothing held — `credit` still stretches the stay to the next
+        checkout boundary; the nights bill on the guest's account instead
+        of refusing outright."""
+        b = self.book(start_offset_h=-50, end_offset_d=0)
+        Booking.objects.filter(pk=b.pk).update(end=timezone.now() - timedelta(hours=2))
+        b.refresh_from_db()
+        end = b.end
+        r = self.proceed(b, credit=True)
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        self.assertEqual(b.end, end + timedelta(days=1))
+        self.assertGreater(b.end, timezone.now())
+        j = self.get(b)
+        # Stretching a night pulls the overrun into the booked span — 3
+        # nights @5000 billed, all of it still owed on the account.
+        self.assertEqual(Decimal(j["earned"]), Decimal("15000"))
+        self.assertEqual(Decimal(j["due"]), Decimal("15000"))
+        self.assertEqual(j["status"], "occupied")
+
+    def test_proceed_on_credit_covers_short_advance(self):
+        """An advance that can't reach the next boundary — `credit`
+        stretches the stay anyway and the shortfall sits as due."""
+        b = self.book(start_offset_h=-50, end_offset_d=0)
+        now = timezone.now()
+        Booking.objects.filter(pk=b.pk).update(
+            start=now - timedelta(hours=50), end=now - timedelta(hours=26), rate=Decimal("4000"))
+        b.refresh_from_db()
+        self.assertEqual(self.pay(b, amount="11000", method="cash").status_code, 200)
+        end = b.end
+        r = self.proceed(b, credit=True)
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        self.assertEqual(b.end, end + timedelta(days=2))
+        j = self.get(b)
+        # 1 booked + 2 stretched nights @4000 earned — 11000 settled.
+        self.assertEqual(Decimal(j["earned"]), Decimal("12000"))
+        self.assertEqual(Decimal(j["due"]), Decimal("1000"))
+        self.assertEqual(Decimal(j["held"]), Decimal("0"))
 
     def test_proceed_blocked_by_next_booking(self):
         """The room is spoken for after checkout — staying on isn't possible."""
