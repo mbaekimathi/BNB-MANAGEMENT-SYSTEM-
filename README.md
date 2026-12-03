@@ -29,6 +29,16 @@ shared service worker (network-first for pages, cache-first for hashed assets, n
 `python frontend/scripts/generate_icons.py` after changing `frontend/public/favicon.svg` too.
 On iPhone/iPad install via Share → Add to Home Screen.
 
+## Google Sheets — one live sheet per branch
+
+Each branch can mirror its register — bookings, guests, clients, payments, expenses,
+stock purchases, till sessions/drawings and kiosk sales — into its own Google Sheet,
+refreshed automatically about a minute after each change. No Google Cloud project or
+API key needed: the bridge is a small Apps Script web app deployed per branch.
+Setup steps and the script are in [`integrations/google-sheets/`](integrations/google-sheets/README.md);
+the manager wires it up under **Branch settings → Google Sheets**.
+`python manage.py sync_sheets` flushes pending pushes (e.g. after downtime), `--all` forces every branch.
+
 ## Quick start (one command)
 
 Windows: double-click `start.bat` (or run `python run.py`). Mac/Linux: `./start.sh`.

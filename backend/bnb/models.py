@@ -158,7 +158,7 @@ class BranchSettings(models.Model):
     sheet_webapp_url = models.CharField("Apps Script web app URL", max_length=255, blank=True)
     sheet_token = models.CharField("sheet sync secret", max_length=64, blank=True)
     sheet_dirty = models.BooleanField("data changed since the last sheet push", default=False)
-    sheet_dirty_at = models.DateTimeField("oldest unsynced change", null=True, blank=True)
+    sheet_dirty_at = models.DateTimeField("newest unsynced change", null=True, blank=True)
     sheet_last_synced_at = models.DateTimeField("last successful sheet push", null=True, blank=True)
     sheet_last_error = models.CharField("last sheet sync error", max_length=255, blank=True)
 
