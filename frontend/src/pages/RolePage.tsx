@@ -48,10 +48,11 @@ const HrPage = lazy(() => import('./hr').then((m) => ({ default: m.HrPage })))
 /** Register-client sidebar children → the form mode they open with. */
 const REGISTER_MODES: Record<string, RegisterMode> = { '': 'reserve', 'check-in': 'stay', 'day-rest': 'dayrest' }
 
-/** Where the register form returns to after a booking, per mode. */
+/** Where the register form returns to after a booking, per mode — an empty
+ *  dest lands on the role's dashboard (basePath itself). */
 const REGISTER_DONE: Record<RegisterMode, [dest: string, label: string]> = {
   reserve: ['guests-in-house', 'Back to guests in house'],
-  stay: ['guests-in-house/in-house', 'Back to guests in house'],
+  stay: ['', 'Back to dashboard'],
   dayrest: ['guests-in-house', 'Back to guests in house'],
 }
 
@@ -934,7 +935,7 @@ export default function RolePage() {
     )
   else if (recep?.slug === 'register-client') {
     const [dest, doneLabel] = REGISTER_DONE[registerMode]
-    content = <RegisterClientPage key={active.slug} item={active} t={workspace.theme} me={user} mode={registerMode} back={`${basePath}/${dest}`} again={`${basePath}/register-client/check-in`} doneLabel={doneLabel} />
+    content = <RegisterClientPage key={active.slug} item={active} t={workspace.theme} me={user} mode={registerMode} back={dest ? `${basePath}/${dest}` : basePath} again={`${basePath}/register-client/check-in`} doneLabel={doneLabel} />
   } else if (recep?.slug === 'guests-in-house')
     content =
       active.slug === 'reservations' ? (
