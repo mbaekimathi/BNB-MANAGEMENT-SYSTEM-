@@ -1793,11 +1793,23 @@ class ClientClearView(APIView):
         reason = (request.data.get("reason") or "").strip()
         if not reason:
             raise serializers.ValidationError({"reason": "Say why this client's history should be cleared."})
-        branch = request.user.branch
-        if branch is None:
-            raise serializers.ValidationError({"detail": "Your account isn't allocated to a branch yet."})
-        latest = Booking.objects.filter(branch=branch, client_key=key).order_by("-start").first()
+        bookings = Booking.objects.filter(client_key=key)
+        if request.user.role in BNB_ROLES:
+            # Company roles aren't allocated to a branch — the request files
+            # under the house holding the client's latest stay, and that
+            # branch's manager (or the admin) decides it.
+            latest = bookings.select_related("branch").order_by("-start").first()
+            branch = latest.branch if latest else None
+        else:
+            branch = request.user.branch
+            if branch is None:
+                raise serializers.ValidationError({"detail": "Your account isn't allocated to a branch yet."})
+            latest = bookings.filter(branch=branch).order_by("-start").first()
         if latest is None:
+            if request.user.role not in BNB_ROLES and bookings.exists():
+                raise NotFound("This client's stays are all at other branches — their own branch files the reset.")
+            if ClientClearRequest.objects.filter(key=key, status=ClientClearRequest.Status.APPROVED).exists():
+                raise serializers.ValidationError({"detail": "This client's history was already cleared — there's nothing left to erase."})
             raise NotFound("No client matches that link.")
         if ClientClearRequest.objects.filter(
             branch=branch, key=key, status=ClientClearRequest.Status.PENDING

@@ -311,3 +311,42 @@ class ClientClearTests(APITestCase):
         self.client.force_authenticate(make("820820", branch=self.other, first="Out"))
         self.assertEqual(self.client.delete(f"/api/bnb/clients/{self.KEY}/clear/").status_code, 404)
         self.assertEqual(ClientClearRequest.objects.get().status, "pending")
+
+    def test_reclearing_a_cleared_client_says_so(self):
+        """A second reset on an already-wiped client used to read 'No client
+        matches that link' — misleading when the wipe already ran. It now says
+        the history was already cleared."""
+        self.book()
+        self.request_clear()
+        req = ClientClearRequest.objects.get()
+        self.client.force_authenticate(self.admin)
+        self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
+        self.client.force_authenticate(self.recep)
+        r = self.request_clear()
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("already cleared", r.json()["detail"])
+
+    def test_foreign_branch_client_isnt_resettable(self):
+        """The chain-wide guest history shows other houses' clients — a reset
+        from the wrong branch names the real problem instead of 'no client
+        matches that link'."""
+        self.book()
+        self.client.force_authenticate(make("830830", branch=self.other, first="Out"))
+        r = self.request_clear()
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("other branches", r.json()["detail"])
+
+    def test_admin_files_the_request_under_the_stays_branch(self):
+        """The admin isn't branch-allocated — filing used to bounce with
+        'Your account isn't allocated to a branch yet.' The request lands on
+        the branch holding the client's latest stay instead."""
+        self.book()
+        self.client.force_authenticate(self.admin)
+        r = self.request_clear()
+        self.assertEqual(r.status_code, 201, r.content)
+        req = ClientClearRequest.objects.get()
+        self.assertEqual(req.branch, self.branch)
+        # ...and the admin's own approval still runs the wipe.
+        r = self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(Booking.objects.filter(client_key=self.KEY).exists())
