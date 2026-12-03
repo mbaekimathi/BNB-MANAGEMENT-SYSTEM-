@@ -140,6 +140,7 @@ def _payment_dict(p):
         "amount": _dec(p.amount), "method": p.method,
         "method_label": p.get_method_display(), "receipt_number": p.receipt_number,
         "reference": p.reference, "note": p.note, "paid_at": _iso(p.paid_at),
+        "package": p.package_id, "package_name": p.package.name if p.package_id else None,
         "prepayment": p.prepayment, "extended_nights": p.extended_nights,
         "voided_at": _iso(p.voided_at), "void_reason": p.void_reason,
         "voided_by_name": p.voided_by.get_full_name() if p.voided_by_id else None,
@@ -1024,16 +1025,18 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     payer = serializers.SerializerMethodField()
     method = serializers.ChoiceField(choices=BookingPayment.Method.choices)
     method_label = serializers.CharField(source="get_method_display", read_only=True)
+    package_name = serializers.CharField(source="package.name", read_only=True, default=None)
     voided_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = BookingPayment
         fields = ["id", "guest", "companion", "payer", "amount", "method", "method_label",
                   "receipt_number", "reference", "note", "paid_at", "till", "prepayment",
+                  "package", "package_name",
                   "extended_nights", "voided_at", "void_reason", "voided_by_name", "created_at"]
         read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number",
-                            "prepayment", "extended_nights", "voided_at", "void_reason",
-                            "voided_by_name", "created_at"]
+                            "prepayment", "package", "package_name", "extended_nights",
+                            "voided_at", "void_reason", "voided_by_name", "created_at"]
 
     def get_payer(self, obj):
         return obj.companion.name if obj.companion_id else obj.booking.guest_name

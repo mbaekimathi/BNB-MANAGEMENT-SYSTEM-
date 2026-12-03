@@ -1,13 +1,15 @@
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from bnb.models import Booking, BookingPayment, BookingPaymentCorrection, TillSession
+from bnb.models import Booking, BookingPackage, BookingPayment, BookingPaymentCorrection, Expense, Referral, Room, TillSession
 
 from .test_change_room import make, make_branch, make_room
+from .test_add_package import make_package
 
 
 class VoidPaymentTests(APITestCase):
@@ -177,3 +179,92 @@ class VoidPaymentTests(APITestCase):
         self.assertEqual(self.void(b, pay, reason="Never received").status_code, 200)
         till = self.client.get("/api/bnb/tills/?open=1").json()[0]
         self.assertEqual(Decimal(till["cash_in"]), Decimal("0"))
+
+    def test_package_sale_comes_off_the_bill(self):
+        """The sale its payment collected was one desk action — nulling the
+        money takes the package off the bill too."""
+        self.client.force_authenticate(self.recep)
+        b = self.book()
+        pkg = make_package(self.branch)
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/add-package/", {
+            "package": pkg.pk, "method": "cash",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.package, BookingPackage.objects.get(booking=b))
+        bill = Decimal(r.json()["booking"]["bill"])
+        self.client.force_authenticate(self.manager)
+        r = self.void(b, pay, reason="Sale recorded twice")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["package_removed"], "Airport pickup")
+        self.assertFalse(BookingPackage.objects.filter(booking=b).exists())
+        self.assertEqual(Decimal(r.json()["booking"]["bill"]), bill - Decimal("2500"))
+        cor = BookingPaymentCorrection.objects.get(payment=pay)
+        self.assertEqual(cor.changes["package"], ["Airport pickup", None])
+
+    def test_unpaid_package_stays_on_the_bill(self):
+        """A payment unrelated to the sale voids alone — a package billed but
+        not paid by it stays owed."""
+        self.client.force_authenticate(self.recep)
+        b = self.book()
+        pkg = make_package(self.branch)
+        self.client.post(f"/api/bnb/bookings/{b.pk}/add-package/", {"package": pkg.pk}, format="json")
+        self.pay(b, amount="2000", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        self.client.force_authenticate(self.manager)
+        r = self.void(b, pay, reason="Wrong amount")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotIn("package_removed", r.json()["applied"])
+        self.assertTrue(BookingPackage.objects.filter(booking=b).exists())
+
+    def referred(self, room):
+        """A referred client on a 2-night stay — the room's commission prices
+        the voucher at 500 × nights, maturing with the client's payments."""
+        b = self.book(end_offset_d=2, room=room)
+        Referral.objects.create(
+            branch=self.branch, booking=b, referrer_name="JANE MWANGI",
+            referrer_phone="0722000000", auto_payout=True,
+        )
+        return b
+
+    def test_referral_payout_claws_back(self):
+        """Commission the nulled money matured is handed back — the payouts it
+        paid shrink to what the remaining payments earn."""
+        self.client.force_authenticate(self.recep)
+        room = Room.objects.create(branch=self.branch, name="Suite 9", room_type=Room.Type.TWIN, price="5000", commission="500")
+        b = self.referred(room)
+        self.pay(b, amount="5000", method="cash")
+        self.pay(b, amount="5000", method="cash")
+        legs = list(BookingPayment.objects.filter(booking=b).order_by("pk"))
+        # Each half of the bill paid out 500 of the 1000 voucher.
+        self.assertEqual(
+            Expense.objects.filter(referral__booking=b).aggregate(s=Sum("amount"))["s"],
+            Decimal("1000"),
+        )
+        self.client.force_authenticate(self.manager)
+        r = self.void(b, legs[1], reason="Payment reversed")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "500.00")
+        # The second payout is fully clawed — the first 500 stays earned.
+        payouts = Expense.objects.filter(referral__booking=b)
+        self.assertEqual(payouts.count(), 1)
+        self.assertEqual(payouts.get().amount, Decimal("500"))
+        ref = Referral.objects.get(booking=b)
+        ref.booking = Booking.objects.get(pk=b.pk)
+        self.assertEqual(ref.matured_commission, Decimal("500"))
+        self.assertEqual(ref.outstanding_commission, Decimal("0"))
+
+    def test_referral_full_claw_drops_the_payout(self):
+        """Nulling the only payment un-matures the whole voucher — the payout
+        it earned disappears from the spend ledger."""
+        self.client.force_authenticate(self.recep)
+        room = Room.objects.create(branch=self.branch, name="Suite 8", room_type=Room.Type.TWIN, price="5000", commission="500")
+        b = self.referred(room)
+        self.pay(b, amount="5000", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(Expense.objects.filter(referral__booking=b).count(), 1)
+        self.client.force_authenticate(self.manager)
+        r = self.void(b, pay, reason="Money never arrived")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "500.00")
+        self.assertFalse(Expense.objects.filter(referral__booking=b).exists())

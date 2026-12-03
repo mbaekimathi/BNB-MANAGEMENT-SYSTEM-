@@ -17,14 +17,14 @@ import { parseApiError, type Employee } from '../lib/api'
 import {
   COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, enabledMethods, stayLength, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
-  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentMethod, type PayResult,
+  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
 import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
 import { AllocateRoomDialog } from './ReservationsPage'
-import { EditPayment, EditStay } from './EditStay'
+import { EditPayment, EditStay, VoidPayment } from './EditStay'
 import { CheckinPayFields, TillPick, backdated, blankCheckinPay, checkinPayRequest, suggestTill, useTillPicks, type CheckinPayState } from './CheckinPay'
 import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
@@ -454,6 +454,9 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' | 'same' } | null>(null)
   const [paying, setPaying] = useState<{ b: Booking; extend?: boolean } | null>(null)
   const [editingPay, setEditingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
+  const [voidingPay, setVoidingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
+  /** Nulling money is a manager call — receptionists only correct records. */
+  const canVoid = me.role === 'branch_manager' || me.role === 'admin' || me.role === 'it_support'
   const [billing, setBilling] = useState<Booking | null>(null)
   const [adding, setAdding] = useState<Booking | null>(null)
   const [cancelling, setCancelling] = useState<Booking | null>(null)
@@ -840,7 +843,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
 
       <div id="cp-transactions" className="scroll-mt-24">
         <Panel t={t} title="Transactions" actions={<Pill tone="blue">{txns.length}</Pill>}>
-          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} foreign={foreign} onEdit={(x) => x.pay && setEditingPay(x.pay)} />
+          <TxnsBody t={t} txns={txns} loading={loading && !bookings} th={th} foreign={foreign} onEdit={(x) => x.pay && setEditingPay(x.pay)} onVoid={canVoid ? (x) => x.pay && setVoidingPay(x.pay) : undefined} />
         </Panel>
       </div>
 
@@ -966,6 +969,18 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setEditingPay(null)
               setFlash({ text: `Payment ${editingPay.p.receipt_number} corrected — ${applied.reason}.`, bad: false })
+              onChanged?.()
+            }}
+          />
+        )}
+        {voidingPay && (
+          <VoidPayment
+            t={t} b={voidingPay.b} p={voidingPay.p}
+            onClose={() => setVoidingPay(null)}
+            onDone={(next, applied) => {
+              setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
+              setVoidingPay(null)
+              setFlash({ text: voidText(applied), bad: false })
               onChanged?.()
             }}
           />
@@ -1172,7 +1187,7 @@ function VouchersBody({ t, vouchers, loading, th }: {
 
 /** The client's money ledger — deposits and payments across their bookings.
  *  The same table fills the panel and the transactions sheet. */
-function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
+function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
   t: WorkspaceTheme
   txns: Txn[]
   loading: boolean
@@ -1181,6 +1196,9 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
   foreign?: (b: Booking) => boolean
   /** Opens the correction sheet — only desk-money payments can be edited. */
   onEdit?: (x: Txn) => void
+  /** Opens the null-payment sheet — the manager's undo for money that should
+   *  never have been taken. */
+  onVoid?: (x: Txn) => void
 }) {
   if (loading) return <Loading t={t} />
   if (!txns.length)
@@ -1196,7 +1214,7 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
             <th className={th}>Reference</th>
             <th className={th}>Paid by</th>
             <th className={`${th} text-right`}>Amount</th>
-            <th className={`${onEdit ? 'w-20' : 'w-10'} ${th}`}><span className="sr-only">Actions</span></th>
+            <th className={`${onEdit || onVoid ? 'w-28' : 'w-10'} ${th}`}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -1224,6 +1242,15 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
                       className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
                     >
                       <Pencil className="size-3.5" />
+                    </button>
+                  )}
+                  {onVoid && x.pay && !x.voided && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
+                    <button
+                      type="button" onClick={() => onVoid(x)}
+                      title="Null this payment — it stops counting as money" aria-label={`Null the ${formatMoney(x.amount)} payment`}
+                      className={`inline-grid size-7 place-items-center text-rose-500 ${t.radius} ${t.iconButton}`}
+                    >
+                      <Ban className="size-3.5" />
                     </button>
                   )}
                   {src && (
@@ -3018,6 +3045,16 @@ const payText = (b: Booking, a: PayResult['applied'], next: Booking) => {
       : b.status === 'credit' && next.status === 'completed'
         ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name}'s balance is settled and the stay shows completed.`
         : `Collected ${formatMoney(a.amount)}${split} on ${b.guest_name}'s booking.`
+}
+
+/** The void's outcome line — what the nulled payment pulled back with it. */
+const voidText = (a: PaymentVoidResult['applied']) => {
+  const bits = [`Payment ${a.receipt} nulled — ${a.reason}.`]
+  if (a.nights_deducted) bits.push(`${a.nights_deducted} ${a.nights_deducted === 1 ? 'night' : 'nights'} pulled off the checkout.`)
+  if (a.package_removed) bits.push(`${a.package_removed} came off the bill.`)
+  if (a.commission_reverted) bits.push(`${formatMoney(a.commission_reverted)} referral commission clawed back.`)
+  if (a.status === 'credit') bits.push('The stay is back out on credit.')
+  return bits.join(' ')
 }
 
 /** A top-up on a live stay — record a payment, and optionally buy extra nights

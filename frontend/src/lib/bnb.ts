@@ -294,6 +294,10 @@ export interface BookingPayment {
   paid_at: string | null
   /** Collected while the booking was still reserved — a reservation prepayment. */
   prepayment: boolean
+  /** The package sale this payment collected — set when the package was sold
+   *  and paid for in one action; nulling the payment takes it off the bill. */
+  package: number | null
+  package_name: string | null
   /** Nights this payment stretched the stay by — nulling it pulls them back
    *  off the checkout. Only an extending payment's first leg carries them. */
   extended_nights: number
@@ -700,6 +704,10 @@ export interface PaymentVoidResult {
     reason: string
     /** Nights pulled back off the checkout — the payment had extended the stay. */
     nights_deducted?: number
+    /** A package sale the payment collected — taken off the bill with it. */
+    package_removed?: string
+    /** Referral commission the nulled money had paid out, clawed back. */
+    commission_reverted?: string
     /** The booking's status after the void — 'credit' when a settlement re-opened. */
     status?: BookingStatus
   }

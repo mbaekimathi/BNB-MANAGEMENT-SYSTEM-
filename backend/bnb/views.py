@@ -362,7 +362,7 @@ class BookingViewSet(
         user = self.request.user
         qs = Booking.objects.select_related("branch", "branch__settings", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
             "companions", "companions__room", "payments__companion", "payments__corrections",
-            "payments__voided_by", "vouchers",
+            "payments__voided_by", "payments__package", "vouchers",
             "extra_packages__companion", "extra_packages__package", "referral__payouts",
         )
         params = self.request.query_params
@@ -1208,8 +1208,10 @@ class BookingViewSet(
         """Null a recorded payment — the branch manager's undo for money that
         should never have been taken. The row stops counting as money
         everywhere, so the client stands as they did before it landed: nights
-        it stretched the stay by pull back off the checkout, and a checked-out
-        balance it had settled re-opens — the stay goes back out on credit.
+        it stretched the stay by pull back off the checkout, a package sale it
+        collected comes off the bill, a checked-out balance it had settled
+        re-opens — the stay goes back out on credit — and commission the money
+        had matured claws back off the referral's payouts.
         The row stays on record marked voided with who and why; the void
         itself writes a correction row, so the money ledger never changes
         without a note."""
@@ -1248,6 +1250,15 @@ class BookingViewSet(
                     changes["end"] = [old_end.isoformat(), booking.end.isoformat()]
                 changes["extended_nights"] = [str(payment.extended_nights), "0"]
                 payment.extended_nights = 0
+            # A package sale this payment collected comes off the bill with it
+            # — the sale and its money were one desk action.
+            package_removed = None
+            if payment.package_id:
+                sale = payment.package
+                package_removed = sale.name
+                changes["package"] = [sale.name, None]
+                payment.package = None
+                sale.delete()
             payment.voided_at = timezone.now()
             payment.voided_by = user
             payment.void_reason = vd["reason"]
@@ -1266,6 +1277,34 @@ class BookingViewSet(
                     booking.status = Booking.Status.CREDIT
                     booking.save(update_fields=["status", "updated_at"])
                     changes["booking_status"] = ["completed", "credit"]
+            # The referral's commission matures off what the client actually
+            # paid — the nulled money un-matures it. Payouts already handed to
+            # the referrer claw back to what the remaining money earns: the
+            # newest paid payouts shrink and a fully clawed one drops off.
+            referral = getattr(booking, "referral", None)
+            commission_reverted = Decimal(0)
+            if referral is not None:
+                referral.booking = Booking.objects.get(pk=booking.pk)
+                payouts = list(
+                    Expense.objects.select_for_update().filter(
+                        referral=referral, payment_status=Expense.PaymentStatus.PAID,
+                    ).order_by("-created_at", "-pk")
+                )
+                paid_out = sum((p.amount for p in payouts), Decimal(0))
+                overpaid = paid_out - referral.matured_commission
+                for payout in payouts:
+                    if overpaid <= 0:
+                        break
+                    claw = min(payout.amount, overpaid)
+                    payout.amount -= claw
+                    overpaid -= claw
+                    commission_reverted += claw
+                    if payout.amount <= 0:
+                        payout.delete()
+                    else:
+                        payout.save(update_fields=["amount", "updated_at"])
+                if commission_reverted:
+                    changes["referral_paid_out"] = [str(paid_out), str(paid_out - commission_reverted)]
             BookingPaymentCorrection.objects.create(
                 payment=payment, changes=changes,
                 reason=vd["reason"], corrected_by=user,
@@ -1277,6 +1316,10 @@ class BookingViewSet(
         }
         if drop:
             applied["nights_deducted"] = drop
+        if package_removed:
+            applied["package_removed"] = package_removed
+        if commission_reverted:
+            applied["commission_reverted"] = str(commission_reverted)
         if "booking_status" in changes:
             applied["status"] = booking.status
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
@@ -1415,7 +1458,7 @@ class BookingViewSet(
             qty = vd["quantity"]
             total = pkg.amount * qty
             label = pkg.name if qty == 1 else f"{pkg.name} ×{qty}"
-            BookingPackage.objects.create(
+            row = BookingPackage.objects.create(
                 booking=booking, companion=companion, package=pkg,
                 name=label, amount=total,
             )
@@ -1423,7 +1466,7 @@ class BookingViewSet(
             if method:
                 payment = BookingPayment.objects.create(
                     booking=booking, companion=companion, amount=total,
-                    method=method, reference=ref or label,
+                    method=method, reference=ref or label, package=row,
                     prepayment=booking.status == Booking.Status.RESERVED,
                 )
                 # The sale's payment matures the referral's commission too.

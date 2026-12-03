@@ -1024,6 +1024,8 @@ export function VoidPayment({ t, b, p, onClose, onDone }: {
             money and the client stands as they did before it landed.
             {p.extended_nights > 0 &&
               ` The ${p.extended_nights} ${p.extended_nights === 1 ? 'night' : 'nights'} it extended the stay by pull${p.extended_nights === 1 ? 's' : ''} back off the checkout.`}
+            {p.package_name && ` The ${p.package_name} sale it collected comes off the bill.`}
+            {b.referral && ' Commission the money had matured claws back off the referral’s payouts.'}
             {b.status === 'completed' &&
               ' If this settled the checked-out balance, the stay goes back out on credit.'}
             {' '}The receipt stays on record marked nulled.

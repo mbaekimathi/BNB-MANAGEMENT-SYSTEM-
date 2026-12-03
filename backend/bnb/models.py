@@ -853,6 +853,13 @@ class BookingPayment(models.Model):
     # `pay` call on its first leg, so nulling the payment can pull the
     # nights back off the checkout.
     extended_nights = models.PositiveSmallIntegerField("nights this payment extended the stay", default=0)
+    # The package sale this payment collected — set when `add-package` takes
+    # the money in the same call, so nulling the payment takes the sale off
+    # the bill too.
+    package = models.OneToOneField(
+        "BookingPackage", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="payment",
+    )
     # A nulled payment — voided by the branch manager, it stops counting as
     # money everywhere but stays on record with who nulled it and why.
     voided_at = models.DateTimeField("when the payment was nulled", null=True, blank=True)
