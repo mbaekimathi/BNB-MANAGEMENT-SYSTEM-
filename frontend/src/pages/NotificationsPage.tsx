@@ -149,9 +149,11 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
   )
 }
 
-/** The desk's notification centre — checkout reminders and due alerts. Opening
- *  the page marks everything read, so the bell's badge clears itself; notices
- *  arriving while it's open are read on arrival too. */
+/** The desk's notification centre — that day's checkout reminders and due
+ *  alerts only, overdue stays still in house first, then upcoming checkouts,
+ *  then resolved rows. Opening the page marks everything read, so the bell's
+ *  badge clears itself; notices arriving while it's open are read on arrival
+ *  too. */
 export default function NotificationsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const { notices } = useDeskNotices()
   const bookings = useApi(() => bnb.bookings({ status: 'occupied' }))
@@ -172,6 +174,18 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
   useEffect(() => markAllNoticesRead(), [notices])
 
   const live = useMemo(() => new Map((bookings.data ?? []).map((b) => [b.id, b])), [bookings.data])
+
+  /** Today's notices, ordered for the desk's workflow — guests past checkout
+   *  still in house first (longest overdue first), then in-house guests with
+   *  their checkout still coming (soonest first), then resolved rows newest
+   *  first. Older days' notices stay in the log but off the page. */
+  const ordered = useMemo(() => {
+    const endOf = (n: DeskNotice) => new Date(live.get(n.bookingId)?.end ?? n.end).getTime()
+    const rank = (n: DeskNotice) => (!live.has(n.bookingId) ? 2 : endOf(n) <= now ? 0 : 1)
+    return notices
+      .filter((n) => sameDay(n.end, now))
+      .sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.firedAt - a.firedAt : endOf(a) - endOf(b)))
+  }, [notices, live, now])
 
   /** Check a guest straight off a live notice — same call the check-out board uses. */
   async function checkOut(b: Booking, body: CheckoutRequest) {
@@ -202,7 +216,7 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
         t={t}
         icon={item.icon}
         title={item.label}
-        text="Checkout reminders and due alerts — opening this page marks them all as read."
+        text="Today's checkout reminders and due alerts — opening this page marks them all as read."
       />
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
@@ -212,21 +226,21 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
         actions={
           <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tabular-nums ${t.radius} ${t.chip}`}>
             <span className="size-1.5 rounded-full bg-sky-500" />
-            {notices.length}
+            {ordered.length}
           </span>
         }
       >
-        {!notices.length ? (
+        {!ordered.length ? (
           <Empty
             t={t}
             icon={BellOff}
-            title="No notifications"
+            title="No notifications today"
             text="Checkout reminders and due alerts will land here as guests approach their checkout time."
           />
         ) : (
           <ul className="space-y-1.5">
             <AnimatePresence initial={false}>
-              {notices.map((n, i) => (
+              {ordered.map((n, i) => (
                 <NoticeRow
                   key={n.key} t={t} me={me} notice={n} live={live} now={now}
                   wasUnread={fresh.has(n.key)} i={i} busy={busy === n.bookingId}
