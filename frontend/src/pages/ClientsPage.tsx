@@ -919,7 +919,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {paying && (
           <PayStay
-            t={t} b={paying.b} extend={paying.extend} rooms={rooms} me={me}
+            t={t} b={paying.b} extend={paying.extend} me={me}
             onClose={() => setPaying(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -2954,11 +2954,10 @@ const payText = (b: Booking, a: PayResult['applied'], next: Booking) => {
  *  on the same room at its nightly rate. Money needs the counter till open and,
  *  for a receptionist, it must be their own session. `extend` opens the same
  *  sheet pre-set on one extra night — the "Extend stay" menu action. */
-function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
+function PayStay({ t, b, extend, me, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   extend?: boolean
-  rooms: Room[]
   me: Employee
   onClose: () => void
   onDone: (next: Booking, applied: PayResult['applied']) => void
@@ -3034,7 +3033,10 @@ function PayStay({ t, b, extend, rooms, me, onClose, onDone }: {
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
 
   const endMs = new Date(b.end).getTime()
-  const rate = Number(rooms.find((r) => r.id === b.room)?.price ?? 0)
+  // Extra nights bill at the stay's effective rate — the agreed rate when the
+  // desk settled one (unless the branch bills listed prices only), else the
+  // room's card price. The server charges the same, so the quote matches.
+  const rate = Number(b.nightly)
   const diff = Number(b.bill) - Number(b.paid)
   const due = Math.max(0, diff)
   const extCost = extra * rate

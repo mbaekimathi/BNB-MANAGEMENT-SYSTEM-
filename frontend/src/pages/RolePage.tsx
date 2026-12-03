@@ -641,12 +641,12 @@ function RoomBalance({ bal }: { bal: number }) {
       <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Bal {formatMoney(bal)}</span>
     </span>
   ) : bal < 0 ? (
-    <span className="flex max-w-full items-start gap-1 text-[10px] font-semibold leading-snug text-blue-600 sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-blue-300">
-      <Wallet className="mt-px size-2.5 shrink-0 sm:mt-0 sm:size-3" /><span className="min-w-0 break-words">Excess {formatMoney(-bal)}</span>
+    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-blue-700 ring-1 ring-inset ring-blue-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-blue-300">
+      <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Excess {formatMoney(-bal)}</span>
     </span>
   ) : (
-    <span className="flex max-w-full items-start gap-1 text-[10px] font-semibold leading-snug text-emerald-600 sm:items-center sm:gap-1.5 sm:text-[11px] dark:text-emerald-300">
-      <BadgeCheck className="mt-px size-2.5 shrink-0 sm:mt-0 sm:size-3" /><span className="min-w-0 break-words">Settled</span>
+    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-emerald-700 ring-1 ring-inset ring-emerald-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-emerald-300">
+      <BadgeCheck className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Settled</span>
     </span>
   )
 }
