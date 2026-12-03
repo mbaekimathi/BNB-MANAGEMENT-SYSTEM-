@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
   CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, IdCard,
   LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
-  RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Users, Wallet, X,
+  RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -90,6 +90,8 @@ interface Txn {
   /** The raw payment row — desk money can be corrected; markers and house
    *  credit can't, and deposits live on the booking, not the payments table. */
   pay?: { b: Booking; p: BookingPayment }
+  /** A nulled payment — it stays listed for audit but counts as no money. */
+  voided?: boolean
 }
 
 /** Stay-type filters living as sidebar links under the manager's Guest
@@ -128,6 +130,9 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
   const nav = useNavigate()
   const { '*': rest = '' } = useParams()
   const section = base.split('/').pop() ?? 'clients'
+  /** The role's dashboard — the "All clients" link now lives in the sidebar
+   *  and lands here. */
+  const dashboard = base.slice(0, base.lastIndexOf('/'))
   const rawKey = rest.startsWith(`${section}/`) ? rest.slice(section.length + 1) : ''
   const filter: GuestFilter | '' = (GUEST_FILTERS as readonly string[]).includes(rawKey) ? (rawKey as GuestFilter) : ''
   const selKey = filter ? '' : rawKey
@@ -213,7 +218,7 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
               />
             )}
             <div className="mt-2 flex justify-center">
-              <Link to={base}>
+              <Link to={dashboard}>
                 <Button t={t} variant="ghost"><ArrowLeft className="size-3.5" /> All clients</Button>
               </Link>
             </div>
@@ -478,7 +483,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
       for (const p of b.payments ?? []) {
         // Only real money gets a receipt — pay-later markers carry no amount.
-        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 ? { b, p: receiptPayment(p) } : undefined, pay: { b, p } })
+        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 && !p.voided_at ? { b, p: receiptPayment(p) } : undefined, pay: { b, p }, voided: !!p.voided_at })
       }
     }
     return out.sort((a, b) => b.date.localeCompare(a.date))
@@ -598,15 +603,26 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     }
   }
 
+  /** Take back a reset request still waiting on the manager — the stays
+   *  unlock as soon as it leaves the queue. */
+  async function cancelReset() {
+    setFlash({ text: '', bad: false })
+    try {
+      await bnb.cancelClientClear(c.key)
+      setFlash({ text: `Reset request withdrawn — ${c.name} keeps their history.`, bad: false })
+      onChanged?.()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+    }
+  }
+
   return (
     <>
-      <div className="flex items-center justify-between gap-3">
-        <Link to={base} className={`inline-flex items-center gap-1.5 text-xs font-medium ${t.muted} hover:underline`}>
-          <ArrowLeft className="size-3.5" /> All clients
-        </Link>
-        {actionable.length > 0 && (
+      {(actionable.length > 0 || c.clear_pending) && (
+        <div className="flex items-center justify-end gap-3">
           <PortalActions
             t={t} bookings={actionable} busy={busy} credit={Number(c.credit)} resetPending={c.clear_pending}
+            onCancelReset={() => void cancelReset()}
             onEdit={setEditingStay}
             onCheckin={setCheckingIn}
             onConvert={setConverting}
@@ -620,8 +636,8 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onCancel={setCancelling}
             onReset={() => setClearing(true)}
           />
-        )}
-      </div>
+        </div>
+      )}
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
 
@@ -932,7 +948,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {editingStay && (
           <EditStay
-            key={editingStay.id} t={t} b={editingStay} rooms={rooms} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')}
+            key={editingStay.id} t={t} b={editingStay} rooms={rooms} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')} me={me}
             onClose={() => setEditingStay(null)}
             onDone={(next, message) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -1008,6 +1024,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onClose={() => setClearing(false)}
             onDone={(cleared) => {
               setClearing(false)
+              if (cleared) setData([])
               setFlash({
                 text: cleared
                   ? `${c.name} reset — every stay, payment and voucher under them is erased.`
@@ -1186,16 +1203,21 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit }: {
           {txns.map((x) => {
             const src = x.src
             return (
-            <tr key={x.id} className={`border-b last:border-b-0 ${t.sidebarDivider}`}>
+            <tr key={x.id} className={`border-b last:border-b-0 ${t.sidebarDivider} ${x.voided ? 'opacity-60' : ''}`}>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">{fmtDT(x.date)}</td>
-              <td className="px-3 py-2.5 text-xs"><Pill tone={x.kind === 'Deposit' ? 'amber' : 'green'}>{x.kind}</Pill></td>
+              <td className="px-3 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-1">
+                  <Pill tone={x.kind === 'Deposit' ? 'amber' : 'green'}>{x.kind}</Pill>
+                  {x.voided && <Pill tone="red">Nulled</Pill>}
+                </span>
+              </td>
               <td className={`px-3 py-2.5 text-xs ${t.muted}`}>{x.detail}</td>
               <td className={`px-3 py-2.5 text-xs ${t.muted}`}>{x.ref || '—'}</td>
               <td className="px-3 py-2.5 text-xs">{x.payer}</td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold">{formatMoney(x.amount)}</td>
+              <td className={`whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold ${x.voided ? 'line-through' : ''}`}>{formatMoney(x.amount)}</td>
               <td className="px-1 py-2 text-right">
                 <span className="flex justify-end gap-1">
-                  {onEdit && x.pay && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
+                  {onEdit && x.pay && !x.voided && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
                     <button
                       type="button" onClick={() => onEdit(x)}
                       title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
@@ -1710,10 +1732,12 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
 
 /** The portal's one action menu — a stay picker first (live stays lead, then
  *  the rest), and drilling into a stay shows its action links: room change,
- *  extra packages, payment and checkout. A client-level reset sits under the
- *  stay items — it wipes everything once the branch manager approves.
+ *  extra packages, payment and checkout. A lone live stay skips the picker —
+ *  its links show straight away. A client-level reset sits under the stay
+ *  items — it wipes everything once the branch manager approves; while that
+ *  request waits the menu locks to a single cancel item.
  *  `position: fixed` so the menu isn't clipped by the card's overflow. */
-function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel, onReset }: {
+function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel, onReset, onCancelReset }: {
   t: WorkspaceTheme
   /** Stays the desk can act on — foreign-branch bookings never reach this list. */
   bookings: Booking[]
@@ -1736,6 +1760,8 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
   onCancel: (b: Booking) => void
   /** Client-level reset — asks the branch manager to wipe the whole history. */
   onReset: () => void
+  /** Withdraw the pending reset request — unlocks the stays straight away. */
+  onCancelReset: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, right: 0 })
@@ -1781,8 +1807,9 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
     const past = bookings.filter((b) => b.status === 'completed' || b.status === 'cancelled')
     return [...live, ...past]
   }, [bookings])
-  /** A lone actionable stay skips the picker — its items show straight away. */
-  const shown = stay ?? (stays.length === 1 ? stays[0] : null)
+  const live = stays.filter((b) => b.status !== 'completed' && b.status !== 'cancelled')
+  /** A lone live stay skips the picker — its items show straight away. */
+  const shown = stay ?? (live.length === 1 ? live[0] : stays.length === 1 ? stays[0] : null)
   const item = `flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-xs font-semibold transition ${t.radius} ${t.navIdle}`
   const go = (b: Booking, fn: (b: Booking) => void) => () => { close(); fn(b) }
 
@@ -1872,7 +1899,17 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
             style={{ top: pos.top, right: pos.right }}
             className={`fixed z-[70] w-60 origin-top-right overflow-hidden p-1 ${t.radius} ${t.card} shadow-xl shadow-black/10 dark:shadow-black/40`}
           >
-            {shown ? (
+            {resetPending ? (
+              <>
+                <div className={`border-b px-3 pb-2 pt-1.5 ${t.sidebarDivider}`}>
+                  <p className="truncate text-xs font-semibold">Reset pending approval</p>
+                  <p className={`mt-0.5 text-[10.5px] ${t.muted}`}>Stays stay locked until the manager decides — or the request is cancelled.</p>
+                </div>
+                <button type="button" role="menuitem" onClick={() => { close(); onCancelReset() }} className={item}>
+                  <Undo2 className="size-3.5" /> Cancel reset request
+                </button>
+              </>
+            ) : shown ? (
               <>
                 {stays.length > 1 && (
                   <button type="button" role="menuitem" onClick={() => setStay(null)} className={item}>
@@ -1900,16 +1937,19 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
               </div>
             )}
             {/* Client-level action — wipes every stay, payment and voucher
-                under them once the branch manager approves. */}
-            <div className={`mt-1 border-t pt-1 ${t.sidebarDivider}`}>
-              <button
-                type="button" role="menuitem" disabled={resetPending}
-                onClick={() => { close(); onReset() }}
-                className={`${item} hover:!text-rose-500 disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <Eraser className="size-3.5" /> {resetPending ? 'Reset pending approval' : 'Reset — clear everything'}
-              </button>
-            </div>
+                under them once the branch manager approves. While a request
+                waits the locked view above replaces this item entirely. */}
+            {!resetPending && (
+              <div className={`mt-1 border-t pt-1 ${t.sidebarDivider}`}>
+                <button
+                  type="button" role="menuitem"
+                  onClick={() => { close(); onReset() }}
+                  className={`${item} hover:!text-rose-500`}
+                >
+                  <Eraser className="size-3.5" /> Reset — clear everything
+                </button>
+              </div>
+            )}
           </motion.div>
           )}
         </AnimatePresence>,

@@ -81,6 +81,46 @@ class TillClockOutTests(APITestCase):
         r = self.client.post(f"/api/bnb/tills/{self.till.id}/clock-out/", {}, format="json")
         self.assertEqual(r.status_code, 403, r.content)
 
+    def test_colleague_clocks_out_with_counts(self):
+        self.client.force_authenticate(self.waiting)
+        r = self.client.post(
+            f"/api/bnb/tills/{self.till.id}/clock-out/",
+            {"closing_count": 1200, "closing_mpesa": 450, "closing_card": 0, "closing_note": "Float verified."},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        self.till.refresh_from_db()
+        self.assertEqual(str(self.till.closing_count), "1200.00")
+        self.assertEqual(str(self.till.closing_mpesa), "450.00")
+        self.assertEqual(str(self.till.closing_card), "0.00")
+        self.assertIn(self.waiting.get_full_name(), self.till.closing_note)
+        self.assertIn("Float verified.", self.till.closing_note)
+        self.assertNotIn("uncounted", self.till.closing_note)
+
+    def test_partial_counts_stay_partial(self):
+        self.client.force_authenticate(self.waiting)
+        r = self.client.post(
+            f"/api/bnb/tills/{self.till.id}/clock-out/",
+            {"closing_mpesa": 450},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        self.till.refresh_from_db()
+        self.assertIsNone(self.till.closing_count)
+        self.assertEqual(str(self.till.closing_mpesa), "450.00")
+        self.assertNotIn("uncounted", self.till.closing_note)
+
+    def test_bad_counts_are_rejected(self):
+        self.client.force_authenticate(self.waiting)
+        r = self.client.post(
+            f"/api/bnb/tills/{self.till.id}/clock-out/",
+            {"closing_count": -10},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 400, r.content)
+        self.till.refresh_from_db()
+        self.assertIsNone(self.till.closed_at)
+
     def test_closed_session_cant_clock_out_again(self):
         self.till.closed_at = timezone.now()
         self.till.closed_by = self.holder

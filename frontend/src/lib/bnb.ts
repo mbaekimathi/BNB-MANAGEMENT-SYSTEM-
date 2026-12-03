@@ -294,6 +294,14 @@ export interface BookingPayment {
   paid_at: string | null
   /** Collected while the booking was still reserved — a reservation prepayment. */
   prepayment: boolean
+  /** Nights this payment stretched the stay by — nulling it pulls them back
+   *  off the checkout. Only an extending payment's first leg carries them. */
+  extended_nights: number
+  /** Set once the branch manager nulled the payment — it counts as no money. */
+  voided_at: string | null
+  /** Why the payment was nulled — kept on the row and the audit correction. */
+  void_reason: string
+  voided_by_name: string | null
   created_at: string
 }
 
@@ -671,6 +679,29 @@ export interface PaymentEditResult {
     /** {field: [old, new]} — old and new as display strings. */
     changes: Record<string, [string | null, string | null]>
     reason: string
+  }
+}
+
+/** Nulling a recorded payment — manager only. The `reason` is required: it
+ *  lands on the correction's audit row. */
+export interface PaymentVoid {
+  /** The payment row being nulled. */
+  payment: number
+  /** Why the payment is being nulled — kept on the audit row. */
+  reason: string
+}
+
+export interface PaymentVoidResult {
+  booking: Booking
+  applied: {
+    payment: number
+    receipt: string
+    voided: true
+    reason: string
+    /** Nights pulled back off the checkout — the payment had extended the stay. */
+    nights_deducted?: number
+    /** The booking's status after the void — 'credit' when a settlement re-opened. */
+    status?: BookingStatus
   }
 }
 
@@ -1125,7 +1156,7 @@ export interface ClientClearRequest {
   nationality: string
   notes: string
   reason: string
-  status: 'pending' | 'approved' | 'declined'
+  status: 'pending' | 'approved' | 'declined' | 'cancelled'
   requested_by: number | null
   requested_by_name: string | null
   decided_by_name: string | null
@@ -1774,6 +1805,10 @@ export const bnb = {
    *  manager (or the admin) approves. */
   clearClient: (key: string, reason: string) =>
     api.post<ClientClearRequest>(`/bnb/clients/${encodeURIComponent(key)}/clear/`, { reason }).then((r) => r.data),
+  /** Withdraw a pending history-clear request — filed by mistake or no longer
+   *  needed; the request stays on record as cancelled. */
+  cancelClientClear: (key: string) =>
+    api.delete<ClientClearRequest>(`/bnb/clients/${encodeURIComponent(key)}/clear/`).then((r) => r.data),
   /** Clear requests — company roles see every branch's; branch staff their own. */
   clientClearRequests: share((params: { status?: string } = {}) =>
     api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data),
@@ -1823,6 +1858,11 @@ export const bnb = {
   /** Correct a recorded payment — `reason` is required and lands on the audit row. */
   editPayment: (id: number, data: PaymentEdit) =>
     api.post<PaymentEditResult>(`/bnb/bookings/${id}/edit-payment/`, data).then((r) => r.data),
+  /** Null a recorded payment — manager only. The row stops counting as money:
+   *  nights it extended pull back off the checkout, and a settled balance
+   *  re-opens (the stay goes back out on credit). */
+  voidPayment: (id: number, data: PaymentVoid) =>
+    api.post<PaymentVoidResult>(`/bnb/bookings/${id}/void-payment/`, data).then((r) => r.data),
   /** Sell an extra package on a live stay — `method` collects the price on the spot. */
   addPackage: (id: number, data: AddPackageRequest) =>
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),
@@ -1897,10 +1937,12 @@ export const bnb = {
   currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */
   requestTillClose: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data)),
-  /** Clock the till holder out — ends their session uncounted so the till
-   *  frees up. The only write besides the close request a waiting
+  /** Clock the till holder out — ends their session so the till frees up.
+   *  The requester may count each channel on the way out; channels they skip
+   *  stay uncounted. The only write besides the close request a waiting
    *  receptionist can make on a colleague's session. */
-  clockOutTill: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/clock-out/`).then((r) => r.data)),
+  clockOutTill: (id: number, data: Partial<TillClose> = {}) =>
+    signalTill(api.post<TillStatus>(`/bnb/tills/${id}/clock-out/`, data).then((r) => r.data)),
   /** The holder clears a colleague's close request. */
   dismissTillRequest: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data)),
   /** Register cash drawn from an open till. */

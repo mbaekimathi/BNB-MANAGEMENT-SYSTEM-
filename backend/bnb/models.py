@@ -551,8 +551,11 @@ class Booking(models.Model):
 
     @cached_property
     def _money(self):
-        """Deposit + every recorded payment — cash actually moved."""
-        return (self.deposit or 0) + sum(p.amount for p in self.payments.all())
+        """Deposit + every recorded payment — cash actually moved. Nulled
+        payments stay on the ledger for audit but count as no money."""
+        return (self.deposit or 0) + sum(
+            p.amount for p in self.payments.all() if p.voided_at is None
+        )
 
     @cached_property
     def paid_total(self):
@@ -846,6 +849,18 @@ class BookingPayment(models.Model):
     paid_at = models.DateTimeField("time the payment was made", null=True, blank=True)
     # Money collected while the booking is still `reserved` — the reservation's prepayment.
     prepayment = models.BooleanField("paid ahead as a reservation prepayment", default=False)
+    # Nights this payment stretched the stay by — stamped by an extending
+    # `pay` call on its first leg, so nulling the payment can pull the
+    # nights back off the checkout.
+    extended_nights = models.PositiveSmallIntegerField("nights this payment extended the stay", default=0)
+    # A nulled payment — voided by the branch manager, it stops counting as
+    # money everywhere but stays on record with who nulled it and why.
+    voided_at = models.DateTimeField("when the payment was nulled", null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="payments_voided",
+    )
+    void_reason = models.CharField("why the payment was nulled", max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1137,6 +1152,7 @@ class ClientClearRequest(models.Model):
         PENDING = "pending", "Pending approval"
         APPROVED = "approved", "Approved"
         DECLINED = "declined", "Declined"
+        CANCELLED = "cancelled", "Cancelled"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="client_clear_requests")
     key = models.CharField("client rollup key", max_length=180, db_index=True)

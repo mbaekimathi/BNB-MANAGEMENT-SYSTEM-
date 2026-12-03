@@ -194,7 +194,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
       <AnimatePresence>
         {editing && (
           <EditStay
-            key={editing.id} t={t} b={editing} rooms={rooms.data ?? []} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')}
+            key={editing.id} t={t} b={editing} rooms={rooms.data ?? []} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')} me={me}
             onClose={() => setEditing(null)}
             onDone={(next, message) => {
               saved(next)

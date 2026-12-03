@@ -1,12 +1,13 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Bell, BellRing, Calculator, Check, ChevronDown, ChevronUp, Clock, DoorClosed, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { ThemeToggle } from '../ThemeToggle'
-import { parseApiError, type Employee } from '../../lib/api'
-import { bnb, TILL_CHANGED } from '../../lib/bnb'
-import { hr, useApi, type ClockAction } from '../../lib/hr'
+import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
+import { bnb, methodOn, TILL_CHANGED, useBranchProfile, type TillClose, type TillStatus } from '../../lib/bnb'
+import { formatMoney, hr, useApi, type ClockAction } from '../../lib/hr'
+import { Input, Textarea } from '../hr/ui'
 import { chime, useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
@@ -21,6 +22,8 @@ export interface SidebarAnchor {
   id: string
   label: string
   icon: LucideIcon
+  /** A route target instead of an in-page `#id` — the portal's back-out link. */
+  to?: string
 }
 
 interface Props {
@@ -125,7 +128,7 @@ function AnchorLinks({ items, t, rail, onNavigate }: {
           transition={{ delay: 0.05 + i * 0.04, duration: 0.35 }}
         >
           <Link
-            to={`#${a.id}`}
+            to={a.to ?? `#${a.id}`}
             onClick={onNavigate}
             className={`group relative flex items-center gap-3 px-3 py-2.5 text-sm transition-all duration-200 ${t.radius} ${
               rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
@@ -383,8 +386,10 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
   const [dismissed, setDismissed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
-  /** First tap on "clock them out" only arms it — the second ends the session. */
+  /** First tap on "clock them out" only arms it — the second opens the count
+   *  step, where the requester enters the payment counts or skips. */
   const [armOut, setArmOut] = useState(false)
+  const [counting, setCounting] = useState(false)
   /** Viewport bounds the docked view-only widget can't be dragged out of. */
   const dragBound = useRef<HTMLDivElement>(null)
   const open = data?.open ?? null
@@ -411,7 +416,11 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
   // The held till closing re-arms the prompt so the open-till modal pops.
   const wasHeld = useRef(false)
   useEffect(() => {
-    if (wasHeld.current && !held) setDismissed(false)
+    if (wasHeld.current && !held) {
+      setDismissed(false)
+      setCounting(false)
+      setArmOut(false)
+    }
     wasHeld.current = held
   }, [held])
 
@@ -478,14 +487,21 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
         await bnb.requestTillClose(open.id)
         setDismissed(true) // dock to the corner — the widget shows the request waiting
       })
-    /** Ending the holder's session is a two-tap confirm — it frees the till
-     *  for this desk but also closes out their shift uncounted. */
+    /** Ending the holder's session is a two-tap confirm — the second tap opens
+     *  the count step, where the requester counts each channel on the way out
+     *  or skips to close uncounted. */
     const clockOut = () => {
       if (!armOut) {
         setArmOut(true)
         return
       }
-      act(() => bnb.clockOutTill(open.id))
+      setArmOut(false)
+      setDismissed(false)
+      setCounting(true)
+    }
+
+    if (counting) {
+      return <TillClockOutForm t={t} session={open} onDone={reload} onBack={() => setCounting(false)} />
     }
 
     if (dismissed) {
@@ -619,6 +635,144 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
           </Link>
         </div>
       </motion.div>
+    </motion.div>
+  )
+}
+
+/** Step two of the clock-out flow — the waiting receptionist counts each
+ *  channel as the holder's session ends, or skips and closes it uncounted.
+ *  Counts aren't required on purpose: the money is the holder's to account
+ *  for, so every field stays optional and an empty close is the skip path. */
+function TillClockOutForm({ t, session, onDone, onBack }: {
+  t: Workspace['theme']
+  session: TillStatus
+  onDone: () => void
+  onBack: () => void
+}) {
+  const profile = useBranchProfile().data
+  /** The full session carries the expected figures the counts compare to —
+   *  the gate's light status doesn't. */
+  const { data } = useApi(() => bnb.tills({ open: '1' }), [session.id])
+  const full = (data ?? []).find((s) => s.id === session.id) ?? null
+  const [cash, setCash] = useState('')
+  const [mpesa, setMpesa] = useState('')
+  const [card, setCard] = useState('')
+  const [note, setNote] = useState('')
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [flash, setFlash] = useState('')
+  const [busy, setBusy] = useState(false)
+  const first = session.opened_by_name?.split(' ')[0] ?? 'the holder'
+
+  const channels = [
+    { key: 'cash', label: 'cash', expected: full ? Number(full.expected) : null },
+    { key: 'mpesa', label: 'M-Pesa', expected: full ? Number(full.expected_mpesa) : null },
+    { key: 'visa', label: 'Visa card', expected: full ? Number(full.expected_card) : null },
+  ].filter((c) => methodOn(profile, c.key))
+  const values: Record<string, string> = { cash, mpesa, visa: card }
+  const diffs = channels
+    .filter((c) => values[c.key] !== '' && c.expected !== null)
+    .map((c) => ({ label: c.label, diff: Number(values[c.key]) - (c.expected ?? 0) }))
+  const balanced = diffs.length > 0 && diffs.every((d) => d.diff === 0)
+
+  const submit = async (counts: Partial<TillClose>) => {
+    setBusy(true)
+    setFlash('')
+    setErrors({})
+    try {
+      await bnb.clockOutTill(session.id, counts)
+      onDone()
+    } catch (e) {
+      const p = parseApiError(e)
+      setErrors(p.fields)
+      setFlash(p.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitCounted = (e: FormEvent) => {
+    e.preventDefault()
+    const counts: Partial<TillClose> = {}
+    if (cash !== '') counts.closing_count = Number(cash)
+    if (mpesa !== '') counts.closing_mpesa = Number(mpesa)
+    if (card !== '') counts.closing_card = Number(card)
+    if (note.trim()) counts.closing_note = note.trim()
+    void submit(counts)
+  }
+
+  return (
+    <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <button type="button" aria-label="Back" onClick={onBack} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.form
+        onSubmit={submitCounted}
+        role="dialog" aria-modal="true" aria-label={`End ${first}'s till session`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <div className="flex items-center gap-3 px-5 py-4">
+          <span className={`grid size-10 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
+            <Calculator className="size-5" />
+          </span>
+          <div className="min-w-0">
+            <h3 className={`text-base ${t.heading}`}>End {first}'s session</h3>
+            <p className={`text-xs ${t.muted}`}>Count the drawer on their behalf — or skip</p>
+          </div>
+        </div>
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 pb-1">
+          <p className={`text-sm ${t.muted}`}>
+            Enter what each channel holds if you've counted it — anything left blank stays uncounted on {first}'s report.
+          </p>
+          {full && channels.some((c) => c.expected !== null) && (
+            <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
+              {channels.map((c) => (
+                <div key={c.key} className="flex items-center justify-between gap-3">
+                  <span className={t.muted}>Expected — {c.label}</span>
+                  <span className="font-semibold">{formatMoney(c.expected ?? 0)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {methodOn(profile, 'cash') && (
+            <Input t={t} label="Cash counted" type="number" min="0" step="0.01" autoFocus
+              placeholder="Cash counted in the drawer"
+              value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
+          )}
+          {methodOn(profile, 'mpesa') && (
+            <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+              placeholder="M-Pesa balance at close"
+              value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
+          )}
+          {methodOn(profile, 'visa') && (
+            <Input t={t} label="Visa card counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+              placeholder="Card balance at close"
+              value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
+          )}
+          {diffs.length > 0 && (
+            <p className={`text-xs ${balanced ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
+              {balanced
+                ? 'Balanced — every count matches its expected total.'
+                : diffs.map((d) => (d.diff === 0
+                    ? `${d.label} balanced`
+                    : `${d.label} ${formatMoney(Math.abs(d.diff))} ${d.diff > 0 ? 'over' : 'short'}`)).join(' · ')}
+            </p>
+          )}
+          <Textarea t={t} label="Closing note (optional)" placeholder="Handover notes for the next shift."
+            value={note} onChange={(e) => setNote(e.target.value)} error={errors.closing_note} />
+          {flash ? <p className="text-xs text-rose-500">{flash}</p> : null}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-4">
+          <button type="button" disabled={busy} onClick={onBack} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle} disabled:opacity-60`}>
+            Back
+          </button>
+          <button type="button" disabled={busy} onClick={() => void submit({})} className={`px-4 py-2 text-sm font-semibold ${t.radius} ${t.navIdle} disabled:opacity-60`}>
+            {busy ? 'Closing…' : 'Skip — close uncounted'}
+          </button>
+          <button type="submit" disabled={busy} className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}>
+            <DoorClosed className="size-4" /> {busy ? 'Closing…' : 'Close the till'}
+          </button>
+        </div>
+      </motion.form>
     </motion.div>
   )
 }
@@ -941,6 +1095,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <HeaderClock className={t.muted} />
             <RefreshButton t={t} />
             {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} />}
+            {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} />}
             <ThemeToggle className={t.iconButton} />
             <UserMenu workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
           </div>
@@ -951,7 +1106,6 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
-            {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

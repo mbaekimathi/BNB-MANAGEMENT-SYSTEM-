@@ -4,7 +4,7 @@ import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading, Select } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
-import { WorkspaceLayout } from '../components/workspace/WorkspaceLayout'
+import { WorkspaceLayout, type SidebarAnchor } from '../components/workspace/WorkspaceLayout'
 import { useAuth } from '../context/AuthContext'
 import type { Employee } from '../lib/api'
 import { clientPath, isBranchRole, rolePath } from '../lib/roles'
@@ -73,7 +73,7 @@ const MOVED_REPORTS: Record<string, string> = {
 
 /** A client portal's own sections — the sidebar swaps its nav links for these
  *  anchors while a portal is open (ids match the sections in ClientsPage). */
-const CLIENT_PORTAL_LINKS: { id: string; label: string; icon: LucideIcon }[] = [
+const CLIENT_PORTAL_LINKS: SidebarAnchor[] = [
   { id: 'cp-current', label: 'Current package', icon: BedDouble },
   { id: 'cp-profile', label: 'Profile', icon: Contact },
   { id: 'cp-vouchers', label: 'Vouchers', icon: Ticket },
@@ -1042,7 +1042,13 @@ export default function RolePage() {
        *  link list visible on sub-pages — it's a switcher, not a
        *  single-purpose sub-page. Guest history's stay-type links are the
        *  same. */
-      anchors={portal ? CLIENT_PORTAL_LINKS : undefined}
+      anchors={
+        portal
+          ? /** The portal's way out sits first — "All clients" lands on the
+             *  dashboard, then the in-page section anchors follow. */
+            [{ id: 'all-clients', label: 'All clients', icon: Contact, to: basePath }, ...CLIENT_PORTAL_LINKS]
+          : undefined
+      }
       hideLinks={
         !!module && !!subSlug &&
         (portal ||

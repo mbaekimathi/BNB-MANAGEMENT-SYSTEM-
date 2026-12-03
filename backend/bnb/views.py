@@ -22,7 +22,7 @@ from hr.models import Attendance
 
 from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
 from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, PaymentVoidSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillClockOutSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
 
@@ -361,7 +361,8 @@ class BookingViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = Booking.objects.select_related("branch", "branch__settings", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
-            "companions", "companions__room", "payments__companion", "payments__corrections", "vouchers",
+            "companions", "companions__room", "payments__companion", "payments__corrections",
+            "payments__voided_by", "vouchers",
             "extra_packages__companion", "extra_packages__package", "referral__payouts",
         )
         params = self.request.query_params
@@ -695,7 +696,9 @@ class BookingViewSet(
                     {"detail": f"This booking is {booking.get_status_display().lower()}."}
                 )
             settle = vd.get("settle") or "keep"
-            paid = (booking.deposit or Decimal(0)) + sum(p.amount for p in booking.payments.all())
+            paid = (booking.deposit or Decimal(0)) + sum(
+                p.amount for p in booking.payments.all() if p.voided_at is None
+            )
             if settle in ("refund", "voucher") and paid <= 0:
                 raise serializers.ValidationError(
                     {"settle": "Nothing was collected on this booking — just cancel it."}
@@ -1095,8 +1098,11 @@ class BookingViewSet(
                     note=(vd.get("note") or "").strip(),
                     paid_at=vd.get("paid_at"),
                     prepayment=booking.status == Booking.Status.RESERVED and not marker,
+                    # The nights bought ride the payment's first leg — nulling
+                    # it pulls them back off the checkout.
+                    extended_nights=extra if i == 0 else 0,
                 )
-                for e in entries
+                for i, e in enumerate(entries)
             ]
             self._stamp_payments(made, till, vd.get("paid_at"))
             if booking.status == Booking.Status.CREDIT:
@@ -1104,7 +1110,8 @@ class BookingViewSet(
                 # an ordinary completed stay again. A referenced bill's VAT
                 # share counts as settled too, topping the money up.
                 paid = (booking.deposit or Decimal(0)) + (
-                    BookingPayment.objects.filter(booking=booking).aggregate(s=Sum("amount"))["s"] or Decimal(0)
+                    BookingPayment.objects.filter(booking=booking, voided_at__isnull=True)
+                    .aggregate(s=Sum("amount"))["s"] or Decimal(0)
                 )
                 bill = Decimal(self.get_serializer(booking).get_bill(booking))
                 paid += min(booking.tax_vat, max(bill - paid, Decimal(0)))
@@ -1155,6 +1162,11 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"payment": "A pay-later marker or house-credit row can't be corrected."}
                 )
+            # A nulled row counts as no money — there's nothing left to correct.
+            if payment.voided_at:
+                raise serializers.ValidationError(
+                    {"payment": "This payment is nulled — it can't be corrected."}
+                )
             # A `till` pick re-files the payment into that session's window —
             # it rewrites the record stamp like a `created_at` correction.
             if vd.get("till") is not None:
@@ -1190,6 +1202,84 @@ class BookingViewSet(
         return Response({"booking": self.get_serializer(booking).data, "applied": {
             "payment": payment.pk, "changes": changes, "reason": vd["reason"],
         }})
+
+    @action(detail=True, methods=["post"], url_path="void-payment")
+    def void_payment(self, request, pk=None):
+        """Null a recorded payment — the branch manager's undo for money that
+        should never have been taken. The row stops counting as money
+        everywhere, so the client stands as they did before it landed: nights
+        it stretched the stay by pull back off the checkout, and a checked-out
+        balance it had settled re-opens — the stay goes back out on credit.
+        The row stays on record marked voided with who and why; the void
+        itself writes a correction row, so the money ledger never changes
+        without a note."""
+        ser = PaymentVoidSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        vd = ser.validated_data
+        user = request.user
+        # Nulling money is a manager call — receptionists only correct records.
+        if user.role != User.Role.BRANCH_MANAGER and user.role not in BNB_ROLES:
+            raise PermissionDenied("Only the branch manager can null a payment.")
+        with transaction.atomic():
+            booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
+            self.check_object_permissions(request, booking)
+            payment = get_object_or_404(
+                BookingPayment.objects.select_for_update(), pk=vd["payment"], booking=booking,
+            )
+            if payment.voided_at:
+                raise serializers.ValidationError({"payment": "This payment is already nulled."})
+            # A house-credit row redeems the client's vouchers — reversing it
+            # means un-redeeming them, which is the voucher flow's own job.
+            if payment.method == BookingPayment.Method.VOUCHER:
+                raise serializers.ValidationError(
+                    {"payment": "An advance-credit row can't be nulled — its vouchers would have to be un-redeemed."}
+                )
+            changes = {"voided": ["live", "voided"], "amount": [str(payment.amount), "0.00"]}
+            # Nights the payment stretched the stay by pull back off checkout —
+            # clamped so the revert can't shrink the stay past its start.
+            drop = 0
+            if payment.extended_nights:
+                span_days = int((booking.end - booking.start).total_seconds() // 86400)
+                drop = min(payment.extended_nights, max(span_days - 1, 0))
+                if drop:
+                    old_end = booking.end
+                    booking.end = booking.end - timedelta(days=drop)
+                    booking.save(update_fields=["end", "updated_at"])
+                    changes["end"] = [old_end.isoformat(), booking.end.isoformat()]
+                changes["extended_nights"] = [str(payment.extended_nights), "0"]
+                payment.extended_nights = 0
+            payment.voided_at = timezone.now()
+            payment.voided_by = user
+            payment.void_reason = vd["reason"]
+            payment.save()
+            # A voided settlement re-opens the checked-out balance — the stay
+            # goes back out on credit like it stood before the payment landed.
+            if booking.status == Booking.Status.COMPLETED and booking.actual_end:
+                _clear_prefetch(booking)
+                paid = (booking.deposit or Decimal(0)) + (
+                    BookingPayment.objects.filter(booking=booking, voided_at__isnull=True)
+                    .aggregate(s=Sum("amount"))["s"] or Decimal(0)
+                )
+                bill = booking.bill_total
+                paid += min(booking.tax_vat, max(bill - paid, Decimal(0)))
+                if bill - paid > 0:
+                    booking.status = Booking.Status.CREDIT
+                    booking.save(update_fields=["status", "updated_at"])
+                    changes["booking_status"] = ["completed", "credit"]
+            BookingPaymentCorrection.objects.create(
+                payment=payment, changes=changes,
+                reason=vd["reason"], corrected_by=user,
+            )
+        _clear_prefetch(booking)
+        applied = {
+            "payment": payment.pk, "receipt": payment.receipt_number,
+            "voided": True, "reason": vd["reason"],
+        }
+        if drop:
+            applied["nights_deducted"] = drop
+        if "booking_status" in changes:
+            applied["status"] = booking.status
+        return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=False, methods=["get"], url_path="client-credit")
     def client_credit(self, request):
@@ -1273,7 +1363,8 @@ class BookingViewSet(
                 # Credit settling a checked-out balance reads as an ordinary
                 # completed stay again, like any other settlement.
                 paid = (booking.deposit or Decimal(0)) + (
-                    BookingPayment.objects.filter(booking=booking).aggregate(s=Sum("amount"))["s"] or Decimal(0)
+                    BookingPayment.objects.filter(booking=booking, voided_at__isnull=True)
+                    .aggregate(s=Sum("amount"))["s"] or Decimal(0)
                 )
                 bill = Decimal(self.get_serializer(booking).get_bill(booking))
                 paid += min(booking.tax_vat, max(bill - paid, Decimal(0)))
@@ -1457,7 +1548,7 @@ class BookingViewSet(
         )
         live = base.exclude(status=Booking.Status.CANCELLED)
         pay_totals = dict(
-            BookingPayment.objects.filter(booking__in=live)
+            BookingPayment.objects.filter(booking__in=live, voided_at__isnull=True)
             .values("booking__client_key").annotate(s=Sum("amount"))
             .values_list("booking__client_key", "s")
         )
@@ -1720,6 +1811,29 @@ class ClientClearView(APIView):
             guest_nationality=latest.guest_nationality, guest_notes=latest.guest_notes,
         )
         return Response(_clear_request_dict(req), status=status.HTTP_201_CREATED)
+
+    def delete(self, request, key):
+        """Pull back a pending request — the desk withdraws it before the
+        manager decides. The row stays on record as cancelled; a fresh
+        request can be filed afterwards."""
+        qs = ClientClearRequest.objects.filter(
+            key=key, status=ClientClearRequest.Status.PENDING
+        )
+        if request.user.branch_id is not None:
+            qs = qs.filter(branch_id=request.user.branch_id)
+        reqs = list(qs[:2])
+        if not reqs:
+            raise NotFound("No reset request is waiting on this client.")
+        if len(reqs) > 1:
+            raise serializers.ValidationError(
+                {"detail": "Several branches have requests pending on this client — decide them from the requests queue."}
+            )
+        req = reqs[0]
+        req.status = ClientClearRequest.Status.CANCELLED
+        req.decided_by = request.user
+        req.decided_at = timezone.now()
+        req.save(update_fields=["status", "decided_by", "decided_at"])
+        return Response(_clear_request_dict(req))
 
 
 class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
@@ -2074,6 +2188,7 @@ class TillViewSet(
             pays = sorted(
                 BookingPayment.objects.filter(
                     booking__branch_id=branch_id,
+                    voided_at__isnull=True,
                     created_at__gte=first_open,
                 ).values_list("method", "created_at", "amount", "prepayment"),
                 key=lambda p: p[1],
@@ -2285,11 +2400,12 @@ class TillViewSet(
     @action(detail=True, methods=["post"], url_path="clock-out")
     def clock_out(self, request, pk=None):
         """A waiting receptionist ends the holder's session — for when the
-        holder left without closing. The close goes in uncounted (the money is
-        the holder's to count, and they aren't here) with the requester on
-        `closed_by` and the note recording the handover; the holder's
-        attendance clocks out with the till. It's the only write besides the
-        close request a non-owner receptionist can make."""
+        holder left without closing. The requester may count each channel on
+        the way out (a skipped channel stays uncounted, since the money is the
+        holder's to account for) with the requester on `closed_by` and the note
+        recording the handover; the holder's attendance clocks out with the
+        till. It's the only write besides the close request a non-owner
+        receptionist can make."""
         session = self.get_object()
         if session.closed_at:
             raise serializers.ValidationError({"detail": "This till session is already closed."})
@@ -2297,15 +2413,31 @@ class TillViewSet(
             raise serializers.ValidationError({"detail": "This session is yours — just close it."})
         if request.user.role != User.Role.BRANCH_RECEPTIONIST and request.user.role not in BNB_ROLES:
             raise PermissionDenied("Only another receptionist can clock out the till holder.")
+        counts = TillClockOutSerializer(data=request.data)
+        counts.is_valid(raise_exception=True)
         holder = session.opened_by.get_full_name() if session.opened_by_id else "the previous holder"
+        handover = f"Clocked out by {request.user.get_full_name()} — {holder} left the till open"
+        note = counts.validated_data.get("closing_note", "")
+        counted = any(
+            counts.validated_data.get(f) is not None
+            for f in ("closing_count", "closing_mpesa", "closing_card")
+        )
         with transaction.atomic():
             session.closed_by = request.user
             session.closed_at = timezone.now()
-            session.closing_note = f"Clocked out by {request.user.get_full_name()} — {holder} left the till open, closed uncounted."
+            session.closing_count = counts.validated_data.get("closing_count")
+            session.closing_mpesa = counts.validated_data.get("closing_mpesa")
+            session.closing_card = counts.validated_data.get("closing_card")
+            session.closing_note = (
+                f"{handover}, closed uncounted.{f' {note}' if note else ''}"
+                if not counted
+                else f"{handover}.{f' {note}' if note else ''}"
+            )[:200]
             session.close_requested_by = None
             session.close_requested_at = None
             session.save(update_fields=[
-                "closed_by", "closed_at", "closing_note", "close_requested_by", "close_requested_at",
+                "closed_by", "closed_at", "closing_count", "closing_mpesa", "closing_card",
+                "closing_note", "close_requested_by", "close_requested_at",
             ])
             self._clock_out(session.opened_by)
         return Response(self._light(session))

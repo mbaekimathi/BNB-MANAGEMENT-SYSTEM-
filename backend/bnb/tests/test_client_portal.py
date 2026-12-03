@@ -286,3 +286,28 @@ class ClientClearTests(APITestCase):
         r = self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertFalse(Booking.objects.filter(client_key=self.KEY).exists())
+
+    def test_cancel_withdraws_the_request(self):
+        """The desk takes back a pending request — the rollup flag lifts, the
+        stays are untouched, and a fresh request can be filed afterwards."""
+        self.book()
+        self.request_clear()
+        r = self.client.delete(f"/api/bnb/clients/{self.KEY}/clear/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["status"], "cancelled")
+        req = ClientClearRequest.objects.get()
+        self.assertEqual((req.status, req.decided_by), ("cancelled", self.recep))
+        self.assertTrue(Booking.objects.filter(client_key=self.KEY).exists())
+        row = self.client.get("/api/bnb/bookings/clients/").json()["clients"][0]
+        self.assertFalse(row["clear_pending"])
+        # A cancelled request no longer blocks a new one.
+        self.assertEqual(self.request_clear().status_code, 201)
+
+    def test_cancel_needs_a_pending_request_at_own_branch(self):
+        self.book()
+        self.assertEqual(self.client.delete(f"/api/bnb/clients/{self.KEY}/clear/").status_code, 404)
+        self.request_clear()
+        # Another branch's desk can't touch this house's request.
+        self.client.force_authenticate(make("820820", branch=self.other, first="Out"))
+        self.assertEqual(self.client.delete(f"/api/bnb/clients/{self.KEY}/clear/").status_code, 404)
+        self.assertEqual(ClientClearRequest.objects.get().status, "pending")

@@ -140,7 +140,10 @@ def _payment_dict(p):
         "amount": _dec(p.amount), "method": p.method,
         "method_label": p.get_method_display(), "receipt_number": p.receipt_number,
         "reference": p.reference, "note": p.note, "paid_at": _iso(p.paid_at),
-        "prepayment": p.prepayment, "created_at": _iso(p.created_at),
+        "prepayment": p.prepayment, "extended_nights": p.extended_nights,
+        "voided_at": _iso(p.voided_at), "void_reason": p.void_reason,
+        "voided_by_name": p.voided_by.get_full_name() if p.voided_by_id else None,
+        "created_at": _iso(p.created_at),
     }
 
 
@@ -1021,16 +1024,22 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     payer = serializers.SerializerMethodField()
     method = serializers.ChoiceField(choices=BookingPayment.Method.choices)
     method_label = serializers.CharField(source="get_method_display", read_only=True)
+    voided_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = BookingPayment
         fields = ["id", "guest", "companion", "payer", "amount", "method", "method_label",
-                  "receipt_number", "reference", "note", "paid_at", "till", "prepayment", "created_at"]
+                  "receipt_number", "reference", "note", "paid_at", "till", "prepayment",
+                  "extended_nights", "voided_at", "void_reason", "voided_by_name", "created_at"]
         read_only_fields = ["id", "companion", "payer", "method_label", "receipt_number",
-                            "prepayment", "created_at"]
+                            "prepayment", "extended_nights", "voided_at", "void_reason",
+                            "voided_by_name", "created_at"]
 
     def get_payer(self, obj):
         return obj.companion.name if obj.companion_id else obj.booking.guest_name
+
+    def get_voided_by_name(self, obj):
+        return obj.voided_by.get_full_name() if obj.voided_by_id else None
 
     def validate(self, attrs):
         """'later' rows are markers only — they must carry a zero amount, while
@@ -1921,6 +1930,20 @@ class PaymentEditSerializer(serializers.Serializer):
         return attrs
 
 
+class PaymentVoidSerializer(serializers.Serializer):
+    """Null a recorded payment — the `reason` is required and lands on the
+    correction's audit row, so the money ledger never changes without a note."""
+
+    payment = serializers.IntegerField(min_value=1)
+    reason = serializers.CharField(max_length=200)
+
+    def validate_reason(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Say why the payment is being nulled.")
+        return value
+
+
 class ConvertStaySerializer(serializers.Serializer):
     """Converting a live day rest into a checked-in stay — the desk keeps or
     swaps the `room`, `nights` prices the stay as that many days from the booked
@@ -2527,11 +2550,12 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def _payments(self, obj, method):
         """Booking payments of one method received inside the session window —
         each channel's balance only sees its own payments (bank/other don't
-        flow through the till)."""
+        flow through the till). Nulled payments count as no money."""
         end = obj.closed_at or timezone.now()
         return BookingPayment.objects.filter(
             booking__branch=obj.branch,
             method=method,
+            voided_at__isnull=True,
             created_at__gte=obj.opened_at,
             created_at__lt=end,
         )
@@ -2652,7 +2676,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             return str(Decimal(obj._advance_in))
         end = obj.closed_at or timezone.now()
         prepaid = BookingPayment.objects.filter(
-            booking__branch=obj.branch, prepayment=True,
+            booking__branch=obj.branch, prepayment=True, voided_at__isnull=True,
             created_at__gte=obj.opened_at, created_at__lt=end,
         ).aggregate(s=Sum("amount"))["s"] or Decimal(0)
         dep = Booking.objects.filter(
@@ -2821,6 +2845,15 @@ class TillCloseSerializer(serializers.Serializer):
 
     def validate_closing_note(self, value):
         return value.strip()
+
+
+class TillClockOutSerializer(TillCloseSerializer):
+    """Body of the clock-out action — the requester may count each channel as
+    they free the till, or skip them all and close the session uncounted."""
+
+    closing_count = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal("0"), required=False, allow_null=True
+    )
 
 
 class KioskItemSerializer(serializers.ModelSerializer):

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, CheckCircle2, Eraser, X } from 'lucide-react'
+import { AlertTriangle, Bell, CheckCircle2, Eraser, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button, Pill } from '../hr/ui'
 import { parseApiError } from '../../lib/api'
@@ -52,10 +52,11 @@ function ReqRow({ t, r, busy, onDecide }: {
 
 /** The manager's history-clear queue — the branch manager sees their house's
  *  requests, the admin sees them all. The desk files a request with a reason
- *  from the client portal; this popup surfaces each pending one for an
- *  approve/decline decision — approving erases the client's bookings and
- *  transactions and keeps only their details. Dismissing snoozes 30 minutes;
- *  it re-pops until every pending request is decided. */
+ *  from the client portal; the header bell badges the pending count and a new
+ *  request pops the queue open for an approve/decline decision — approving
+ *  erases the client's bookings and transactions and keeps only their
+ *  details. Dismissing snoozes the pop-up 30 minutes (the bell still badges
+ *  and reopens it on tap); it re-pops until every request is decided. */
 export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
   const reqs = useApi(() => bnb.clientClearRequests({ status: 'pending' }))
   const now = useNow(30_000).getTime()
@@ -65,6 +66,8 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
   const [done, setDone] = useState<DoneRec[]>([])
   /** While set, the popup shows decided results instead of closing. */
   const [hold, setHold] = useState(false)
+  /** The bell was tapped — the popup stays open past a snooze. */
+  const [opened, setOpened] = useState(false)
   const rang = useRef(false)
 
   // Stay fresh — requests filed at any branch land within half a minute.
@@ -75,7 +78,7 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
   }, [])
 
   const pending = reqs.data ?? []
-  const showing = hold || (pending.length > 0 && now >= snoozed)
+  const showing = hold || opened || (pending.length > 0 && now >= snoozed)
 
   // When the pending list empties after a decision, hold open on the
   // results for a beat, then close.
@@ -85,7 +88,7 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
 
   useEffect(() => {
     if (!hold) return
-    const id = setTimeout(() => { setHold(false); setDone([]) }, RESULT_MS)
+    const id = setTimeout(() => { setHold(false); setDone([]); setOpened(false) }, RESULT_MS)
     return () => clearTimeout(id)
   }, [hold])
 
@@ -94,6 +97,26 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
     if (showing && !rang.current) { rang.current = true; chime(2) }
     if (!showing) rang.current = false
   }, [showing])
+
+  /** Wraps the bell and the floating card — a tap outside either dismisses. */
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  // Floating, not modal — the page stays live behind the card, so clicking
+  // anywhere off it (or Escape) takes the place of the old backdrop tap.
+  useEffect(() => {
+    if (!showing) return
+    const onDown = (e: PointerEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) dismiss()
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && dismiss()
+    document.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showing, hold])
 
   async function decide(r: ClientClearRequest, approve: boolean) {
     setBusy(r.id)
@@ -122,72 +145,106 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
     if (!hold) setSnoozed(Date.now() + RENAG_MS)
     setHold(false)
     setDone([])
+    setOpened(false)
   }
 
   return (
-    <AnimatePresence>
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpened(true)}
+        aria-label={pending.length ? `${pending.length} client reset request${pending.length === 1 ? '' : 's'} pending` : 'Client reset requests'}
+        title="Client reset requests"
+        className={`relative grid size-10 shrink-0 place-items-center rounded-xl transition ${t.iconButton}`}
+      >
+        <motion.span
+          key={pending.length}
+          animate={pending.length ? { rotate: [0, -14, 12, -8, 6, 0] } : { rotate: 0 }}
+          transition={{ duration: 0.6 }}
+          className="grid place-items-center"
+        >
+          <Bell className="size-5" />
+        </motion.span>
+        <AnimatePresence>
+          {pending.length > 0 && (
+            <motion.span
+              key={pending.length}
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.4, opacity: 0 }}
+              className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white shadow"
+            >
+              {pending.length > 99 ? '99+' : pending.length}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </button>
+      <AnimatePresence>
       {showing && (
-        <motion.div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-          <button type="button" aria-label="Remind me in 30 minutes" onClick={dismiss} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-          <motion.div
-            role="dialog" aria-modal="true" aria-label="Client history clear requests"
-            initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
-            transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-            className={`relative my-auto flex w-full max-w-lg flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
-          >
-            <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-                  <Eraser className="size-5" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className={`text-base ${t.heading}`}>Clear history requests</h3>
-                  <p className={`text-xs ${t.muted}`}>
-                    Approving erases the client's stays and transactions — only their details remain.
-                  </p>
-                </div>
-              </div>
-              <button type="button" onClick={dismiss} aria-label="Remind me in 30 minutes" title="Remind me in 30 minutes" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
-                <X className="size-4" />
-              </button>
-            </header>
-
-            <ul className="max-h-80 divide-y divide-slate-900/10 overflow-y-auto px-5 py-1 dark:divide-white/10">
-              {pending.map((r) => (
-                <ReqRow key={r.id} t={t} r={r} busy={busy !== 0} onDecide={(x, ok) => void decide(x, ok)} />
-              ))}
-              {done.map((d) => (
-                <li key={`done-${d.id}`} className="flex items-center gap-x-3 px-1 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{d.name}</p>
-                    <p className="truncate text-[11px] font-medium text-emerald-600 dark:text-emerald-400">{d.text}</p>
-                  </div>
-                  <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
-                </li>
-              ))}
-            </ul>
-
-            <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
-              {flash && (
-                <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
-                  <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
-                  <span className="min-w-0">{flash}</span>
+        <motion.div
+          role="dialog" aria-label="Client history clear requests"
+          initial={{ opacity: 0, y: -10, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.97 }}
+          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+          className={`fixed right-4 top-[4.5rem] z-[80] flex max-h-[calc(100dvh-5.5rem)] w-[calc(100vw-2rem)] max-w-md flex-col overflow-hidden shadow-2xl shadow-black/25 ring-1 ring-black/10 dark:shadow-black/60 dark:ring-white/10 sm:right-6 ${t.radius} ${t.root}`}
+        >
+          <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+                <Eraser className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className={`text-base ${t.heading}`}>Clear history requests</h3>
+                <p className={`text-xs ${t.muted}`}>
+                  Approving erases the client's stays and transactions — only their details remain.
                 </p>
-              )}
-              <div className="flex items-center justify-between gap-2">
-                {pending.length === 0 ? (
-                  <>
-                    <p className={`text-[11px] ${t.muted}`}>All decided — closing…</p>
-                    <Button t={t} onClick={dismiss}>Done</Button>
-                  </>
-                ) : (
-                  <Button t={t} variant="ghost" onClick={dismiss} disabled={busy !== 0}>Remind me in 30 min</Button>
-                )}
               </div>
-            </footer>
-          </motion.div>
+            </div>
+            <button type="button" onClick={dismiss} aria-label="Remind me in 30 minutes" title="Remind me in 30 minutes" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+              <X className="size-4" />
+            </button>
+          </header>
+
+          <ul className="max-h-80 divide-y divide-slate-900/10 overflow-y-auto px-5 py-1 dark:divide-white/10">
+            {!pending.length && !done.length && (
+              <li className={`px-1 py-6 text-center text-xs ${t.muted}`}>No reset requests waiting.</li>
+            )}
+            {pending.map((r) => (
+              <ReqRow key={r.id} t={t} r={r} busy={busy !== 0} onDecide={(x, ok) => void decide(x, ok)} />
+            ))}
+            {done.map((d) => (
+              <li key={`done-${d.id}`} className="flex items-center gap-x-3 px-1 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{d.name}</p>
+                  <p className="truncate text-[11px] font-medium text-emerald-600 dark:text-emerald-400">{d.text}</p>
+                </div>
+                <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
+              </li>
+            ))}
+          </ul>
+
+          <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
+            {flash && (
+              <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
+                <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
+                <span className="min-w-0">{flash}</span>
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              {pending.length === 0 ? (
+                <>
+                  <p className={`text-[11px] ${t.muted}`}>{done.length ? 'All decided — closing…' : 'Nothing to decide right now.'}</p>
+                  <Button t={t} onClick={dismiss}>Done</Button>
+                </>
+              ) : (
+                <Button t={t} variant="ghost" onClick={dismiss} disabled={busy !== 0}>Remind me in 30 min</Button>
+              )}
+            </div>
+          </footer>
         </motion.div>
       )}
-    </AnimatePresence>
+      </AnimatePresence>
+    </div>
   )
 }

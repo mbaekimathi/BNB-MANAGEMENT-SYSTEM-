@@ -1,14 +1,14 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Check, ChevronDown, Gift, NotepadText, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
+import { Ban, Check, ChevronDown, Gift, NotepadText, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Button, Input, Pill, Select, Textarea } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
 import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
-import { parseApiError } from '../lib/api'
+import { parseApiError, type Employee } from '../lib/api'
 import {
   bnb, CHECKIN_METHODS, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
-  type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type Room,
+  type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type PaymentVoidResult, type Room,
 } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
 import { TillPick, backdated, stampInside, suggestTill, useTillPicks } from './CheckinPay'
@@ -24,12 +24,14 @@ const localDT = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6000
  *  extra packages, the referral and each payment with per-payment
  *  correction. Only changed fields go to the server, so a room that's since
  *  gone into maintenance doesn't block an unrelated fix. */
-export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
+export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   rooms: Room[]
   /** The branch's sellable packages — the add-a-package picker. */
   packages: ExtraPackage[]
+  /** Who's editing — nulling a payment is a manager-only action. */
+  me: Employee
   onClose: () => void
   /** `message` flashes on the page — saved edits pass one, payment corrections stay quiet. */
   onDone: (next: Booking, message?: string) => void
@@ -94,13 +96,18 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
   const [stampsOpen, setStampsOpen] = useState(!!b.actual_end)
   /** The payment open in the correction sheet. */
   const [fixing, setFixing] = useState<BookingPayment | null>(null)
+  /** The payment open in the null confirmation — managers only. */
+  const [voiding, setVoiding] = useState<BookingPayment | null>(null)
   /** The payment the room card's note line is read from — the latest with a
    *  desk note, else the latest correctable one so a note can be attached
-   *  where none was captured at check-in. */
+   *  where none was captured at check-in. Nulled rows are skipped — they're
+   *  not money anymore. */
   const notePay = useMemo(() => {
-    const pays = [...(b.payments ?? [])].reverse()
+    const pays = [...(b.payments ?? [])].reverse().filter((p) => !p.voided_at)
     return pays.find((p) => p.note?.trim()) ?? pays.find((p) => p.method !== 'later' && p.method !== 'voucher')
   }, [b.payments])
+  /** Nulling a payment is the branch manager's call (and the company roles'). */
+  const canVoid = me.role === 'branch_manager' || me.role === 'admin' || me.role === 'it_support'
 
   /** Money channels the branch accepts — a method switched off in branch
    *  settings drops out of the pickers below and can't be submitted. */
@@ -614,19 +621,36 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
             ) : (
               <ul className="space-y-1.5">
                 {b.payments.map((p) => (
-                  <li key={p.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs ${t.radius} ${t.chip}`}>
+                  <li key={p.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs ${t.radius} ${t.chip} ${p.voided_at ? 'opacity-60' : ''}`}>
                     <span className="font-mono font-semibold">{p.receipt_number || '—'}</span>
                     <Pill tone={Number(p.amount) < 0 ? 'red' : 'green'}>{p.method_label}</Pill>
-                    <span className="font-semibold tabular-nums">{formatMoney(p.amount)}</span>
+                    <span className={`font-semibold tabular-nums ${p.voided_at ? 'line-through' : ''}`}>{formatMoney(p.amount)}</span>
                     <span className={t.muted}>{p.payer} · {fmtDT(p.paid_at ?? p.created_at)}</span>
-                    {(p.reference || p.note) && <span className={`truncate ${t.muted}`}>{[p.reference, p.note].filter(Boolean).join(' · ')}</span>}
-                    {p.method !== 'later' && p.method !== 'voucher' && (
+                    {p.extended_nights > 0 && <Pill tone="blue">+{p.extended_nights} {p.extended_nights === 1 ? 'night' : 'nights'}</Pill>}
+                    {p.voided_at ? (
+                      <>
+                        <Pill tone="red">Nulled</Pill>
+                        <span className={`truncate ${t.muted}`}>
+                          {p.voided_by_name ? `${p.voided_by_name} · ` : ''}{p.void_reason}
+                        </span>
+                      </>
+                    ) : (p.reference || p.note) && <span className={`truncate ${t.muted}`}>{[p.reference, p.note].filter(Boolean).join(' · ')}</span>}
+                    {!p.voided_at && p.method !== 'later' && p.method !== 'voucher' && (
                       <button
                         type="button" onClick={() => setFixing(p)}
                         title="Correct payment" aria-label={`Correct payment ${p.receipt_number}`}
                         className={`ml-auto inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
                       >
                         <Pencil className="size-3.5" />
+                      </button>
+                    )}
+                    {!p.voided_at && p.method !== 'voucher' && canVoid && (
+                      <button
+                        type="button" onClick={() => setVoiding(p)}
+                        title="Null this payment — it stops counting as money" aria-label={`Null payment ${p.receipt_number}`}
+                        className={`${p.method === 'later' ? 'ml-auto' : ''} inline-grid size-7 place-items-center text-rose-500 ${t.radius} ${t.iconButton}`}
+                      >
+                        <Ban className="size-3.5" />
                       </button>
                     )}
                   </li>
@@ -699,6 +723,16 @@ export function EditStay({ t, b, rooms, packages, onClose, onDone }: {
             onClose={() => setFixing(null)}
             onDone={(next) => {
               setFixing(null)
+              onDone(next)
+            }}
+          />
+        )}
+        {voiding && (
+          <VoidPayment
+            t={t} b={b} p={voiding}
+            onClose={() => setVoiding(null)}
+            onDone={(next) => {
+              setVoiding(null)
               onDone(next)
             }}
           />
@@ -905,6 +939,109 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
             <Check className="size-4" /> Save correction
+          </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+/** Null a payment — the branch manager's undo for money that should never
+ *  have been taken. The row stops counting as money everywhere: nights it
+ *  stretched the stay by pull back off the checkout, and a checked-out
+ *  balance it had settled re-opens (the stay goes back out on credit). The
+ *  reason is required — the void writes a correction row so the money ledger
+ *  never changes without a note. */
+export function VoidPayment({ t, b, p, onClose, onDone }: {
+  t: WorkspaceTheme
+  b: Booking
+  p: BookingPayment
+  onClose: () => void
+  onDone: (next: Booking, applied: PaymentVoidResult['applied']) => void
+}) {
+  const [reason, setReason] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  const ok = !!reason.trim()
+
+  async function confirm() {
+    if (!ok) return
+    setBusy(true)
+    setErr('')
+    try {
+      const r = await bnb.voidPayment(b.id, { payment: p.id, reason: reason.trim() })
+      onDone(r.booking, r.applied)
+    } catch (e) {
+      setErr(parseApiError(e).message)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Null payment ${p.receipt_number}`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Ban className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Null payment</h3>
+              <p className={`text-xs ${t.muted}`}>{p.payer} · {p.receipt_number} · booking #{b.id}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <p className="flex justify-between"><span className={t.muted}>Recorded</span><b>{formatMoney(p.amount)} · {p.method_label}</b></p>
+            <p className="flex justify-between"><span className={t.muted}>Paid at</span><span>{fmtDT(p.paid_at ?? p.created_at)}</span></p>
+            {p.reference && <p className="flex justify-between"><span className={t.muted}>Reference</span><span>{p.reference}</span></p>}
+            {p.note && <p className="flex justify-between"><span className={t.muted}>Note</span><span>{p.note}</span></p>}
+          </div>
+
+          <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            Nulling takes the payment off the books — it stops counting as
+            money and the client stands as they did before it landed.
+            {p.extended_nights > 0 &&
+              ` The ${p.extended_nights} ${p.extended_nights === 1 ? 'night' : 'nights'} it extended the stay by pull${p.extended_nights === 1 ? 's' : ''} back off the checkout.`}
+            {b.status === 'completed' &&
+              ' If this settled the checked-out balance, the stay goes back out on credit.'}
+            {' '}The receipt stays on record marked nulled.
+          </p>
+
+          <Textarea
+            t={t} label="Reason for nulling" required
+            value={reason} onChange={(e) => setReason(e.target.value)}
+            placeholder="Why is this payment being nulled?"
+          />
+
+          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+        </div>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
+            <Ban className="size-4" /> Null payment
           </Button>
         </footer>
       </motion.div>

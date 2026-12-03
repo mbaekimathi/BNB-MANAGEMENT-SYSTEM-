@@ -380,6 +380,8 @@ PAYMENT_HEADERS = [
 
 
 def _payment_rows(bookings):
+    # Nulled payments stay on the booking's ledger for audit but count as no
+    # money — the mirror lists money, so they drop off it.
     rows = [
         [
             p.receipt_number, b.pk, b.guest_name,
@@ -389,6 +391,7 @@ def _payment_rows(bookings):
         ]
         for b in bookings
         for p in b.payments.all()
+        if p.voided_at is None
     ]
     rows.sort(key=lambda r: r[10] or "", reverse=True)
     return rows
