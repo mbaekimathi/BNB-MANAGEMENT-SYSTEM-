@@ -606,7 +606,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         </Link>
         {actionable.length > 0 && (
           <PortalActions
-            t={t} bookings={actionable} busy={busy} credit={Number(c.credit)}
+            t={t} bookings={actionable} busy={busy} credit={Number(c.credit)} resetPending={c.clear_pending}
             onEdit={setEditingStay}
             onCheckin={setCheckingIn}
             onConvert={setConverting}
@@ -618,6 +618,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onRedeem={redeem}
             onCheckout={checkout}
             onCancel={setCancelling}
+            onReset={() => setClearing(true)}
           />
         )}
       </div>
@@ -768,7 +769,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                         </Button>
                       )}
                       <Button t={t} variant="ghost" onClick={() => setClearing(true)} disabled={c.clear_pending}>
-                        <Eraser className="size-3.5" /> {c.clear_pending ? 'Clear pending approval' : 'Clear history'}
+                        <Eraser className="size-3.5" /> {c.clear_pending ? 'Reset pending approval' : 'Reset client'}
                       </Button>
                     </div>
                   )}
@@ -1003,11 +1004,16 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {clearing && (
           <ClearClient
-            t={t} c={c}
+            t={t} c={c} me={me}
             onClose={() => setClearing(false)}
-            onDone={() => {
+            onDone={(cleared) => {
               setClearing(false)
-              setFlash({ text: `Clear request sent — ${c.name}'s history wipes once the admin approves.`, bad: false })
+              setFlash({
+                text: cleared
+                  ? `${c.name} reset — every stay, payment and voucher under them is erased.`
+                  : `Reset request sent — ${c.name}'s history wipes once the branch manager approves.`,
+                bad: false,
+              })
               onChanged?.()
             }}
           />
@@ -1488,18 +1494,23 @@ function SuspendClient({ t, c, onClose, onDone }: {
   )
 }
 
-/** Ask the admin to wipe a client's history — the desk writes why, the admin
- *  decides; on approval every stay and transaction under the client is erased
- *  and only their details remain. */
-function ClearClient({ t, c, onClose, onDone }: {
+/** Reset a client — the desk writes why and the request waits for the branch
+ *  manager's approval; a manager (or the admin) running it approves right in
+ *  the popup. On approval every stay and transaction under the client is
+ *  erased and only their details remain. */
+function ClearClient({ t, c, me, onClose, onDone }: {
   t: WorkspaceTheme
   c: ClientRow
+  me: Employee
   onClose: () => void
-  onDone: () => void
+  /** `cleared` — the viewer approved in the popup, so the wipe already ran. */
+  onDone: (cleared: boolean) => void
 }) {
   const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  /** Managers approve their own branch's requests — theirs can erase at once. */
+  const canDecide = me.role === 'admin' || me.role === 'branch_manager'
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -1512,8 +1523,9 @@ function ClearClient({ t, c, onClose, onDone }: {
     setBusy(true)
     setErr('')
     try {
-      await bnb.clearClient(c.key, reason.trim())
-      onDone()
+      const req = await bnb.clearClient(c.key, reason.trim())
+      if (canDecide) await bnb.decideClearRequest(req.id, 'approve')
+      onDone(canDecide)
     } catch (e) {
       setErr(parseApiError(e).message)
       setBusy(false)
@@ -1527,7 +1539,7 @@ function ClearClient({ t, c, onClose, onDone }: {
     >
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
-        role="dialog" aria-modal="true" aria-label={`Clear ${c.name}'s history`}
+        role="dialog" aria-modal="true" aria-label={`Reset ${c.name}`}
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -1538,7 +1550,7 @@ function ClearClient({ t, c, onClose, onDone }: {
               <Eraser className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>Clear client history</h3>
+              <h3 className={`truncate text-base ${t.heading}`}>Reset client</h3>
               <p className={`text-xs ${t.muted}`}>{c.name}</p>
             </div>
           </div>
@@ -1549,7 +1561,9 @@ function ClearClient({ t, c, onClose, onDone }: {
 
         <div className="space-y-4 px-5 py-5">
           <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-            Sends {c.name}'s history for clearing — once the admin approves, every stay, payment, package and voucher under them is erased and only their details remain. This can't be undone.
+            {canDecide
+              ? `Approve the reset — every stay, payment, package and voucher under ${c.name} is erased and only their details remain. This can't be undone.`
+              : `Sends ${c.name}'s history for clearing — once the branch manager approves, every stay, payment, package and voucher under them is erased and only their details remain. This can't be undone.`}
           </p>
           <Textarea t={t} label="Reason" required value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. duplicate client record, guest requested a data reset" />
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
@@ -1558,7 +1572,7 @@ function ClearClient({ t, c, onClose, onDone }: {
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} variant="danger" busy={busy} onClick={() => void confirm()}>
-            <Eraser className="size-4" /> Send for approval
+            <Eraser className="size-4" /> {canDecide ? 'Approve & erase now' : 'Send for approval'}
           </Button>
         </footer>
       </motion.div>
@@ -1696,9 +1710,10 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
 
 /** The portal's one action menu — a stay picker first (live stays lead, then
  *  the rest), and drilling into a stay shows its action links: room change,
- *  extra packages, payment and checkout. `position: fixed` so the menu isn't
- *  clipped by the card's overflow. */
-function PortalActions({ t, bookings, busy, credit, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel }: {
+ *  extra packages, payment and checkout. A client-level reset sits under the
+ *  stay items — it wipes everything once the branch manager approves.
+ *  `position: fixed` so the menu isn't clipped by the card's overflow. */
+function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel, onReset }: {
   t: WorkspaceTheme
   /** Stays the desk can act on — foreign-branch bookings never reach this list. */
   bookings: Booking[]
@@ -1706,6 +1721,8 @@ function PortalActions({ t, bookings, busy, credit, onEdit, onCheckin, onConvert
   busy: number
   /** The client's outstanding house-held credit — the redeem item shows past 0. */
   credit: number
+  /** A reset request is already waiting on the manager — the item disables. */
+  resetPending: boolean
   onEdit: (b: Booking) => void
   onCheckin: (b: Booking) => void
   onConvert: (b: Booking) => void
@@ -1717,6 +1734,8 @@ function PortalActions({ t, bookings, busy, credit, onEdit, onCheckin, onConvert
   onRedeem: (b: Booking) => void
   onCheckout: (b: Booking) => void
   onCancel: (b: Booking) => void
+  /** Client-level reset — asks the branch manager to wipe the whole history. */
+  onReset: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState({ top: 0, right: 0 })
@@ -1880,6 +1899,17 @@ function PortalActions({ t, bookings, busy, credit, onEdit, onCheckin, onConvert
                 ))}
               </div>
             )}
+            {/* Client-level action — wipes every stay, payment and voucher
+                under them once the branch manager approves. */}
+            <div className={`mt-1 border-t pt-1 ${t.sidebarDivider}`}>
+              <button
+                type="button" role="menuitem" disabled={resetPending}
+                onClick={() => { close(); onReset() }}
+                className={`${item} hover:!text-rose-500 disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                <Eraser className="size-3.5" /> {resetPending ? 'Reset pending approval' : 'Reset — clear everything'}
+              </button>
+            </div>
           </motion.div>
           )}
         </AnimatePresence>,

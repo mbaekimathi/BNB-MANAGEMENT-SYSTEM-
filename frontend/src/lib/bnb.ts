@@ -1770,14 +1770,15 @@ export const bnb = {
   /** Edit a client's profile — fans out to their bookings — or suspend/reinstate them. */
   updateClient: (key: string, data: ClientProfileEdit) =>
     api.patch<ClientProfileResult>(`/bnb/clients/${encodeURIComponent(key)}/`, data).then((r) => r.data),
-  /** Ask the admin to wipe a client's history — their details stay. */
+  /** Ask for a client's history to be wiped — their details stay; the branch
+   *  manager (or the admin) approves. */
   clearClient: (key: string, reason: string) =>
     api.post<ClientClearRequest>(`/bnb/clients/${encodeURIComponent(key)}/clear/`, { reason }).then((r) => r.data),
   /** Clear requests — company roles see every branch's; branch staff their own. */
   clientClearRequests: share((params: { status?: string } = {}) =>
     api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data),
   ),
-  /** The admin's decision on a clear request — approving runs the wipe. */
+  /** The manager's (or admin's) decision on a clear request — approving runs the wipe. */
   decideClearRequest: (id: number, decision: 'approve' | 'decline') =>
     api.post<{ request: ClientClearRequest; deleted: number }>(`/bnb/client-clear-requests/${id}/${decision}/`).then((r) => r.data),
   registerBooking: (data: BookingRegister) => api.post<Booking>('/bnb/bookings/', data).then((r) => r.data),

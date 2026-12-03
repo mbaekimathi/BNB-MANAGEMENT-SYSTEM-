@@ -951,7 +951,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
-            {user.role === 'admin' && <ClearRequestNags t={t} />}
+            {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

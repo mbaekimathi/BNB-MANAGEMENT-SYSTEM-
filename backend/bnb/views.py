@@ -1693,8 +1693,8 @@ def _clear_request_dict(r):
 
 class ClientClearView(APIView):
     """Ask for a client's history to be wiped — the request snapshots the
-    guest's details and records the reason, then waits for an admin's
-    approval before anything is erased."""
+    guest's details and records the reason, then waits for the branch
+    manager's (or the admin's) approval before anything is erased."""
 
     permission_classes = [CanManageBookings]
 
@@ -1723,8 +1723,9 @@ class ClientClearView(APIView):
 
 
 class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
-    """History-clear requests — the desk files them with a reason; the admin
-    reads pending ones and approves or declines. Approving erases every
+    """History-clear requests — the desk files them with a reason; the branch
+    manager (or the admin) reads pending ones and approves or declines.
+    Approving erases every
     booking and transaction under the key at the branch; the guest's details
     survive on the request itself, so the client keeps a bare profile."""
 
@@ -1744,14 +1745,17 @@ class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         return Response([_clear_request_dict(r) for r in self.get_queryset()])
 
     def _decide(self, request, pk, approve):
-        """Decide a pending request — admins only. Approving erases the
-        client's bookings at the branch; their details live on the request."""
-        if request.user.role != User.Role.ADMIN:
-            raise PermissionDenied("Only the admin approves client clears.")
+        """Decide a pending request — the admin decides anywhere; the branch
+        manager decides for their own house. Approving erases the client's
+        bookings at the branch; their details live on the request."""
+        if request.user.role not in (User.Role.ADMIN, User.Role.BRANCH_MANAGER):
+            raise PermissionDenied("Only the admin or the branch manager approves client clears.")
         with transaction.atomic():
             req = get_object_or_404(
                 ClientClearRequest.objects.select_for_update().select_related("branch"), pk=pk
             )
+            if request.user.role == User.Role.BRANCH_MANAGER and req.branch_id != request.user.branch_id:
+                raise PermissionDenied("Only the client's own branch manager approves its clears.")
             if req.status != ClientClearRequest.Status.PENDING:
                 raise serializers.ValidationError({"detail": f"This request is already {req.status}."})
             deleted = 0

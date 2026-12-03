@@ -1127,7 +1127,8 @@ class ClientSuspension(models.Model):
 
 
 class ClientClearRequest(models.Model):
-    """A desk request to reset a client — an admin's approval erases every
+    """A desk request to reset a client — the branch manager's (or the
+    admin's) approval erases every
     booking and transaction under their rollup key at the branch. The guest's
     details live on here as a snapshot, so a cleared client still lists in
     the directory with an empty history instead of vanishing."""

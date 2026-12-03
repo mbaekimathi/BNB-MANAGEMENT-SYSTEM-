@@ -265,16 +265,24 @@ class ClientClearTests(APITestCase):
         r = self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
         self.assertEqual(r.status_code, 400, r.content)
 
-    def test_only_the_admin_decides(self):
+    def test_the_branch_manager_decides_own_branch(self):
+        """The approval popup lands on the branch's manager — they decide
+        requests at their own house; another branch's stays out of reach, and
+        the desk can't approve the request it filed."""
         self.book()
         self.request_clear()
         req = ClientClearRequest.objects.get()
         r = self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
         self.assertEqual(r.status_code, 403, r.content)
-        mgr = make("800800", role=User.Role.BRANCH_MANAGER, branch=self.branch, first="Mgr")
-        self.client.force_authenticate(mgr)
+        outsider = make("810810", role=User.Role.BRANCH_MANAGER, branch=self.other, first="Out")
+        self.client.force_authenticate(outsider)
         self.assertEqual(
             self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json").status_code,
             403,
         )
         self.assertTrue(Booking.objects.filter(client_key=self.KEY).exists())
+        mgr = make("800800", role=User.Role.BRANCH_MANAGER, branch=self.branch, first="Mgr")
+        self.client.force_authenticate(mgr)
+        r = self.client.post(f"/api/bnb/client-clear-requests/{req.pk}/approve/", {}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertFalse(Booking.objects.filter(client_key=self.KEY).exists())

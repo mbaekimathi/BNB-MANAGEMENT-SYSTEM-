@@ -50,7 +50,8 @@ function ReqRow({ t, r, busy, onDecide }: {
   )
 }
 
-/** The admin's history-clear queue. The desk files a request with a reason
+/** The manager's history-clear queue — the branch manager sees their house's
+ *  requests, the admin sees them all. The desk files a request with a reason
  *  from the client portal; this popup surfaces each pending one for an
  *  approve/decline decision — approving erases the client's bookings and
  *  transactions and keeps only their details. Dismissing snoozes 30 minutes;
