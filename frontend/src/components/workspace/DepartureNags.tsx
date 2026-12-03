@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, CheckCircle2, LogOut, Timer, Wallet, X } from 'lucide-react'
+import { AlarmClock, CheckCircle2, LogOut, Timer, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Pill } from '../hr/ui'
@@ -12,7 +12,7 @@ import { useNow } from '../../lib/time'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
 /** The grace hour after a stay's checkout deadline — the desk gets this long
- *  to settle a departure before the nag popups start asking whether the
+ *  to settle a departure before the nag popup starts asking whether each
  *  guest left or is staying on their advance. */
 const GRACE_MS = 60 * 60_000
 /** How often a dismissed nag comes back — until every overdue stay is confirmed. */
@@ -20,15 +20,19 @@ const RENAG_MS = 30 * 60_000
 /** How long confirmed results stay up before the popup closes itself. */
 const RESULT_MS = 4_000
 
-/** Which of the two nags a confirm belonged to. */
-type NagKind = 'advance' | 'checkout'
+/** What the desk picks per row — 'advance' spends the held money on the
+ *  nights owed and pushes the deadline out; 'checkout' closes the stay. */
+type NagAction = 'advance' | 'checkout'
 /** A confirmed row — the updated booking plus the outcome line the popup shows. */
-type DoneRec = { kind: NagKind; b: Booking; text: string }
+type DoneRec = { b: Booking; text: string }
 
 const methodLabel = (m: PaymentMethod) => PAYMENT_METHODS.find((x) => x.value === m)?.label ?? m
 
+const selectCls = (t: WorkspaceTheme) =>
+  `h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`
+
 /** The outcome line a confirmed row shows — what the confirm actually did. */
-function resultText(kind: NagKind, before: Booking, after: Booking, settle: 'keep' | 'refund', refundMethod: PaymentMethod): string {
+function resultText(kind: NagAction, before: Booking, after: Booking, settle: 'keep' | 'refund', refundMethod: PaymentMethod): string {
   if (kind === 'advance') {
     const n = before.proceed_nights
     const left = Number(after.held)
@@ -42,27 +46,44 @@ function resultText(kind: NagKind, before: Booking, after: Booking, settle: 'kee
   return `Checked out — ${formatMoney(held)} held as credit${voucher ? ` · voucher ${voucher.code}` : ''}`
 }
 
+/** What checking this stay out leaves behind — a deficit the guest still
+ *  owes, or an excess advance the house is holding. null when square. */
+function gap(b: Booking): { kind: 'deficit' | 'excess'; amount: number } | null {
+  const due = Number(b.due)
+  const held = Number(b.held)
+  if (due > 0) return { kind: 'deficit', amount: due }
+  if (held > 0) return { kind: 'excess', amount: held }
+  return null
+}
+
 const overdueFor = (end: string, now: number) => {
   const ms = now - new Date(end).getTime()
   const h = Math.floor(ms / 3_600_000)
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h overdue` : h >= 1 ? `${h}h ${Math.floor((ms % 3_600_000) / 60_000)}m overdue` : `${Math.floor(ms / 60_000)} min overdue`
 }
 
-/** One overdue guest in a nag popup — a bold room badge and the guest's name
- *  linked to their portal, how overdue they are, and the confirm button. */
-function NagRow({ t, me, b, now, busy, action, onConfirm }: {
+/** One overdue guest in the nag popup — a bold room badge and the guest's
+ *  name linked to their portal, how overdue they are, what their money
+ *  looks like, the advance/check-out choice, and the confirm button. A
+ *  check-out that leaves a deficit or an excess needs the tick first. */
+function NagRow({ t, me, b, now, busy, action, ok, settle, refundMethod, onAction, onOk, onConfirm }: {
   t: WorkspaceTheme
   me: Employee
   b: Booking
   now: number
-  busy: boolean
-  action: 'proceed' | 'checkout'
+  busy: number
+  action: NagAction
+  ok: boolean
+  settle: 'keep' | 'refund'
+  refundMethod: PaymentMethod
+  onAction: (id: number, a: NagAction) => void
+  onOk: (id: number, v: boolean) => void
   onConfirm: (b: Booking) => void
 }) {
   const portal = `${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`
-  const held = Number(b.held)
-  const due = Number(b.due)
   const covers = b.proceed_nights
+  const g = gap(b)
+  const needsOk = action === 'checkout' && g !== null
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 py-2.5">
       <Link to={portal} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 flex-1 items-center gap-3">
@@ -74,18 +95,46 @@ function NagRow({ t, me, b, now, busy, action, onConfirm }: {
           <p className="truncate text-[11px] font-medium text-rose-500">{overdueFor(b.end, now)}</p>
         </div>
       </Link>
-      {action === 'proceed' ? (
-        <Pill tone="blue">{formatMoney(held)} · {covers} {covers === 1 ? 'night' : 'nights'}</Pill>
-      ) : due > 0 ? (
-        <Pill tone="red">owes {formatMoney(due)}</Pill>
-      ) : held > 0 ? (
-        <Pill tone="blue">{formatMoney(held)} held</Pill>
+      {g ? (
+        <Pill tone={g.kind === 'deficit' ? 'red' : 'blue'}>
+          {g.kind === 'deficit' ? `owes ${formatMoney(g.amount)}` : `${formatMoney(g.amount)} held`}
+        </Pill>
       ) : (
         <Pill tone="slate">settled</Pill>
       )}
-      <Button t={t} busy={busy} onClick={() => onConfirm(b)} className="h-8 shrink-0 px-2.5">
-        {action === 'proceed' ? <><Timer className="size-3.5" /> Proceeding</> : <><LogOut className="size-3.5" /> Checked out</>}
+      {covers > 0 && (
+        <select
+          value={action}
+          onChange={(e) => onAction(b.id, e.target.value as NagAction)}
+          disabled={busy !== 0}
+          aria-label={`${b.guest_name} — advance on the held money or check out`}
+          className={selectCls(t)}
+        >
+          <option value="advance">Advance {covers} {covers === 1 ? 'night' : 'nights'}</option>
+          <option value="checkout">Check out</option>
+        </select>
+      )}
+      <Button
+        t={t} busy={busy === b.id} disabled={busy !== 0 || (needsOk && !ok)}
+        title={needsOk && !ok ? 'Confirm the deficit or excess first' : undefined}
+        onClick={() => onConfirm(b)} className="h-8 shrink-0 px-2.5"
+      >
+        {action === 'advance' ? <><Timer className="size-3.5" /> Proceed</> : <><LogOut className="size-3.5" /> Check out</>}
       </Button>
+      {needsOk && (
+        <label className="flex w-full cursor-pointer items-center gap-2">
+          <input
+            type="checkbox" checked={ok} disabled={busy !== 0}
+            onChange={(e) => onOk(b.id, e.target.checked)}
+            className="size-3.5 shrink-0 accent-rose-500"
+          />
+          <span className={`text-[11px] font-medium ${g.kind === 'deficit' ? 'text-rose-500' : 'text-sky-600 dark:text-sky-300'}`}>
+            {g.kind === 'deficit'
+              ? `Confirm — ${b.guest_name} leaves with a deficit of ${formatMoney(g.amount)} (out on credit)`
+              : `Confirm — excess of ${formatMoney(g.amount)} ${settle === 'refund' ? `refunded via ${methodLabel(refundMethod)}` : 'held as client credit'}`}
+          </span>
+        </label>
+      )}
     </li>
   )
 }
@@ -107,33 +156,40 @@ function DoneRow({ t, rec }: { t: WorkspaceTheme; rec: DoneRec }) {
   )
 }
 
-/** The nag popup itself — one of the two overdue-stay confirmations. Closing
- *  it only snoozes for `RENAG_MS`; it comes back until every row is confirmed. */
-function NagDialog({ t, me, now, kind, list, done, busy, flash, settle, refundMethod, onSnooze, onConfirm, onConfirmAll, onSettle, onRefundMethod }: {
+/** The nag popup itself — every overdue stay in one list. Closing it only
+ *  snoozes for `RENAG_MS`; it comes back until every row is confirmed. */
+function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, settle, refundMethod, onSnooze, onAction, onOk, onConfirm, onSetAll, onApplyKind, onSettle, onRefundMethod }: {
   t: WorkspaceTheme
   me: Employee
   now: number
-  kind: 'advance' | 'checkout'
   list: Booking[]
   done: DoneRec[]
   busy: number
   flash: string
+  actionOf: (b: Booking) => NagAction
+  okSet: ReadonlySet<number>
   settle: 'keep' | 'refund'
   refundMethod: PaymentMethod
   onSnooze: () => void
+  onAction: (id: number, a: NagAction) => void
+  onOk: (id: number, v: boolean) => void
   onConfirm: (b: Booking) => void
-  onConfirmAll: () => void
+  onSetAll: (a: NagAction) => void
+  onApplyKind: (a: NagAction) => void
   onSettle: (v: 'keep' | 'refund') => void
   onRefundMethod: (v: PaymentMethod) => void
 }) {
-  const advance = kind === 'advance'
+  const advCount = list.filter((b) => actionOf(b) === 'advance').length
+  const coCount = list.length - advCount
   const heldTotal = list.reduce((s, b) => s + Number(b.held), 0)
+  /** Any row being checked out with money held needs the settle choice. */
+  const settleNeeded = list.some((b) => actionOf(b) === 'checkout' && Number(b.held) > 0)
   return (
     <motion.div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <button type="button" aria-label="Remind me in 30 minutes" onClick={onSnooze} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
         role="dialog" aria-modal="true"
-        aria-label={advance ? 'Guests staying on their advance' : 'Guests due to check out'}
+        aria-label="Guests past checkout — advance or check out"
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex w-full max-w-lg flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -141,14 +197,12 @@ function NagDialog({ t, me, now, kind, list, done, busy, flash, settle, refundMe
         <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
           <div className="flex min-w-0 items-center gap-3">
             <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              {advance ? <Wallet className="size-5" /> : <AlarmClock className="size-5" />}
+              <AlarmClock className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className={`text-base ${t.heading}`}>{advance ? 'Staying on their advance?' : 'Past checkout — confirm'}</h3>
+              <h3 className={`text-base ${t.heading}`}>Past checkout — confirm</h3>
               <p className={`text-xs ${t.muted}`}>
-                {advance
-                  ? 'Checkout passed — confirm who is staying on their held advance.'
-                  : 'Checkout passed — confirm each guest has left.'}
+                Advance each guest on their held money, or check them out.
               </p>
             </div>
           </div>
@@ -161,47 +215,52 @@ function NagDialog({ t, me, now, kind, list, done, busy, flash, settle, refundMe
           {list.map((b) => (
             <NagRow
               key={b.id} t={t} me={me} b={b} now={now}
-              busy={busy !== 0}
-              action={advance ? 'proceed' : 'checkout'}
-              onConfirm={onConfirm}
+              busy={busy}
+              action={actionOf(b)}
+              ok={okSet.has(b.id)}
+              settle={settle} refundMethod={refundMethod}
+              onAction={onAction} onOk={onOk} onConfirm={onConfirm}
             />
           ))}
           {done.map((rec) => <DoneRow key={`done-${rec.b.id}`} t={t} rec={rec} />)}
         </ul>
 
         <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
-          {list.length > 0 && (advance ? (
-            <p className={`text-[11px] ${t.muted}`}>
-              {formatMoney(heldTotal)} held across {list.length} {list.length === 1 ? 'guest' : 'guests'} — each confirm spends it on the nights owed.
-            </p>
-          ) : (
-            heldTotal > 0 && (
-              <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className={t.muted}>
-                  {formatMoney(heldTotal)} held advance across the list —
-                </span>
-                <select
-                  value={settle}
-                  onChange={(e) => onSettle(e.target.value as 'keep' | 'refund')}
-                  aria-label="What happens to the advance held"
-                  className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
-                >
-                  <option value="keep">house holds it as credit</option>
-                  <option value="refund">refund it</option>
-                </select>
-                {settle === 'refund' && (
+          {list.length > 0 && (
+            <>
+              <p className={`text-[11px] ${t.muted}`}>
+                {advCount} to advance · {coCount} to check out{heldTotal > 0 ? ` — ${formatMoney(heldTotal)} held across the list` : ''}
+                <span className="mx-1.5">·</span>
+                <span>Set all:</span>
+                <button type="button" onClick={() => onSetAll('advance')} disabled={busy !== 0} className="mx-1 font-semibold underline underline-offset-2 hover:opacity-80 disabled:opacity-40">advance</button>
+                <button type="button" onClick={() => onSetAll('checkout')} disabled={busy !== 0} className="font-semibold underline underline-offset-2 hover:opacity-80 disabled:opacity-40">check out</button>
+              </p>
+              {settleNeeded && (
+                <span className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className={t.muted}>Excess advance on check-out —</span>
                   <select
-                    value={refundMethod}
-                    onChange={(e) => onRefundMethod(e.target.value as PaymentMethod)}
-                    aria-label="Refund channel"
-                    className={`h-8 bg-transparent px-2 text-xs outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
+                    value={settle}
+                    onChange={(e) => onSettle(e.target.value as 'keep' | 'refund')}
+                    aria-label="What happens to the advance held"
+                    className={selectCls(t)}
                   >
-                    {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                    <option value="keep">house holds it as credit</option>
+                    <option value="refund">refund it</option>
                   </select>
-                )}
-              </span>
-            )
-          ))}
+                  {settle === 'refund' && (
+                    <select
+                      value={refundMethod}
+                      onChange={(e) => onRefundMethod(e.target.value as PaymentMethod)}
+                      aria-label="Refund channel"
+                      className={selectCls(t)}
+                    >
+                      {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                    </select>
+                  )}
+                </span>
+              )}
+            </>
+          )}
           {flash && <p className={`px-3 py-2 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{flash}</p>}
           <div className="flex items-center justify-between gap-2">
             {list.length === 0 ? (
@@ -212,10 +271,14 @@ function NagDialog({ t, me, now, kind, list, done, busy, flash, settle, refundMe
             ) : (
               <>
                 <Button t={t} variant="ghost" onClick={onSnooze} disabled={busy !== 0}>Remind me in 30 min</Button>
-                <Button t={t} busy={busy === -1} disabled={busy !== 0} onClick={onConfirmAll}>
-                  {advance ? <Timer className="size-4" /> : <LogOut className="size-4" />}
-                  {advance ? `Proceeding — all ${list.length}` : `Checked out — all ${list.length}`}
-                </Button>
+                <span className="flex gap-2">
+                  <Button t={t} busy={busy === -2} disabled={busy !== 0 || advCount === 0} onClick={() => onApplyKind('advance')}>
+                    <Timer className="size-4" /> Advance {advCount}
+                  </Button>
+                  <Button t={t} busy={busy === -1} disabled={busy !== 0 || coCount === 0} onClick={() => onApplyKind('checkout')}>
+                    <LogOut className="size-4" /> Check out {coCount}
+                  </Button>
+                </span>
               </>
             )}
           </div>
@@ -225,25 +288,33 @@ function NagDialog({ t, me, now, kind, list, done, busy, flash, settle, refundMe
   )
 }
 
-/** The desk's overdue-departure nags. Once a stay runs an hour past checkout
- *  without leaving, two popups start asking for a confirm: guests whose held
- *  advance still covers a night can proceed — the advance pays the nights
- *  owed and the deadline moves — and guests who must check out get the
- *  keep/refund settle choice. A confirmed row lists what happened — the
- *  popup holds on those results a few seconds, then closes. Dismissing a
- *  popup only snoozes it 30 minutes; it re-pops until every overdue stay
- *  is confirmed. */
+/** The desk's overdue-departure nag. Once a stay runs an hour past checkout
+ *  without leaving, one popup asks for a confirm on every overdue guest:
+ *  each row is set to proceed on the held advance — the advance pays the
+ *  nights owed and the deadline moves — or to check out. A check-out that
+ *  leaves the guest with a deficit (still owing) or an excess (advance
+ *  held) needs its amount ticked confirmed first; the keep/refund settle
+ *  choice decides where an excess goes. Per-row buttons apply one guest,
+ *  the footer buttons apply every row picked for that action at once. A
+ *  confirmed row lists what happened — the popup holds on those results a
+ *  few seconds, then closes. Dismissing only snoozes 30 minutes; it
+ *  re-pops until every overdue stay is confirmed. */
 export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
   const bookings = useApi(() => bnb.bookings({ status: 'occupied' }))
   const now = useNow(30_000).getTime()
-  const [snoozed, setSnoozed] = useState({ advance: 0, checkout: 0 })
-  const [busy, setBusy] = useState(0) // booking id being confirmed, -1 for confirm-all
+  const [snoozed, setSnoozed] = useState(0)
+  const [busy, setBusy] = useState(0) // booking id confirming, -1 check-outs, -2 advances
   const [flash, setFlash] = useState('')
   const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
   const [refundMethod, setRefundMethod] = useState<PaymentMethod>('cash')
+  /** Per-row picked action — rows not in the map default to advance when
+   *  their held money covers a night, check-out otherwise. */
+  const [action, setAction] = useState<Record<number, NagAction>>({})
+  /** Rows whose deficit/excess the desk has ticked confirmed. */
+  const [okSet, setOkSet] = useState<ReadonlySet<number>>(new Set())
   const [done, setDone] = useState<DoneRec[]>([])
   /** While set, the popup shows confirmed results instead of closing. */
-  const [hold, setHold] = useState<NagKind | null>(null)
+  const [hold, setHold] = useState(false)
   const rang = useRef(false)
 
   // Stay fresh — departures and check-ins elsewhere land within a minute.
@@ -253,39 +324,33 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  /** Past the grace hour, split by whether the held advance buys a night. */
-  const { advance, checkout } = useMemo(() => {
-    const a: Booking[] = [], c: Booking[] = []
-    for (const b of bookings.data ?? []) {
-      // Only an occupied stay can still leave — a row confirmed here, or
-      // checked out elsewhere since the fetch, is stale, not due again.
-      if (b.status !== 'occupied') continue
-      if (new Date(b.end).getTime() + GRACE_MS > now) continue
-      ;(b.proceed_nights > 0 ? a : c).push(b)
-    }
-    return { advance: a, checkout: c }
-  }, [bookings.data, now])
+  /** Every occupied stay past the grace hour. A row confirmed here, or
+   *  checked out elsewhere since the fetch, is stale — not due again. */
+  const overdue = useMemo(
+    () => (bookings.data ?? []).filter(
+      (b) => b.status === 'occupied' && new Date(b.end).getTime() + GRACE_MS <= now
+    ),
+    [bookings.data, now]
+  )
 
-  const showAdvance = advance.length > 0 && now >= snoozed.advance
-  const showCheckout = !showAdvance && checkout.length > 0 && now >= snoozed.checkout
-  const pending: NagKind | null = showAdvance ? 'advance' : showCheckout ? 'checkout' : null
-  const showing: NagKind | null = hold ?? pending
+  const actionOf = (b: Booking): NagAction => action[b.id] ?? (b.proceed_nights > 0 ? 'advance' : 'checkout')
 
-  // A confirmed kind whose list emptied holds open on its results for a
-  // beat — RESULT_MS later the popup closes (or the other nag takes over).
+  const showing = hold || (overdue.length > 0 && now >= snoozed)
+
+  // A fully-confirmed list holds open on its results for a beat —
+  // RESULT_MS later the popup closes.
   useEffect(() => {
     if (hold || !done.length) return
-    const k = done[0].kind
-    if ((k === 'advance' ? advance : checkout).length === 0) setHold(k)
-  }, [hold, done, advance, checkout])
+    if (overdue.length === 0) setHold(true)
+  }, [hold, done, overdue])
 
   useEffect(() => {
     if (!hold) return
-    const id = setTimeout(() => { setHold(null); setDone([]) }, RESULT_MS)
+    const id = setTimeout(() => { setHold(false); setDone([]) }, RESULT_MS)
     return () => clearTimeout(id)
   }, [hold])
 
-  // Ring once each time a nag pops (re-pops included), never while hidden.
+  // Ring once each time the nag pops (re-pops included), never while hidden.
   useEffect(() => {
     if (showing && !rang.current) { rang.current = true; chime(2) }
     if (!showing) rang.current = false
@@ -297,42 +362,56 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
   const checkoutBody = (): CheckoutRequest =>
     ({ settle, ...(settle === 'refund' ? { method: refundMethod } : {}) })
 
-  async function confirm(b: Booking) {
-    if (!showing) return
-    const kind = showing
-    setBusy(b.id)
-    setFlash('')
+  /** Drop a finished row's picked action and tick. */
+  const prune = (id: number) => {
+    setAction((a) => { const n = { ...a }; delete n[id]; return n })
+    setOkSet((s) => { const n = new Set(s); n.delete(id); return n })
+  }
+
+  async function run(b: Booking): Promise<DoneRec | string> {
+    const kind = actionOf(b)
     try {
       const next = kind === 'advance' ? await bnb.proceedBooking(b.id) : await bnb.checkoutBooking(b.id, checkoutBody())
       apply(next)
-      setDone((d) => [...d, { kind, b: next, text: resultText(kind, b, next, settle, refundMethod) }])
+      prune(b.id)
+      return { b: next, text: resultText(kind, b, next, settle, refundMethod) }
     } catch (err) {
-      setFlash(parseApiError(err).message)
       // A refusal usually means the row was stale — already confirmed or
       // checked out elsewhere; resync so it drops instead of nagging again.
-      bookings.reload()
-    } finally {
-      setBusy(0)
+      return `${b.guest_name}: ${parseApiError(err).message}`
     }
   }
 
-  /** Confirm the whole list — a row that fails stays listed with its error. */
-  async function confirmAll() {
-    if (!showing) return
-    const kind = showing
-    const list = kind === 'advance' ? advance : checkout
-    setBusy(-1)
+  async function confirm(b: Booking) {
+    setBusy(b.id)
+    setFlash('')
+    const res = await run(b)
+    if (typeof res === 'string') { setFlash(res); bookings.reload() }
+    else setDone((d) => [...d, res])
+    setBusy(0)
+  }
+
+  /** Apply one action across every row picked for it — rows that fail stay
+   *  listed with their error. A check-out with an unticked deficit or
+   *  excess blocks the batch until the desk confirms it. */
+  async function applyKind(kind: NagAction) {
+    const list = overdue.filter((b) => actionOf(b) === kind)
+    if (!list.length) return
+    if (kind === 'checkout') {
+      const unsure = list.filter((b) => gap(b) && !okSet.has(b.id))
+      if (unsure.length) {
+        setFlash(`${unsure.map((b) => b.guest_name).join(', ')} — tick the deficit / excess confirm first.`)
+        return
+      }
+    }
+    setBusy(kind === 'checkout' ? -1 : -2)
     setFlash('')
     let firstErr = ''
     const recs: DoneRec[] = []
     for (const b of list) {
-      try {
-        const next = kind === 'advance' ? await bnb.proceedBooking(b.id) : await bnb.checkoutBooking(b.id, checkoutBody())
-        apply(next)
-        recs.push({ kind, b: next, text: resultText(kind, b, next, settle, refundMethod) })
-      } catch (err) {
-        firstErr ||= `${b.guest_name}: ${parseApiError(err).message}`
-      }
+      const res = await run(b)
+      if (typeof res === 'string') firstErr ||= res
+      else recs.push(res)
     }
     if (recs.length) setDone((d) => [...d, ...recs])
     // Failures usually mean stale rows — resync so they drop off the list.
@@ -343,23 +422,29 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
 
   /** Hide the popup — a results hold or a 30-minute snooze for pending rows. */
   function dismiss() {
-    if (showing) setSnoozed((s) => ({ ...s, [showing]: Date.now() + RENAG_MS }))
-    setHold(null)
+    if (overdue.length) setSnoozed(Date.now() + RENAG_MS)
+    setHold(false)
     setDone([])
   }
 
-  const list = showing === 'advance' ? advance : checkout
   return (
     <AnimatePresence>
       {showing && (
         <NagDialog
-          key={showing}
-          t={t} me={me} now={now} kind={showing} list={list} done={done.filter((d) => d.kind === showing)}
+          t={t} me={me} now={now} list={overdue} done={done}
           busy={busy} flash={flash}
+          actionOf={actionOf} okSet={okSet}
           settle={settle} refundMethod={refundMethod}
           onSnooze={dismiss}
+          onAction={(id, a) => setAction((s) => ({ ...s, [id]: a }))}
+          onOk={(id, v) => setOkSet((s) => { const n = new Set(s); if (v) n.add(id); else n.delete(id); return n })}
           onConfirm={(b) => void confirm(b)}
-          onConfirmAll={() => void confirmAll()}
+          onSetAll={(a) => setAction((s) => {
+            const n = { ...s }
+            for (const b of overdue) if (a === 'checkout' || b.proceed_nights > 0) n[b.id] = a
+            return n
+          })}
+          onApplyKind={(k) => void applyKind(k)}
           onSettle={setSettle}
           onRefundMethod={setRefundMethod}
         />
