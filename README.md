@@ -90,3 +90,28 @@ npm run build      # production build in frontend/dist
 ```
 
 Needs Node.js 20.19+ or 22.12+. Set `VITE_API_URL` if the API is served from another origin.
+
+## Pushing & deploying
+
+The production hosts serve the **tracked** `frontend/dist` bundle — `bash deploy.sh` on the
+server pulls the repo and wires `public/` to it, so the committed bundle must always be fresh.
+The repo's git hooks keep it honest:
+
+- **pre-commit** — staged `frontend/` changes trigger `npm run build` (tsc typecheck + vite)
+  and the rebuilt `dist/` is added to the same commit; staged backend `.py` files trigger
+  `manage.py check`. A failing build or check blocks the commit.
+- **pre-push** — if the commits being pushed touch the frontend, the bundle is rebuilt and
+  compared; a stale `dist/` is committed automatically and the push is refused (push again).
+
+Enable them once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Then either push normally, or use the one-step helper:
+
+```bash
+bash push.sh "commit message"   # stage all → verify → commit → push
+bash push.sh                    # push only (working tree must be clean)
+```
