@@ -239,11 +239,11 @@ const DAY_REST_LOOK = {
 }
 
 /** Occupied cards retint by the guest's bill — amber while a balance is still
- *  due, teal once settled — so money owed reads off the wash itself. Settled
- *  is teal rather than emerald so it never blends into the free rooms. */
+ *  due, sky once settled — so money owed reads off the wash itself. Settled
+ *  is sky rather than emerald so it never blends into the free rooms. */
 const BAL_TINT = {
-  due: 'from-amber-500/25 via-amber-500/10 ring-1 ring-inset ring-amber-500/40',
-  settled: 'from-teal-500/25 via-teal-500/10 ring-1 ring-inset ring-teal-500/40',
+  due: 'from-amber-500/30 via-amber-500/15 ring-2 ring-inset ring-amber-500/50',
+  settled: 'from-sky-500/35 via-sky-500/15 ring-2 ring-inset ring-sky-500/60',
 }
 
 /** Checkout moment on an occupied tile — compact date and time. */
@@ -653,7 +653,7 @@ function RoomBalance({ bal }: { bal: number }) {
       <Wallet className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Excess {formatMoney(-bal)}</span>
     </span>
   ) : (
-    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-teal-700 ring-1 ring-inset ring-teal-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-teal-300">
+    <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold leading-tight text-sky-700 ring-1 ring-inset ring-sky-500/40 sm:gap-1.5 sm:px-2.5 sm:py-1 sm:text-xs dark:text-sky-300">
       <BadgeCheck className="size-3 shrink-0 sm:size-3.5" /><span className="min-w-0 break-words">Settled</span>
     </span>
   )
