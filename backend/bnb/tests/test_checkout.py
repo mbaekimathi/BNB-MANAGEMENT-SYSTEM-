@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bnb.models import Booking, BookingPayment, TillSession, Voucher
+from bnb.models import Booking, BookingPayment, CreditTransfer, TillSession, Voucher
 
 from .test_change_room import make, make_branch, make_room
 
@@ -21,9 +21,10 @@ class CheckoutTests(APITestCase):
         self.till = TillSession.objects.create(branch=self.branch, opening_float=0, opened_by=self.recep)
         self.client.force_authenticate(self.recep)
 
-    def book(self, start_offset_h=-1, end_offset_d=3, room=None, kind="stay"):
+    def book(self, start_offset_h=-1, end_offset_d=3, room=None, kind="stay",
+             name="Main Guest", phone="0712345678"):
         r = self.client.post("/api/bnb/bookings/", {
-            "room": (room or self.room).id, "guest_name": "Main Guest", "guest_phone": "0712345678",
+            "room": (room or self.room).id, "guest_name": name, "guest_phone": phone,
             "guests": 1, "kind": kind,
             "start": (timezone.now() + timedelta(hours=start_offset_h)).isoformat(),
             "end": (timezone.now() + timedelta(days=end_offset_d)).isoformat(),
@@ -145,6 +146,138 @@ class CheckoutTests(APITestCase):
         self.assertEqual(r.status_code, 200, r.content)
         row = next(c for c in r.json()["clients"] if c["key"] == "ph:254712345678")
         self.assertEqual(Decimal(row["credit"]), Decimal("15000"))
+
+    def transfer_offer(self):
+        """A stay paid ahead with its held advance offered to another client."""
+        other = make_room(self.branch, "Suite 10", "3000")
+        self.book(room=other, name="Other Client", phone="0799887766")
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        return b
+
+    def test_checkout_transfer_parks_an_offer(self):
+        """'transfer' doesn't check out — the held advance is offered to the
+        other client and the stay stays in house while it waits."""
+        b = self.transfer_offer()
+        r = self.checkout(b, settle="transfer", transfer="ph:254799887766")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["status"], "occupied")
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+        self.assertFalse(Voucher.objects.filter(booking=b).exists())
+        offer = CreditTransfer.objects.get(booking=b)
+        self.assertEqual(offer.status, "pending")
+        self.assertEqual((offer.from_key, offer.to_key), ("ph:254712345678", "ph:254799887766"))
+        self.assertEqual((offer.from_name, offer.to_name), ("Main Guest", "Other Client"))
+        self.assertEqual(offer.amount, Decimal("15000"))
+
+    def test_transfer_accept_checks_out_and_recharges(self):
+        """Accepting finishes the giver's checkout — the stay reprices to the
+        nights slept and the held advance lands as a voucher on the receiver's
+        rollup key."""
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        offer = CreditTransfer.objects.get(booking=b)
+        r = self.client.post(f"/api/bnb/credit-transfers/{offer.pk}/accept/")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["request"]["status"], "accepted")
+        self.assertEqual(Decimal(r.json()["moved"]), Decimal("15000"))
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.COMPLETED)
+        self.assertIsNotNone(b.actual_end)
+        voucher = Voucher.objects.get(booking=b)
+        self.assertEqual(voucher.kind, Voucher.Kind.ADVANCE)
+        self.assertEqual(voucher.amount, Decimal("15000"))
+        self.assertEqual(voucher.key, "ph:254799887766")
+        self.assertEqual(voucher.guest_name, "Other Client")
+        # The receiver's credit lookup finds it; the giver's own key holds none.
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254799887766")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("15000"))
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("0"))
+
+    def test_transfer_decline_leaves_everything(self):
+        """Declining moves nothing — the giver stays in house, their advance
+        stays held, and no voucher exists."""
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        offer = CreditTransfer.objects.get(booking=b)
+        r = self.client.post(f"/api/bnb/credit-transfers/{offer.pk}/decline/")
+        self.assertEqual(r.status_code, 200, r.content)
+        offer.refresh_from_db()
+        self.assertEqual(offer.status, "declined")
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+        self.assertFalse(Voucher.objects.filter(booking=b).exists())
+        r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254799887766")
+        self.assertEqual(Decimal(r.json()["total"]), Decimal("0"))
+
+    def test_transfer_cancel_withdraws_the_offer(self):
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        offer = CreditTransfer.objects.get(booking=b)
+        r = self.client.post(f"/api/bnb/credit-transfers/{offer.pk}/cancel/")
+        self.assertEqual(r.status_code, 200, r.content)
+        offer.refresh_from_db()
+        self.assertEqual(offer.status, "cancelled")
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+        # A fresh offer can be sent afterwards.
+        r = self.checkout(b, settle="transfer", transfer="ph:254799887766")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(CreditTransfer.objects.filter(booking=b, status="pending").exists())
+
+    def test_second_transfer_offer_400s(self):
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        r = self.checkout(b, settle="transfer", transfer="ph:254799887766")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(CreditTransfer.objects.filter(booking=b, status="pending").count(), 1)
+
+    def test_transfer_decided_twice_400s(self):
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        offer = CreditTransfer.objects.get(booking=b)
+        self.assertEqual(self.client.post(f"/api/bnb/credit-transfers/{offer.pk}/decline/").status_code, 200)
+        r = self.client.post(f"/api/bnb/credit-transfers/{offer.pk}/accept/")
+        self.assertEqual(r.status_code, 400)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+
+    def test_transfer_list_filters_by_receiver(self):
+        b = self.transfer_offer()
+        self.assertEqual(self.checkout(b, settle="transfer", transfer="ph:254799887766").status_code, 200)
+        r = self.client.get("/api/bnb/credit-transfers/?status=pending&to=ph:254799887766")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([x["booking"] for x in r.json()], [b.pk])
+        r = self.client.get("/api/bnb/credit-transfers/?status=pending&to=ph:254712345678")
+        self.assertEqual(r.json(), [])
+
+    def test_transfer_needs_target(self):
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        r = self.checkout(b, settle="transfer")
+        self.assertEqual(r.status_code, 400)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+        self.assertFalse(Voucher.objects.filter(booking=b).exists())
+
+    def test_transfer_unknown_client_400s(self):
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        r = self.checkout(b, settle="transfer", transfer="ph:254700000000")
+        self.assertEqual(r.status_code, 400)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
+
+    def test_transfer_to_self_400s(self):
+        """Moving the advance onto the guest's own key is just 'keep'."""
+        b = self.book()
+        self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
+        r = self.checkout(b, settle="transfer", transfer="ph:254712345678")
+        self.assertEqual(r.status_code, 400)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.OCCUPIED)
 
     def test_refund_needs_method(self):
         b = self.book()

@@ -2,7 +2,7 @@
 
 Keeps configuration (branches, rooms + photos, extra-package catalogue,
 users, branch settings, task types) and rebuilds everything a front desk
-would have produced: bookings, payments, companions, extra-package sales,
+would have produced: bookings, payments, extra-package sales,
 referral vouchers, credit vouchers, till sessions + drawings, expenses,
 stock purchases, suppliers, tickets, attendance, task assignments, leave
 requests and payroll.
@@ -208,9 +208,9 @@ def wipe():
         print(f"  wiped {n:>5} {label}")
 
 
-def make_payment(booking, amount, method, when, companion=None):
+def make_payment(booking, amount, method, when):
     p = BookingPayment.objects.create(
-        booking=booking, companion=companion, amount=amount,
+        booking=booking, amount=amount,
         method=method, reference=pay_ref(method),
     )
     BookingPayment.objects.filter(pk=p.pk).update(created_at=when)
@@ -265,35 +265,6 @@ def seed_bookings(branch, desk_user, rooms, busy):
         busy[room.id].append((start_dt, end_dt))
         return b
 
-    def add_companions(b):
-        """0–3 extra guests; a few bookings are groups where companions take
-        their own rooms (billed on those rooms too)."""
-        if random.random() < 0.18:
-            count = random.choices([1, 2, 3], weights=[60, 30, 10])[0]
-            for _ in range(count):
-                cname, cph, cem, cnat = guest()
-                BookingGuest.objects.create(
-                    booking=b, name=cname, phone=cph, email=cem, nationality=cnat,
-                    id_type=random.choice(["national_id", "passport"]),
-                    id_number=f"{random.randint(10000000, 39999999)}" if random.random() < 0.7 else "",
-                )
-                b.guests += 1
-        elif random.random() < 0.05:
-            # Group booking — companions with their own rooms.
-            free_rooms = [r for r in rooms if r.id != b.room_id
-                          and not overlaps(busy[r.id], b.start, b.end)]
-            for r in random.sample(free_rooms, k=min(len(free_rooms), random.randint(1, 2))):
-                cname, cph, cem, cnat = guest()
-                BookingGuest.objects.create(
-                    booking=b, name=cname, phone=cph, email=cem, nationality=cnat,
-                    room=r, start=b.start, end=b.end,
-                    id_type="national_id", id_number=f"{random.randint(10000000, 39999999)}",
-                )
-                busy[r.id].append((b.start, b.end))
-                b.guests += 1
-        if b.guests != 1:
-            b.save(update_fields=["guests"])
-
     def add_packages(b):
         if random.random() < 0.38 and catalogue:
             for _ in range(random.choices([1, 2, 3], weights=[65, 25, 10])[0]):
@@ -308,13 +279,6 @@ def seed_bookings(branch, desk_user, rooms, busy):
         days = {b.room_id: 1 if day_rest else
                 max(1, round((b.end - b.start).total_seconds() / 86400))}
         prices = {b.room_id: (b.room.day_rest_price or b.room.price) if day_rest else b.room.price}
-        for c in b.companions.all():
-            if not c.room_id:
-                continue
-            s, e = c.start or b.start, c.end or b.end
-            d = 1 if day_rest else max(1, round((e - s).total_seconds() / 86400))
-            days[c.room_id] = max(days.get(c.room_id, 0), d)
-            prices[c.room_id] = (c.room.day_rest_price or c.room.price) if day_rest else c.room.price
         return sum(prices[r] * n for r, n in days.items()) + sum(
             p.amount for p in b.extra_packages.all())
 
@@ -369,7 +333,6 @@ def seed_bookings(branch, desk_user, rooms, busy):
                 # Day rest — same-day in/out.
                 b = make_booking(room, at(cursor, 10, random.choice([0, 30])),
                                  at(cursor, 16, random.choice([0, 30])), Booking.Kind.DAY_REST)
-                add_companions(b)
                 add_packages(b)
                 add_payments(b, bill_of(b))
                 bookings.append(b)
@@ -379,7 +342,6 @@ def seed_bookings(branch, desk_user, rooms, busy):
                 start_dt = at(cursor, random.choice([11, 12, 13, 14, 15]), random.choice([0, 15, 30, 45]))
                 end_dt = at(cursor + timedelta(days=nights), random.choice([9, 10, 11]), random.choice([0, 15, 30]))
                 b = make_booking(room, start_dt, end_dt, Booking.Kind.STAY)
-                add_companions(b)
                 add_packages(b)
                 add_payments(b, bill_of(b))
                 bookings.append(b)

@@ -2,7 +2,7 @@ import { motion } from 'framer-motion'
 import { BedDouble, Building2, CalendarCheck, Clock, RefreshCw, Search, Users, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
+import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import type { Employee } from '../lib/api'
 import { bnb, type Booking, type Room } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
@@ -33,14 +33,33 @@ function stateOf(room: Room, occupied: Booking | undefined, next: Booking | unde
 }
 
 export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
-  const rooms = useApi(bnb.rooms)
-  const bookings = useApi(() => bnb.bookings({ active: '1' }))
+  const rooms = useApi(() => bnb.rooms({ scope: 'all' }))
+  const bookings = useApi(() => bnb.bookings({ active: '1', scope: 'all' }))
   /** ?highlight=<room id> — a deep link (e.g. from a report's room cell) scrolls
    *  to that room's card and rings it. */
   const [params] = useSearchParams()
   const highlight = Number(params.get('highlight'))
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<State | 'all'>('all')
+  /** The session branch opens the board; 'all' shows every branch's rooms. */
+  const [branchFilter, setBranchFilter] = useState<number | 'all'>(me.branch ?? 'all')
+
+  /** Branch options come from the room list itself — branch staff can't call
+   *  the company-only branches endpoint. The session branch is always present
+   *  even if it has no rooms registered yet. */
+  const branches = useMemo(() => {
+    const m = new Map<number, string>()
+    if (me.branch) m.set(me.branch, me.branch_name ?? `Branch ${me.branch}`)
+    for (const r of rooms.data ?? []) m.set(r.branch, r.branch_name ?? `Branch ${r.branch}`)
+    return [...m.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  }, [rooms.data, me.branch, me.branch_name])
+
+  /** A highlighted room outside the branch filter would never render — widen
+   *  to all branches so the deep link still lands on its card. */
+  useEffect(() => {
+    const r = (rooms.data ?? []).find((x) => x.id === highlight)
+    if (highlight && r && branchFilter !== 'all' && r.branch !== branchFilter) setBranchFilter('all')
+  }, [highlight, rooms.data, branchFilter])
 
   const live = useMemo(() => (bookings.data ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved'), [bookings.data])
   const occupiedBy = useMemo(() => new Map(live.filter((b) => b.status === 'occupied').map((b) => [b.room, b])), [live])
@@ -60,8 +79,9 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
       }),
     [rooms.data, occupiedBy, nextBy],
   )
-  const count = (s: State) => rows.filter((r) => r.state === s).length
-  const list = rows
+  const scoped = branchFilter === 'all' ? rows : rows.filter(({ room }) => room.branch === branchFilter)
+  const count = (s: State) => scoped.filter((r) => r.state === s).length
+  const list = scoped
     .filter(
       ({ room, occ, next, state }) =>
         (filter === 'all' || state === filter) &&
@@ -94,7 +114,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
             <Stat t={t} i={3} icon={Wrench} label="Unavailable" value={rooms.data ? count('unavailable') : '—'} />
           </div>
 
-          <Panel t={t} title="Rooms">
+          <Panel t={t} title={branchFilter === 'all' ? 'Rooms across all branches' : `Rooms at ${branches.find((b) => b.id === branchFilter)?.name ?? me.branch_name ?? 'your branch'}`}>
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
               <div className="relative sm:max-w-xs sm:flex-1">
                 <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
@@ -104,6 +124,12 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
                   placeholder="Search room or guest"
                   className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
                 />
+              </div>
+              <div className="sm:w-48">
+                <Select t={t} value={branchFilter} onChange={(e) => setBranchFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))} aria-label="Branch">
+                  <option value="all">All branches</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </Select>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {FILTERS.map((f) => (
@@ -137,7 +163,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {list.map(({ room, occ, next, state }, i) => (
-                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} />
+                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} showBranch={branchFilter === 'all'} />
                 ))}
               </ul>
             )}
@@ -148,7 +174,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
   )
 }
 
-function RoomCard({ t, room, occ, next, state, i, highlight }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number; highlight?: boolean }) {
+function RoomCard({ t, room, occ, next, state, i, highlight, showBranch }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number; highlight?: boolean; showBranch?: boolean }) {
   const cardRef = useRef<HTMLLIElement>(null)
   useEffect(() => {
     if (highlight) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -174,6 +200,7 @@ function RoomCard({ t, room, occ, next, state, i, highlight }: { t: WorkspaceThe
           <Pill tone={STATE_TONE[state]}>{state === 'unavailable' ? room.status_label : STATE_LABEL[state]}</Pill>
         </div>
         <p className={`truncate text-xs ${t.muted}`}>
+          {showBranch && <><Building2 className="mr-1 inline size-3" />{room.branch_name ?? `Branch ${room.branch}`} · </>}
           {room.type_label} · {room.capacity} {room.capacity === 1 ? 'guest' : 'guests'} · {formatMoney(room.price)}/night
         </p>
         <p className={`truncate text-xs ${state === 'free' ? t.muted : ''}`}>

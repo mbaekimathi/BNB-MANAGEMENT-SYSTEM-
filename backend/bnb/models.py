@@ -393,6 +393,9 @@ class Booking(models.Model):
     # shortens `end` to it; leaving late is just a record of the departure —
     # the booked span only grows when the desk extends the stay.
     actual_end = models.DateTimeField("actual check-out", null=True, blank=True)
+    # The booked check-out an early departure repriced away — kept so an
+    # accidental checkout's re-check-in puts the stay's original span back.
+    pre_checkout_end = models.DateTimeField("booked check-out before an early departure", null=True, blank=True, editable=False)
     deposit = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     tax_reference = models.CharField("tax invoice / reference code", max_length=64, blank=True)
     rate = models.DecimalField(
@@ -916,9 +919,10 @@ class BookingPaymentCorrection(models.Model):
 
 class Referral(models.Model):
     """A new client brought in by someone — usually a returning guest. The referrer
-    earns a gift voucher, whose commission matures with the referred client's
-    payments — paying for one day matures one day's commission, paying the whole
-    bill matures it fully. A cancelled booking voids the referral."""
+    earns a gift voucher, whose commission matures with the referred client's room
+    payments while they're in house — paying for one day matures one day's
+    commission, paying the room bill in full matures it all — and stops earning
+    at checkout. A cancelled booking voids the referral."""
 
     class Maturity(models.TextChoices):
         PARTIAL = "partial", "Partial — awaiting full payment"
@@ -963,9 +967,29 @@ class Referral(models.Model):
         return f"{self.referrer_name} → {self.booking.guest_name}"
 
     @property
+    def room_bill(self):
+        """The rooms share of the stay's bill — packages sell on top of it, but
+        a package sale isn't a room payment: the commission neither earns on
+        package money nor waits on it."""
+        return self.booking.bill_total - sum(
+            (p.amount for p in self.booking.extra_packages.all()), Decimal(0))
+
+    @property
     def paid_amount(self):
-        """Deposit + every payment recorded on the referred client's booking."""
-        return self.booking.paid_total
+        """Deposit + every room payment the client made while in house —
+        the commission only earns on the room's money up to checkout: package
+        sales and payments recorded after the guest left don't count. A
+        referenced bill's VAT share counts as room-settled too."""
+        booking = self.booking
+        checkout = booking.actual_end
+        money = (booking.deposit or Decimal(0)) + sum(
+            p.amount for p in booking.payments.all()
+            if p.voided_at is None
+            and p.package_id is None
+            and (checkout is None or p.created_at <= checkout)
+        )
+        bill = self.room_bill
+        return money + min(booking.tax_vat, max(bill - money, Decimal(0)))
 
     @property
     def full_commission(self):
@@ -980,15 +1004,14 @@ class Referral(models.Model):
 
     @property
     def matured_commission(self):
-        """Commission earned so far — it matures with the client's payments.
-        An agreed amount matures in full on the first payment; the automatic
-        room commission matures proportionally — paying for one billed day of
-        three matures a third of it, paying the whole bill matures it all."""
-        if self.booking.status == Booking.Status.CANCELLED:
+        """Commission earned so far — it matures with the client's room
+        payments while they're in house, the agreed amount and the automatic
+        room commission alike: paying for one billed day of three matures a
+        third of the voucher, settling the room bill matures it all. A stay
+        not yet in house earns nothing, and a cancelled one voids outright."""
+        if self.booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
             return Decimal(0)
-        if self.commission is not None:
-            return self.commission if self.paid_amount > 0 else Decimal(0)
-        bill = self.booking.bill_total
+        bill = self.room_bill
         if bill <= 0:
             return Decimal(0)
         ratio = min(self.paid_amount / bill, Decimal(1))
@@ -1043,13 +1066,44 @@ class Referral(models.Model):
         Supplier.register(self.branch, expense.supplier_name, expense.supplier_phone)
         return expense
 
+    def clawback_overpaid(self):
+        """Money that un-matured — a nulled or corrected payment, an early
+        checkout's reprice — leaves the referrer overpaid: the newest paid
+        payouts shrink to what the remaining money still earns and a fully
+        clawed one drops off. Returns (what had been paid out, what clawed
+        back)."""
+        # A caller mid-flow can hold a stale prefetch — recompute on a fresh read.
+        self.booking = Booking.objects.get(pk=self.booking_id)
+        payouts = list(
+            Expense.objects.select_for_update().filter(
+                referral=self, payment_status=Expense.PaymentStatus.PAID,
+            ).order_by("-created_at", "-pk")
+        )
+        paid_out = sum((p.amount for p in payouts), Decimal(0))
+        overpaid = paid_out - self.matured_commission
+        reverted = Decimal(0)
+        for payout in payouts:
+            if overpaid <= 0:
+                break
+            claw = min(payout.amount, overpaid)
+            payout.amount -= claw
+            overpaid -= claw
+            reverted += claw
+            if payout.amount <= 0:
+                payout.delete()
+            else:
+                payout.save(update_fields=["amount", "updated_at"])
+        return paid_out, reverted
+
     def auto_settle(self, created_by=None):
         """Pay out whatever commission the client's payments have matured and is
         still owed — runs after a payment lands on the booking, so a voucher left
-        unpaid at check-in settles itself as the client clears the balance. Skips
-        silently when the referral isn't auto-pay, is void, has nothing owing, or
-        the till is closed (the balance stays payable on the Commissions page)."""
-        if not self.auto_payout or self.maturity == self.Maturity.VOID:
+        unpaid at check-in settles itself as the client clears the balance. Only
+        a stay in house charges commission — nothing settles before check-in or
+        after checkout. Skips silently when the referral isn't auto-pay, has
+        nothing owing, or the till is closed (the balance stays payable on the
+        Commissions page)."""
+        if not self.auto_payout or self.booking.status != Booking.Status.OCCUPIED:
             return None
         # Maturity reads the booking's payments — a caller mid-flow can hold a
         # stale prefetch, so recompute on a fresh read for the just-landed
@@ -1197,6 +1251,55 @@ class ClientClearRequest(models.Model):
 
     def __str__(self):
         return f"{self.guest_name} · {self.branch.name} ({self.get_status_display()})"
+
+
+class CreditTransfer(models.Model):
+    """A checkout's held advance offered to another client — the giver's stay
+    stays in house while the offer waits: accepting finishes their checkout
+    and keys the advance voucher on the receiver's rollup; declining (or the
+    desk withdrawing it) leaves everyone alone — the giver keeps their money
+    and their stay."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        ACCEPTED = "accepted", "Accepted"
+        DECLINED = "declined", "Declined"
+        CANCELLED = "cancelled", "Cancelled"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="credit_transfers")
+    # The stay that checks out on acceptance.
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="credit_transfers")
+    from_key = models.CharField("giver's client rollup key", max_length=180, db_index=True)
+    from_name = models.CharField(max_length=120)
+    to_key = models.CharField("receiver's client rollup key", max_length=180, db_index=True)
+    to_name = models.CharField(max_length=120)
+    to_phone = models.CharField(max_length=20, blank=True)
+    # The advance offered — snapshotted at request; acceptance moves whatever
+    # the stay still holds, up to this.
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="credit_transfers",
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="credit_transfer_decisions",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["booking"], condition=models.Q(status="pending"),
+                name="one_pending_credit_transfer",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.from_name} → {self.to_name} · {self.amount} ({self.get_status_display()})"
 
 
 def package_image_path(instance, filename):

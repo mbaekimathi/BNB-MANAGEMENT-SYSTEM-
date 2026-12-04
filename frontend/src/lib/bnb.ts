@@ -435,6 +435,9 @@ export interface Booking {
   balance: string
   /** When the guest really left — set at checkout; blank while the stay is live. */
   actual_end: string | null
+  /** The booked check-out an early departure repriced away — the span a
+   *  re-check-in restores. Blank until the stay checks out early. */
+  pre_checkout_end: string | null
   /** Bill accrued to date — each elapsed night earns its rate, capped at the
    *  booked span: a night past checkout only bills once the stay is extended;
    *  equals `bill` once the stay ends. */
@@ -468,6 +471,11 @@ export interface Voucher {
   code: string
   kind: 'advance' | 'credit'
   kind_label: string
+  /** The clients-rollup key the credit sits on — differs from the issuing
+   *  booking's client when the advance was transferred at checkout. */
+  key: string
+  /** Who the credit belongs to — the transfer target on a moved advance. */
+  guest_name: string
   amount: string
   redeemed_at: string | null
   /** The stay the credit was spent on — null while it's still held. */
@@ -568,12 +576,15 @@ export interface CancelRequest {
 /** What happens to advance held when a guest checks out before their booked
  *  end — 'refund' hands it back through `method` (needs an open till);
  *  'keep' holds it as client credit — an advance voucher on their rollup key
- *  they redeem at a future check-in. Either way the stay reprices to the
- *  nights slept. */
+ *  they redeem at a future check-in; 'transfer' recharges it onto another
+ *  client's account instead — `transfer` carries their rollup key.
+ *  Either way the stay reprices to the nights slept. */
 export interface CheckoutRequest {
-  settle?: 'keep' | 'refund'
+  settle?: 'keep' | 'refund' | 'transfer'
   method?: PaymentMethod
   reference?: string
+  /** `transfer` only — the rollup key of the client the advance moves to. */
+  transfer?: string
 }
 
 /** Keeping a guest in house past checkout — `credit` stretches the stay to
@@ -851,7 +862,6 @@ export interface BookingRegister {
   guest_id_number?: string
   guest_nationality?: string
   guest_notes?: string
-  companions?: (Omit<BookingGuest, 'id' | 'id_type_label' | 'room_name' | 'rate'> & { rate?: number | null })[]
   payments?: BookingPaymentRegister[]
   /** Extra packages picked per guest — same party-position key as payments. */
   packages?: BookingPackageRegister[]
@@ -1071,8 +1081,9 @@ export interface BookingQuery {
   activity_to?: string
   /** Company roles only — scope the list to one branch. */
   branch?: number
-  /** 'all' — branch managers only — reads every branch's bookings; the guest
-   *  history portal uses it for a client's chain-wide stay history. */
+  /** 'all' — branch managers and receptionists — reads every branch's
+   *  bookings; the guest history portal uses it for a client's chain-wide stay
+   *  history, the availability board for chain-wide room states. */
   scope?: 'all'
   /** Newest N rows — the server caps this at 500. */
   limit?: number
@@ -1192,6 +1203,38 @@ export interface ClientProfileResult {
   key: string
   suspended: boolean
   reason: string
+}
+
+/** A checkout's held advance offered to another client — pending until they
+ *  accept (the giver's checkout runs and the voucher keys on the receiver),
+ *  decline (nothing moves), or the desk withdraws it. */
+export interface CreditTransfer {
+  id: number
+  branch: number
+  branch_name: string
+  /** The stay that checks out on acceptance. */
+  booking: number
+  room_name: string | null
+  from_key: string
+  from_name: string
+  to_key: string
+  to_name: string
+  to_phone: string
+  /** The advance offered — acceptance moves what's still held, up to this. */
+  amount: string
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled'
+  requested_by: number | null
+  requested_by_name: string | null
+  decided_by_name: string | null
+  decided_at: string | null
+  created_at: string
+}
+
+export interface TransferAcceptResult {
+  request: CreditTransfer
+  /** The advance that actually moved — the held remainder, capped at the offer. */
+  moved: string
+  booking_status: BookingStatus
 }
 
 export interface ClientRollup {
@@ -1744,8 +1787,9 @@ export const bnb = {
   syncMyBranchSheet: (branch?: number) =>
     api.post<SheetSyncStatus>('/bnb/my-branch/sheet-sync/', {}, { params: branch ? { branch } : {} }).then((r) => r.data),
 
-  /** `branch` scopes the list — company roles only. */
-  rooms: share((params: { branch?: number } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data)),
+  /** `branch` scopes the list — company roles only; `scope: 'all'` reads every
+   *  branch — managers and receptionists (the availability board). */
+  rooms: share((params: { branch?: number; scope?: 'all' } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data)),
   /** `photos` upload in order — the first file becomes the room's main image. */
   registerRoom: (data: RoomRegister, photos: File[]) => {
     const form = new FormData()
@@ -1824,6 +1868,19 @@ export const bnb = {
   /** The manager's (or admin's) decision on a clear request — approving runs the wipe. */
   decideClearRequest: (id: number, decision: 'approve' | 'decline') =>
     api.post<{ request: ClientClearRequest; deleted: number }>(`/bnb/client-clear-requests/${id}/${decision}/`).then((r) => r.data),
+  /** Advance-credit offers — `to`/`from` filter by client rollup key. */
+  creditTransfers: share((params: { status?: string; to?: string; from?: string } = {}) =>
+    api.get<CreditTransfer[]>('/bnb/credit-transfers/', { params }).then((r) => r.data),
+  ),
+  /** The receiver takes the advance — the giver's deferred checkout runs. */
+  acceptTransfer: (id: number) =>
+    api.post<TransferAcceptResult>(`/bnb/credit-transfers/${id}/accept/`).then((r) => r.data),
+  /** The receiver refuses — the giver keeps their stay and their money. */
+  declineTransfer: (id: number) =>
+    api.post<CreditTransfer>(`/bnb/credit-transfers/${id}/decline/`).then((r) => r.data),
+  /** The desk pulls back a waiting offer. */
+  cancelTransfer: (id: number) =>
+    api.post<CreditTransfer>(`/bnb/credit-transfers/${id}/cancel/`).then((r) => r.data),
   registerBooking: (data: BookingRegister) => api.post<Booking>('/bnb/bookings/', data).then((r) => r.data),
   /** Edit a booking's own fields — the agreed `rate` rebuilds its bill. */
   updateBooking: (id: number, data: BookingEdit) =>
@@ -1838,6 +1895,11 @@ export const bnb = {
    *  Either way the stay reprices to the nights slept. */
   checkoutBooking: (id: number, data?: CheckoutRequest) =>
     api.post<Booking>(`/bnb/bookings/${id}/checkout/`, data ?? {}).then((r) => r.data),
+  /** Undo a mistaken checkout — the stay reopens on its original span. Only
+   *  the room's last client can return: once the room is reallocated the
+   *  server refuses, and the desk sees the button locked before that. */
+  recheckinBooking: (id: number) =>
+    api.post<Booking>(`/bnb/bookings/${id}/recheckin/`).then((r) => r.data),
   /** A client's outstanding house-held credit — by rollup key, so a check-in
    *  can look it up before the client's booking exists. */
   clientCredit: (key: string) =>

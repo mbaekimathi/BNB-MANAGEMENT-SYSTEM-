@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, BedDouble, BellOff, BellRing, CheckCheck, Clock, LogOut, Phone } from 'lucide-react'
+import { AlarmClock, ArrowLeftRight, ArrowUpRight, BedDouble, BellOff, BellRing, CheckCheck, Clock, LogOut, Phone } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, Flash, LinkButton, PageHeader, Panel, Pill } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type PaymentMethod } from '../lib/bnb'
+import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type CreditTransfer, type PaymentMethod } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import { departCountdown, fmtTime, markAllNoticesRead, sameDay, useDeskNotices, type DeskNotice } from '../lib/notifications'
 import { clientPath } from '../lib/roles'
@@ -157,14 +157,19 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
 export default function NotificationsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const { notices } = useDeskNotices()
   const bookings = useApi(() => bnb.bookings({ status: 'occupied' }))
+  /** Advance-credit offers waiting on the receiver — accepting runs the
+   *  giver's parked checkout; declining leaves them in house. */
+  const transfers = useApi(() => bnb.creditTransfers({ status: 'pending' }))
   const now = useNow(30_000).getTime()
   const [busy, setBusy] = useState(0)
+  const [tBusy, setTBusy] = useState(0)
   const [flash, setFlash] = useState({ text: '', bad: false })
 
   // Keep live status fresh — a check-out done elsewhere flips the row to resolved.
   useEffect(() => {
     const t = setInterval(bookings.reload, 60_000)
-    return () => clearInterval(t)
+    const u = setInterval(transfers.reload, 30_000)
+    return () => { clearInterval(t); clearInterval(u) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   /** Keys unread when the page opened — they keep a "New" tag so the
@@ -210,6 +215,32 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
     }
   }
 
+  /** The receiver's decision on an offered advance — accepting finishes the
+   *  giver's checkout and lands the credit on the receiver's account. */
+  async function decideTransfer(x: CreditTransfer, accept: boolean) {
+    setTBusy(x.id)
+    setFlash({ text: '', bad: false })
+    try {
+      if (accept) {
+        const r = await bnb.acceptTransfer(x.id)
+        setFlash({
+          text: `${x.from_name} checked out — ${formatMoney(r.moved)} moved onto ${x.to_name}'s account.`,
+          bad: false,
+        })
+        bookings.reload()
+      } else {
+        await bnb.declineTransfer(x.id)
+        setFlash({ text: `Declined — ${x.from_name} keeps their ${formatMoney(x.amount)} and stays in house.`, bad: false })
+      }
+      transfers.reload()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+      transfers.reload()
+    } finally {
+      setTBusy(0)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -220,6 +251,54 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
       />
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
+
+      {(transfers.data ?? []).length > 0 && (
+        <Panel
+          t={t}
+          title="Advance transfers"
+          actions={<Pill tone="amber">{(transfers.data ?? []).length} waiting</Pill>}
+        >
+          <ul className="space-y-1.5">
+            <AnimatePresence initial={false}>
+              {(transfers.data ?? []).map((x) => (
+                <motion.li
+                  key={x.id}
+                  layout
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, x: -12 }}
+                  transition={{ duration: 0.25 }}
+                  className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 ${t.radius} ${t.chip}`}
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-violet-500/12 text-violet-600 dark:text-violet-300">
+                    <ArrowLeftRight className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1 basis-48">
+                    <p className="truncate text-sm font-semibold">
+                      {x.from_name} <span className={t.muted}>→</span> {x.to_name}
+                    </p>
+                    <p className={`truncate text-[11px] ${t.muted}`}>
+                      <b className="font-semibold text-violet-600 dark:text-violet-400">{formatMoney(x.amount)}</b> offered
+                      {x.room_name ? ` from ${x.room_name}` : ''} — accepting checks {x.from_name} out
+                    </p>
+                  </div>
+                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                    <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={tBusy !== 0} onClick={() => void decideTransfer(x, false)}>
+                      Decline
+                    </Button>
+                    <Button t={t} className="h-8 px-2.5" busy={tBusy === x.id} onClick={() => void decideTransfer(x, true)}>
+                      <CheckCheck className="size-3.5" /> Accept
+                    </Button>
+                    <LinkButton t={t} to={`${clientPath(me.role)}/${encodeURIComponent(x.to_key)}`} className="h-8 px-2.5" title={`Open ${x.to_name}'s portal`}>
+                      <ArrowUpRight className="size-3.5" /> Portal
+                    </LinkButton>
+                  </span>
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+        </Panel>
+      )}
 
       <Panel
         t={t}

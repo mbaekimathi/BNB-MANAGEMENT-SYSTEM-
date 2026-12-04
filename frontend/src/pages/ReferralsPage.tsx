@@ -301,7 +301,7 @@ function ReferralRow({ t, me, r, i, busy, highlight, onRedeem, onEdit }: { t: Wo
         </div>
         {r.maturity !== 'matured' && !r.redeemed_at && (
           <p className={`mt-1.5 text-right text-[10px] ${t.muted}`}>
-            {r.maturity === 'void' ? 'Booking cancelled — no voucher' : 'Redeems once the client pays in full'}
+            {r.maturity === 'void' ? 'Booking cancelled — no voucher' : 'Redeems once the client pays the room bill in full'}
           </p>
         )}
       </td>

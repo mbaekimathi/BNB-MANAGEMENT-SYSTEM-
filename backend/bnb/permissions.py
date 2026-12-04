@@ -11,6 +11,10 @@ BRANCH_ROLES = {
     User.Role.BRANCH_HOUSEKEEPING,
 }
 
+# Desk roles allowed a chain-wide read (`scope=all`) on list endpoints — the
+# receptionist's availability board lists every branch's rooms.
+CHAIN_VIEW_ROLES = {User.Role.BRANCH_MANAGER, User.Role.BRANCH_RECEPTIONIST}
+
 ROOM_VIEW_ROLES = BNB_ROLES | BRANCH_ROLES
 ROOM_EDIT_ROLES = BNB_ROLES | {User.Role.BRANCH_MANAGER}
 BOOKING_VIEW_ROLES = BNB_ROLES | BRANCH_ROLES

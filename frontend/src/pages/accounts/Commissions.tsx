@@ -139,7 +139,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
         )}
         {rows.length > 0 && (
           <p className={`mt-3 text-[11px] ${t.muted}`}>
-            Commission matures as the client pays — paying for one day matures one day's commission. Pay the referrer from here; each payout is recorded as an expense on the open till.
+            Commission matures as the client pays for the room while they're in house — paying for one day matures one day's commission — and stops earning at checkout. Pay the referrer from here; each payout is recorded as an expense on the open till.
           </p>
         )}
       </Panel>

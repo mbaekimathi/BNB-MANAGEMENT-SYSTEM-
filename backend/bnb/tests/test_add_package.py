@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bnb.models import Booking, BookingPackage, BookingPayment, ExtraPackage, TillSession
+from bnb.models import Booking, BookingGuest, BookingPackage, BookingPayment, ExtraPackage, TillSession
 
 from .test_change_room import make, make_branch, make_room
 
@@ -72,15 +72,10 @@ class AddPackageTests(APITestCase):
         self.assertEqual(BookingPayment.objects.get(booking=b).reference, "Airport pickup")
 
     def test_guest_position_targets_companion(self):
-        r = self.client.post("/api/bnb/bookings/", {
-            "room": self.room.id, "guest_name": "Main Guest", "guest_phone": "0712345678",
-            "guests": 2, "kind": "stay",
-            "companions": [{"name": "Plus One", "phone": "0722000000"}],
-            "start": (timezone.now() - timedelta(hours=1)).isoformat(),
-            "end": (timezone.now() + timedelta(days=3)).isoformat(),
-        }, format="json")
-        self.assertEqual(r.status_code, 201, r.content)
-        b = Booking.objects.get(pk=r.json()["id"])
+        b = self.book()
+        # Companion rows predate single-guest registration — seed one directly
+        # so the party-position key still resolves on legacy bookings.
+        BookingGuest.objects.create(booking=b, name="Plus One", phone="0722000000")
         r = self.add(b, guest=1, method="cash")
         self.assertEqual(r.status_code, 200, r.content)
         row = BookingPackage.objects.get(booking=b)

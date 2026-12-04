@@ -20,8 +20,8 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
-from .permissions import BNB_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, CreditTransfer, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .permissions import BNB_ROLES, CHAIN_VIEW_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
 from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, PaymentVoidSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillClockOutSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
 
 MAX_LIST_LIMIT = 500
@@ -210,7 +210,9 @@ class BranchSheetSyncView(APIView):
 
 
 class RoomViewSet(viewsets.ModelViewSet):
-    """Rooms are scoped to the caller's branch; Admin/IT Support see every room."""
+    """Rooms are scoped to the caller's branch; Admin/IT Support see every room.
+    Desk roles (manager/receptionist) can list every branch's with `?scope=all`
+    — the availability board — while every write stays branch-scoped."""
 
     permission_classes = [CanManageRooms]
     serializer_class = RoomSerializer
@@ -223,6 +225,10 @@ class RoomViewSet(viewsets.ModelViewSet):
         if user.role in BNB_ROLES:
             if branch := self.request.query_params.get("branch"):
                 qs = qs.filter(branch_id=branch)
+            return qs
+        if self.action == "list" and self.request.query_params.get("scope") == "all" and user.role in CHAIN_VIEW_ROLES:
+            # The availability board shows rooms across every branch — list-only,
+            # so every write action stays scoped to the caller's own branch.
             return qs
         return qs.filter(branch=user.branch)
 
@@ -344,6 +350,38 @@ class PackageViewSet(viewsets.ModelViewSet):
         serializer.save()
 
 
+def _finish_checkout(booking, now, voucher_to=None):
+    """Close an occupied stay — an early departure reprices `end` to the
+    nights slept (the booked span parks on `pre_checkout_end` for a
+    re-check-in to restore), the real leaving time stamps, and the stay
+    flags 'credit' when money is still owed. `voucher_to` — (client key,
+    name, phone, amount) — parks the held advance as an 'advance' voucher
+    on that rollup key."""
+    booking.pre_checkout_end = booking.end
+    if booking.start < now < booking.end and booking.kind != Booking.Kind.DAY_REST:
+        booking.end = now
+    booking.actual_end = now
+    earned, settled = booking.earned_total, booking.earned_paid
+    owing = max(earned - settled, Decimal(0))
+    booking.status = Booking.Status.CREDIT if owing > 0 else Booking.Status.COMPLETED
+    booking.save(update_fields=["status", "end", "actual_end", "pre_checkout_end", "updated_at"])
+    if voucher_to:
+        Voucher.objects.create(
+            branch=booking.branch,
+            booking=booking,
+            kind=Voucher.Kind.ADVANCE,
+            key=voucher_to[0],
+            amount=voucher_to[3],
+            guest_name=voucher_to[1],
+            guest_phone=voucher_to[2],
+        )
+    # The stay stops earning commission at checkout — an early-departure
+    # reprice shrinks the voucher, so payouts already made claw back to it.
+    referral = getattr(booking, "referral", None)
+    if referral is not None:
+        referral.clawback_overpaid()
+
+
 class BookingViewSet(
     mixins.ListModelMixin,
     mixins.CreateModelMixin,
@@ -369,9 +407,10 @@ class BookingViewSet(
         if user.role in BNB_ROLES:
             if branch := params.get("branch"):
                 qs = qs.filter(branch_id=branch)
-        elif self.action == "list" and params.get("scope") == "all" and user.role == User.Role.BRANCH_MANAGER:
-            # The guest-history client portal reads a client's chain-wide stay
-            # history — list-only, so every write action stays branch-scoped.
+        elif self.action == "list" and params.get("scope") == "all" and user.role in CHAIN_VIEW_ROLES:
+            # Chain-wide reads for the desk — the guest-history client portal and
+            # the availability board — list-only, so every write action stays
+            # branch-scoped.
             pass
         else:
             qs = qs.filter(branch=user.branch)
@@ -575,7 +614,10 @@ class BookingViewSet(
         advance held: `settle` decides what happens to it — 'refund' hands it
         back through a channel (the till must be open); the default 'keep'
         holds it as client credit — an 'advance' voucher on their rollup key
-        they redeem on a future check-in. Either way the stay reprices to the
+        they redeem on a future check-in; 'transfer' instead offers the held
+        advance to another client — the stay stays in house until they accept
+        (the checkout then lands the voucher on their key) or decline (the
+        giver keeps their stay and their money). Otherwise the stay reprices to the
         nights slept. A guest still owing for the nights they
         slept checks out `credit` instead of `completed`, so clients who left
         with a balance are easy to tell apart; a later payment settles it
@@ -594,6 +636,57 @@ class BookingViewSet(
             earned, settled = booking.earned_total, booking.earned_paid
             held = max(settled - earned, Decimal(0))
             settle = vd.get("settle") or "keep"
+            if held > 0 and settle == "transfer":
+                # Offer the advance to another client — nothing moves yet: the
+                # stay stays in house until the receiver accepts, and a decline
+                # leaves the giver in house with their money untouched.
+                key = (vd.get("transfer") or "").strip()
+                own = _client_key_of(
+                    booking.guest_name, booking.guest_phone,
+                    booking.guest_email, booking.guest_id_number)
+                if not key:
+                    raise serializers.ValidationError(
+                        {"transfer": "Pick the client the advance moves to."}
+                    )
+                if key == own:
+                    raise serializers.ValidationError(
+                        {"transfer": "That's the same guest — keep the advance on their own account."}
+                    )
+                target = (
+                    Booking.objects.filter(client_key=key)
+                    .order_by("-created_at")
+                    .values("guest_name", "guest_phone")
+                    .first()
+                )
+                if not target:
+                    raise serializers.ValidationError(
+                        {"transfer": "That client isn't on the register yet — their first booking creates them."}
+                    )
+                if booking.credit_transfers.filter(status=CreditTransfer.Status.PENDING).exists():
+                    raise serializers.ValidationError(
+                        {"transfer": "A transfer is already waiting on this stay — withdraw it first to send a new one."}
+                    )
+                CreditTransfer.objects.create(
+                    branch=booking.branch,
+                    booking=booking,
+                    from_key=own,
+                    from_name=booking.guest_name,
+                    to_key=key,
+                    to_name=target["guest_name"],
+                    to_phone=target["guest_phone"] or "",
+                    amount=held,
+                    requested_by=request.user,
+                )
+                _clear_prefetch(booking)
+                return Response(self.get_serializer(booking).data)
+            # The client key/name/phone the kept advance lands on.
+            voucher_to = None
+            if held > 0 and settle == "keep":
+                voucher_to = (
+                    _client_key_of(
+                        booking.guest_name, booking.guest_phone,
+                        booking.guest_email, booking.guest_id_number),
+                    booking.guest_name, booking.guest_phone, held)
             refund = held > 0 and settle == "refund"
             if refund:
                 method = vd.get("method")
@@ -609,29 +702,75 @@ class BookingViewSet(
                     reference=(vd.get("reference") or "").strip() or (
                         "Early checkout refund" if now < booking.end else "Checkout refund"),
                 )
-            # Leaving early — the stay reprices to the nights actually slept.
-            if booking.start < now < booking.end and booking.kind != Booking.Kind.DAY_REST:
-                booking.end = now
-            booking.actual_end = now
-            owing = max(earned - settled, Decimal(0))
-            booking.status = Booking.Status.CREDIT if owing > 0 else Booking.Status.COMPLETED
-            booking.save(update_fields=["status", "end", "actual_end", "updated_at"])
-            if settle == "keep" and held > 0:
-                # The house holds the advance as the client's credit — keyed
-                # like the clients rollup so their next check-in finds it.
-                Voucher.objects.create(
-                    branch=booking.branch,
-                    booking=booking,
-                    kind=Voucher.Kind.ADVANCE,
-                    key=_client_key_of(
-                        booking.guest_name, booking.guest_phone,
-                        booking.guest_email, booking.guest_id_number),
-                    amount=held,
-                    guest_name=booking.guest_name,
-                    guest_phone=booking.guest_phone,
-                )
+            # Leaving early — the stay reprices to the nights actually slept;
+            # 'keep' parks the held advance on the client's own rollup key.
+            _finish_checkout(booking, now, voucher_to)
         _clear_prefetch(booking)
         return Response(self.get_serializer(booking).data)
+
+    @action(detail=True, methods=["post"])
+    def recheckin(self, request, pk=None):
+        """A mistaken checkout undone — the guest is back in house. The stay
+        flips occupied again on its original span (an early departure had
+        repriced `end` to the door; `pre_checkout_end` kept the booked one)
+        and the 'advance' voucher the checkout parked as client credit goes —
+        the money it stood for never left the booking's payments, so it
+        matures into the resumed nights instead of double-counting. Only the
+        room's last client returns: a stay that ran on the room after the
+        checkout, or a live booking holding it over the restored span, locks
+        the undo."""
+        with transaction.atomic():
+            booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
+            self.check_object_permissions(request, booking)
+            if booking.status not in (Booking.Status.COMPLETED, Booking.Status.CREDIT):
+                raise serializers.ValidationError(
+                    {"detail": f"This booking is {booking.get_status_display().lower()} — only a checked-out stay checks back in."}
+                )
+            if booking.room_id is None:
+                raise serializers.ValidationError({"detail": "This stay has no room to return to."})
+            now = timezone.now()
+            co = booking.actual_end or booking.end
+            end = booking.pre_checkout_end or booking.end
+            _lock_rooms({booking.room_id})
+            other = (
+                Booking.objects.filter(room_id=booking.room_id)
+                .exclude(pk=booking.pk)
+                .exclude(status=Booking.Status.CANCELLED)
+                .filter(
+                    # Someone is in house, a reservation holds the room now or
+                    # over the restored span, or a stay ran on it after this
+                    # checkout — the room moved on and the undo locks.
+                    Q(status=Booking.Status.OCCUPIED)
+                    | Q(status=Booking.Status.RESERVED, start__lt=max(end, now), end__gt=now)
+                    | Q(actual_end__gt=co)
+                )
+                .select_related("room")
+                .first()
+            )
+            if other:
+                raise serializers.ValidationError(
+                    {"detail": f"{booking.room.name} is {other.status} to {other.guest_name} — the room was reallocated after this checkout."}
+                )
+            vouchers = list(booking.vouchers.filter(kind=Voucher.Kind.ADVANCE))
+            if any(v.redeemed_at for v in vouchers):
+                raise serializers.ValidationError(
+                    {"detail": "The advance this checkout issued was already redeemed on another stay — settle it there first."}
+                )
+            Voucher.objects.filter(pk__in=[v.pk for v in vouchers]).delete()
+            booking.status = Booking.Status.OCCUPIED
+            booking.end = end
+            booking.actual_end = None
+            booking.pre_checkout_end = None
+            booking.save(update_fields=["status", "end", "actual_end", "pre_checkout_end", "updated_at"])
+            # Back in house, the stay earns commission again — whatever the
+            # client's payments mature now settles out on its own.
+            referral = getattr(booking, "referral", None)
+            payout = referral.auto_settle(created_by=request.user) if referral else None
+        _clear_prefetch(booking)
+        data = self.get_serializer(booking).data
+        if payout:
+            data["applied"] = {"commission_paid": str(payout.amount)}
+        return Response(data)
 
     @action(detail=True, methods=["post"])
     def proceed(self, request, pk=None):
@@ -725,6 +864,10 @@ class BookingViewSet(
                         booking.guest_email, booking.guest_id_number),
                     amount=paid, guest_name=booking.guest_name, guest_phone=booking.guest_phone,
                 )
+            # An advance offer parked on this stay dies with it.
+            CreditTransfer.objects.filter(
+                booking=booking, status=CreditTransfer.Status.PENDING
+            ).update(status=CreditTransfer.Status.CANCELLED, decided_at=timezone.now())
             booking.status = Booking.Status.CANCELLED
             booking.save(update_fields=["status", "updated_at"])
         _clear_prefetch(booking)
@@ -1194,14 +1337,32 @@ class BookingViewSet(
             # created_at is auto_now_add — it only stamps on INSERT, so the
             # corrected value persists through a normal save().
             payment.save()
+            # An amount correction moves the money the referral's commission
+            # matured off — a raise pays the newly matured share out while the
+            # stay is in house, a cut claws the overpaid payouts back.
+            payout = None
+            commission_reverted = Decimal(0)
+            if "amount" in changes:
+                referral = getattr(booking, "referral", None)
+                if referral is not None:
+                    paid_out, commission_reverted = referral.clawback_overpaid()
+                    if commission_reverted:
+                        changes["referral_paid_out"] = [str(paid_out), str(paid_out - commission_reverted)]
+                    else:
+                        payout = referral.auto_settle(created_by=request.user)
             BookingPaymentCorrection.objects.create(
                 payment=payment, changes=changes,
                 reason=vd["reason"], corrected_by=request.user,
             )
         _clear_prefetch(booking)
-        return Response({"booking": self.get_serializer(booking).data, "applied": {
+        applied = {
             "payment": payment.pk, "changes": changes, "reason": vd["reason"],
-        }})
+        }
+        if payout:
+            applied["commission_paid"] = str(payout.amount)
+        if commission_reverted:
+            applied["commission_reverted"] = str(commission_reverted)
+        return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=True, methods=["post"], url_path="void-payment")
     def void_payment(self, request, pk=None):
@@ -1284,25 +1445,7 @@ class BookingViewSet(
             referral = getattr(booking, "referral", None)
             commission_reverted = Decimal(0)
             if referral is not None:
-                referral.booking = Booking.objects.get(pk=booking.pk)
-                payouts = list(
-                    Expense.objects.select_for_update().filter(
-                        referral=referral, payment_status=Expense.PaymentStatus.PAID,
-                    ).order_by("-created_at", "-pk")
-                )
-                paid_out = sum((p.amount for p in payouts), Decimal(0))
-                overpaid = paid_out - referral.matured_commission
-                for payout in payouts:
-                    if overpaid <= 0:
-                        break
-                    claw = min(payout.amount, overpaid)
-                    payout.amount -= claw
-                    overpaid -= claw
-                    commission_reverted += claw
-                    if payout.amount <= 0:
-                        payout.delete()
-                    else:
-                        payout.save(update_fields=["amount", "updated_at"])
+                paid_out, commission_reverted = referral.clawback_overpaid()
                 if commission_reverted:
                     changes["referral_paid_out"] = [str(paid_out), str(paid_out - commission_reverted)]
             BookingPaymentCorrection.objects.create(
@@ -1414,12 +1557,19 @@ class BookingViewSet(
                 if bill - paid <= 0:
                     booking.status = Booking.Status.COMPLETED
                     booking.save(update_fields=["status", "updated_at"])
+            # Credit settling the room bill matures the referral's commission
+            # like any other payment while the stay is in house.
+            referral = getattr(booking, "referral", None)
+            payout = referral.auto_settle(created_by=request.user) if referral else None
         _clear_prefetch(booking)
-        return Response({"booking": self.get_serializer(booking).data, "applied": {
+        applied = {
             "amount": str(total), "method": "voucher",
             "vouchers": [v.code or f"#{v.id}" for v in vouchers],
             "receipt": payment.receipt_number,
-        }})
+        }
+        if payout:
+            applied["commission_paid"] = str(payout.amount)
+        return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=True, methods=["post"], url_path="add-package")
     def add_package(self, request, pk=None):
@@ -1946,6 +2096,125 @@ class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     @action(detail=True, methods=["post"])
     def decline(self, request, pk=None):
         return self._decide(request, pk, approve=False)
+
+
+def _transfer_dict(r):
+    """One advance-credit transfer — who offered, who's asked to take it, the
+    stay it settles, and the decision."""
+    return {
+        "id": r.id,
+        "branch": r.branch_id,
+        "branch_name": r.branch.name,
+        "booking": r.booking_id,
+        "room_name": r.booking.room.name if r.booking.room_id else None,
+        "from_key": r.from_key,
+        "from_name": r.from_name,
+        "to_key": r.to_key,
+        "to_name": r.to_name,
+        "to_phone": r.to_phone,
+        "amount": str(r.amount),
+        "status": r.status,
+        "requested_by": r.requested_by_id,
+        "requested_by_name": r.requested_by.get_full_name() if r.requested_by_id else None,
+        "decided_by_name": r.decided_by.get_full_name() if r.decided_by_id else None,
+        "decided_at": r.decided_at,
+        "created_at": r.created_at,
+    }
+
+
+class CreditTransferViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    """Advance-credit offers between clients — a checkout's held advance
+    parked as a pending transfer until the receiver decides. Accepting runs
+    the giver's deferred checkout and keys the advance voucher on the
+    receiver's rollup; declining leaves the giver in house with their money,
+    and the desk can withdraw a waiting offer. `?to=`/`?from=` filter by
+    client rollup key, `?status=` by state."""
+
+    permission_classes = [CanManageBookings]
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        qs = CreditTransfer.objects.select_related(
+            "branch", "booking__room", "requested_by", "decided_by")
+        user = self.request.user
+        if user.role not in BNB_ROLES:
+            qs = qs.filter(branch=user.branch)
+        if s := self.request.query_params.get("status"):
+            qs = qs.filter(status=s)
+        if k := self.request.query_params.get("to"):
+            qs = qs.filter(to_key=k)
+        if k := self.request.query_params.get("from"):
+            qs = qs.filter(from_key=k)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        return Response([_transfer_dict(r) for r in self.get_queryset()[:200]])
+
+    def _decide(self, request, pk, status_):
+        """Decline or withdraw a waiting offer — the stay keeps running."""
+        with transaction.atomic():
+            req = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            if req.status != CreditTransfer.Status.PENDING:
+                raise serializers.ValidationError({"detail": f"This transfer is already {req.status}."})
+            req.status = status_
+            req.decided_by = request.user
+            req.decided_at = timezone.now()
+            req.save(update_fields=["status", "decided_by", "decided_at"])
+        return Response(_transfer_dict(req))
+
+    def _dead_offer(self, req, request, now, detail):
+        """The offer can't run — the stay moved on or there's nothing left to
+        move — so it cancels itself on the way out."""
+        req.status = CreditTransfer.Status.CANCELLED
+        req.decided_by = request.user
+        req.decided_at = now
+        req.save(update_fields=["status", "decided_by", "decided_at"])
+        return Response({"detail": detail, "request": _transfer_dict(req)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["post"])
+    def accept(self, request, pk=None):
+        """The receiver takes the advance — the giver's deferred checkout runs
+        now: the stay reprices to the nights slept, closes, and the money it
+        still holds (up to the offered amount) lands as an advance voucher on
+        the receiver's rollup key."""
+        with transaction.atomic():
+            req = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            if req.status != CreditTransfer.Status.PENDING:
+                raise serializers.ValidationError({"detail": f"This transfer is already {req.status}."})
+            booking = Booking.objects.select_for_update().get(pk=req.booking_id)
+            now = timezone.now()
+            if booking.status != Booking.Status.OCCUPIED:
+                return self._dead_offer(
+                    req, request, now,
+                    f"The stay already {booking.get_status_display().lower()} — the offer is cancelled.")
+            earned, settled = booking.earned_total, booking.earned_paid
+            held = max(settled - earned, Decimal(0))
+            moved = min(req.amount, held)
+            if moved <= 0:
+                return self._dead_offer(
+                    req, request, now,
+                    "There's no advance left to move — the nights since ate it. The offer is cancelled.")
+            _finish_checkout(booking, now, (req.to_key, req.to_name, req.to_phone, moved))
+            req.status = CreditTransfer.Status.ACCEPTED
+            req.decided_by = request.user
+            req.decided_at = now
+            req.save(update_fields=["status", "decided_by", "decided_at"])
+        _clear_prefetch(booking)
+        return Response({
+            "request": _transfer_dict(req),
+            "moved": str(moved),
+            "booking_status": booking.status,
+        })
+
+    @action(detail=True, methods=["post"])
+    def decline(self, request, pk=None):
+        return self._decide(request, pk, CreditTransfer.Status.DECLINED)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """The desk pulls back a waiting offer — the giver's checkout can run
+        again however they settle it."""
+        return self._decide(request, pk, CreditTransfer.Status.CANCELLED)
 
 
 class ReferralViewSet(

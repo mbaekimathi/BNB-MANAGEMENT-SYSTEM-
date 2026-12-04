@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 
-from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, Expense, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPayment, Branch, BranchSettings, CreditTransfer, Expense, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 
 
 class BranchSettingsInline(admin.StackedInline):
@@ -108,6 +108,15 @@ class VoucherAdmin(admin.ModelAdmin):
     list_filter = ["branch", "redeemed_at"]
     search_fields = ["code", "guest_name", "guest_phone", "booking__guest_name", "branch__name"]
     readonly_fields = ["code", "created_at"]
+
+
+@admin.register(CreditTransfer)
+class CreditTransferAdmin(admin.ModelAdmin):
+    ordering = ["-created_at"]
+    list_display = ["from_name", "to_name", "amount", "booking", "branch", "status", "created_at", "decided_at"]
+    list_filter = ["status", "branch"]
+    search_fields = ["from_name", "to_name", "from_key", "to_key", "branch__name"]
+    readonly_fields = ["created_at", "decided_at"]
 
 
 class TicketItemInline(admin.TabularInline):

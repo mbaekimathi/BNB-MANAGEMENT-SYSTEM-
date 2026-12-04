@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
   CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, IdCard,
-  LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
+  Lock, LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
@@ -15,9 +15,9 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, enabledMethods, stayLength, useBranchProfile, validMethod,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, clientKey, enabledMethods, stayLength, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
-  type ClientRow, type ConvertStayResult, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
+  type ClientRow, type ConvertStayResult, type CreditTransfer, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
@@ -445,9 +445,35 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     () => bnb.bookings({ client: c.key, limit: 500, ...(system ? { scope: 'all' as const } : {}) }),
     [c.key, system],
   )
+  /** The branch's live bookings — the re-check-in undo locks once the room a
+   *  checked-out stay left is spoken for again. */
+  const houseStays = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
   /** A stay belonging to another branch — viewable, not actionable here. */
   const foreign = (b: Booking) => !!system && b.branch !== me.branch
   const pkgs = useApi(bnb.packages)
+  /** Advance-credit offers waiting on a decision — incoming asks this client
+   *  to take a checkout's held advance; outgoing waits on the receiver and
+   *  the desk can pull it back. */
+  const transfers = useApi(() => bnb.creditTransfers({ status: 'pending' }), [c.key])
+  useEffect(() => {
+    const id = setInterval(transfers.reload, 30_000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const incoming = useMemo(() => (transfers.data ?? []).filter((x) => x.to_key === c.key), [transfers.data, c.key])
+  const outgoing = useMemo(() => (transfers.data ?? []).filter((x) => x.from_key === c.key), [transfers.data, c.key])
+  /** The accept/decline popup — opens itself when an offer lands on this
+   *  client (each new offer pops once); the banner rows below keep showing
+   *  what's still waiting. */
+  const [transferPop, setTransferPop] = useState(false)
+  const popped = useRef<Set<number>>(new Set())
+  useEffect(() => {
+    const fresh = incoming.filter((x) => !popped.current.has(x.id))
+    if (fresh.length) {
+      fresh.forEach((x) => popped.current.add(x.id))
+      setTransferPop(true)
+    }
+  }, [incoming])
   const [busy, setBusy] = useState(0)
   /** The stay open in the full edit sheet — dates, billing, payments, packages, referral. */
   const [editingStay, setEditingStay] = useState<Booking | null>(null)
@@ -515,6 +541,9 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   const nightsLeft = current && current.kind !== 'day_rest'
     ? Math.max(0, Math.ceil((new Date(current.end).getTime() - Math.max(now, new Date(current.start).getTime())) / DAY))
     : 0
+  // The signed position as of today — what's owed on nights already slept,
+  // or the excess advance when paid money reaches nights past today.
+  const todayBal = current ? Number(current.due) - Number(current.held) : 0
 
   // Credit vouchers across all of the client's bookings — issued by room changes.
   const vouchers = useMemo(() =>
@@ -523,24 +552,32 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       .sort((a, b) => b.created_at.localeCompare(a.created_at)),
     [bookings])
 
-  async function doCheckout(b: Booking, req?: CheckoutRequest) {
+  async function doCheckout(b: Booking, req?: CheckoutRequest, movedTo?: string) {
     setBusy(b.id)
     setFlash({ text: '', bad: false })
     try {
       const next = await bnb.checkoutBooking(b.id, req)
       const held = Number(b.held)
-      const settle = held > 0
-        ? req?.settle === 'refund'
-          ? ` ${formatMoney(held)} held refunded.`
-          : ` The house holds ${formatMoney(held)} as advance credit on their account.`
-        : ''
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
-      setFlash({
-        text: next.status === 'credit'
-          ? `${b.guest_name} checked out of ${b.room_name} on credit — ${formatMoney(next.balance)} still due.`
-          : `${b.guest_name} checked out of ${b.room_name}.${settle}`,
-        bad: false,
-      })
+      if (req?.settle === 'transfer' && next.status === 'occupied') {
+        // The offer parks the checkout — the stay waits on the receiver.
+        setFlash({
+          text: `${formatMoney(held)} offered to ${movedTo ?? 'the other client'} — ${b.guest_name} stays in house until they accept.`,
+          bad: false,
+        })
+      } else {
+        const settle = held > 0
+          ? req?.settle === 'refund'
+            ? ` ${formatMoney(held)} held refunded.`
+            : ` The house holds ${formatMoney(held)} as advance credit on their account.`
+          : ''
+        setFlash({
+          text: next.status === 'credit'
+            ? `${b.guest_name} checked out of ${b.room_name} on credit — ${formatMoney(next.balance)} still due.`
+            : `${b.guest_name} checked out of ${b.room_name}.${settle}`,
+          bad: false,
+        })
+      }
       onChanged?.()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
@@ -571,6 +608,37 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   function checkout(b: Booking) {
     if (Number(b.due) > 0 || Number(b.held) > 0) setCheckingOut(b)
     else void doCheckout(b)
+  }
+
+  /** The room the stay left is spoken for again — a guest in house, or a
+   *  live booking over the span a re-check-in restores, locks the undo. A
+   *  later stay that already ran on the room doesn't show here; the server
+   *  still refuses it and the flash says why. */
+  const recheckinLocked = (b: Booking) => {
+    if (b.room == null) return false
+    const end = Math.max(new Date(b.pre_checkout_end ?? b.end).getTime(), now)
+    return (houseStays.data ?? []).some((x) =>
+      x.id !== b.id && x.room === b.room && (
+        x.status === 'occupied' ||
+        (new Date(x.start).getTime() < end && new Date(x.end).getTime() > now)
+      ))
+  }
+
+  /** Undo a mistaken checkout — the stay reopens occupied on its original
+   *  span; the server still refuses once the room has moved on. */
+  async function recheckin(b: Booking) {
+    setBusy(b.id)
+    setFlash({ text: '', bad: false })
+    try {
+      const next = await bnb.recheckinBooking(b.id)
+      setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
+      setFlash({ text: `${b.guest_name} is checked back into ${b.room_name}.`, bad: false })
+      onChanged?.()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+    } finally {
+      setBusy(0)
+    }
   }
 
   // A stay the client checked out of while still owing — live from the ledger
@@ -619,6 +687,51 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     }
   }
 
+  /** The receiver's decision on an offered advance — accepting runs the
+   *  giver's deferred checkout and lands the voucher on this account;
+   *  declining leaves the giver in house with their money. */
+  async function decideTransfer(x: CreditTransfer, accept: boolean) {
+    setBusy(x.id)
+    setFlash({ text: '', bad: false })
+    try {
+      if (accept) {
+        const r = await bnb.acceptTransfer(x.id)
+        setFlash({
+          text: `${formatMoney(r.moved)} moved onto ${c.name}'s account — ${x.from_name} checked out of ${x.room_name ?? 'their room'}${r.booking_status === 'credit' ? ' on credit' : ''}.`,
+          bad: false,
+        })
+      } else {
+        await bnb.declineTransfer(x.id)
+        setFlash({ text: `Declined — ${x.from_name}'s ${formatMoney(x.amount)} stays with them and their stay keeps running.`, bad: false })
+      }
+      transfers.reload()
+      onChanged?.()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+      transfers.reload()
+    } finally {
+      setBusy(0)
+    }
+  }
+
+  /** Pull back an offer still waiting — the giver's checkout can settle
+   *  however the desk likes afterwards. */
+  async function withdrawTransfer(x: CreditTransfer) {
+    setBusy(x.id)
+    setFlash({ text: '', bad: false })
+    try {
+      await bnb.cancelTransfer(x.id)
+      setFlash({ text: `Offer to ${x.to_name} withdrawn — ${x.from_name}'s checkout can settle otherwise.`, bad: false })
+      transfers.reload()
+      onChanged?.()
+    } catch (err) {
+      setFlash({ text: parseApiError(err).message, bad: true })
+      transfers.reload()
+    } finally {
+      setBusy(0)
+    }
+  }
+
   return (
     <>
       {(actionable.length > 0 || c.clear_pending) && (
@@ -636,6 +749,8 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onExtend={(b) => setPaying({ b, extend: true })}
             onRedeem={redeem}
             onCheckout={checkout}
+            onRecheckin={(b) => void recheckin(b)}
+            recheckinLocked={recheckinLocked}
             onCancel={setCancelling}
             onReset={() => setClearing(true)}
           />
@@ -643,6 +758,49 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       )}
 
       <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
+
+      {/* Advance-credit offers on this client — incoming asks to accept onto
+          their account, outgoing waits on the receiver and can be withdrawn. */}
+      {incoming.map((x) => (
+        <div key={x.id} className={`flex flex-wrap items-center gap-3 px-4 py-3 ring-1 ring-violet-500/50 bg-violet-500/10 ${t.radius}`}>
+          <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+            <ArrowLeftRight className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">
+              {x.from_name} offers <span className="text-violet-600 dark:text-violet-400">{formatMoney(x.amount)}</span> from their checkout
+            </p>
+            <p className={`text-[11px] ${t.muted}`}>
+              Accepting moves it onto this account as advance credit — {x.from_name} checks out of {x.room_name ?? 'their room'}.
+              Declining leaves the money and the stay with them.
+            </p>
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={busy !== 0} onClick={() => void decideTransfer(x, false)}>Decline</Button>
+            <Button t={t} className="h-8 px-2.5" busy={busy === x.id} onClick={() => void decideTransfer(x, true)}>
+              <Check className="size-3.5" /> Accept
+            </Button>
+          </div>
+        </div>
+      ))}
+      {outgoing.map((x) => (
+        <div key={x.id} className={`flex flex-wrap items-center gap-3 px-4 py-3 ${t.radius} ${t.chip}`}>
+          <span className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+            <ArrowLeftRight className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">
+              <span className="text-violet-600 dark:text-violet-400">{formatMoney(x.amount)}</span> offered to {x.to_name} — waiting on them
+            </p>
+            <p className={`text-[11px] ${t.muted}`}>
+              {x.from_name} stays in {x.room_name ?? 'house'} until {x.to_name} accepts; withdraw to settle the checkout another way.
+            </p>
+          </div>
+          <Button t={t} variant="ghost" className="h-8 shrink-0 px-2.5" busy={busy === x.id} disabled={busy !== 0} onClick={() => void withdrawTransfer(x)}>
+            <Undo2 className="size-3.5" /> Withdraw
+          </Button>
+        </div>
+      ))}
 
       {/* One card, three columns — the room the stay holds on the left, the
           stay's dates and money in the centre, the client's profile dropdown
@@ -711,12 +869,13 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                   </div>
                   <div className="text-xs">
                     <p className={t.muted}>Balance</p>
-                    <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(Number(current.balance))}`}>
-                      {balText(Number(current.balance))}
+                    <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(todayBal)}`}>
+                      {balText(todayBal)}
                     </p>
                     <p className={`mt-0.5 text-[11px] font-bold tabular-nums ${balClass(Number(current.balance))}`}>
                       as per {fmtD(current.end)}
                       {Number(current.balance) > 0 && ` · ${formatMoney(Number(current.balance))}`}
+                      {Number(current.balance) < 0 && ` · Excess ${formatMoney(-Number(current.balance))}`}
                     </p>
                   </div>
                 </div>
@@ -851,7 +1010,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       {vouchers.length > 0 && (
         <div id="cp-vouchers" className="scroll-mt-24">
           <Panel t={t} title="Vouchers" actions={<Pill tone="amber">{vouchers.length}</Pill>}>
-            <VouchersBody t={t} vouchers={vouchers} loading={loading && !bookings} th={th} />
+            <VouchersBody t={t} vouchers={vouchers} loading={loading && !bookings} th={th} ckey={c.key} />
           </Panel>
         </div>
       )}
@@ -918,11 +1077,18 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
           <CheckoutSettle
             t={t} b={checkingOut} me={me} busy={busy === checkingOut.id}
             onClose={() => setCheckingOut(null)}
-            onConfirm={(req) => {
+            onConfirm={(req, movedTo) => {
               const b = checkingOut
               setCheckingOut(null)
-              void doCheckout(b, req)
+              void doCheckout(b, req, movedTo)
             }}
+          />
+        )}
+        {transferPop && incoming.length > 0 && (
+          <TransferPopup
+            t={t} c={c} rows={incoming} busy={busy}
+            onDecide={(x, ok) => void decideTransfer(x, ok)}
+            onClose={() => setTransferPop(false)}
           />
         )}
         {cancelling && (
@@ -1142,11 +1308,13 @@ function ProfileMeta({ t, c }: { t: WorkspaceTheme; c: ClientRow }) {
 
 /** The client's credit vouchers — the same table fills the panel on the
  *  portal page and the vouchers sheet. */
-function VouchersBody({ t, vouchers, loading, th }: {
+function VouchersBody({ t, vouchers, loading, th, ckey }: {
   t: WorkspaceTheme
   vouchers: (Voucher & { booking: number; room: string })[]
   loading: boolean
   th: string
+  /** The viewed client's rollup key — a voucher keyed elsewhere was transferred. */
+  ckey: string
 }) {
   if (loading) return <Loading t={t} />
   if (!vouchers.length)
@@ -1170,7 +1338,10 @@ function VouchersBody({ t, vouchers, loading, th }: {
               <td className="px-3 py-2.5 text-xs font-semibold"><Ticket className="mr-1 inline size-3" />{v.code}</td>
               <td className="px-3 py-2.5 text-xs"><Pill tone={v.kind === 'advance' ? 'blue' : 'slate'}>{v.kind_label}</Pill></td>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">{fmtDT(v.created_at)}</td>
-              <td className={`px-3 py-2.5 text-xs ${t.muted}`}>Booking #{v.booking} · {v.room}</td>
+              <td className={`px-3 py-2.5 text-xs ${t.muted}`}>
+                Booking #{v.booking} · {v.room}
+                {v.key && v.key !== ckey && ` — to ${v.guest_name}`}
+              </td>
               <td className="px-3 py-2.5 text-xs">
                 {v.redeemed_at
                   ? <Pill tone="slate">Redeemed {v.redeemed_booking ? `on #${v.redeemed_booking} · ` : ''}{fmtD(v.redeemed_at)}</Pill>
@@ -1631,25 +1802,43 @@ function ClearClient({ t, c, me, onClose, onDone }: {
 
 /** Confirms checking a guest out when there's money to settle — nights slept
  *  still owed go "Out on credit" so the debt stays visible; advance held for
- *  nights not slept refunds through a channel or stays with the house. */
+ *  nights not slept refunds through a channel, stays with the house, or moves
+ *  onto another client's account as their advance credit. */
 function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
   t: WorkspaceTheme
   b: Booking
   me: Employee
   busy: boolean
   onClose: () => void
-  onConfirm: (req: CheckoutRequest) => void
+  /** The picked client's name comes back with the request so the flash can say
+   *  whose account the advance landed on. */
+  onConfirm: (req: CheckoutRequest, movedTo?: string) => void
 }) {
   const tills = useApi(() => bnb.tills({ open: '1' }))
   const due = Number(b.due)
   const held = Number(b.held)
-  const [settle, setSettle] = useState<'keep' | 'refund'>('keep')
+  const [settle, setSettle] = useState<'keep' | 'refund' | 'transfer'>('keep')
   const [method, setMethod] = useState<PaymentMethod>('cash')
+  /** 'transfer' — the register search and the client picked to recharge. */
+  const [query, setQuery] = useState('')
+  const [target, setTarget] = useState<ClientRow | null>(null)
+  const directory = useApi(() => bnb.clientRollup())
   /** Refund channels the branch accepts — a method switched off in branch
    *  settings drops out of the picker and can't be handed out through it. */
   const profile = useBranchProfile().data
   const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const picked = validMethod(methods, method) as PaymentMethod
+
+  /** Register rows the advance can move to — the guest's own key drops out. */
+  const own = clientKey(b)
+  const matches = useMemo(() => {
+    const list = (directory.data?.clients ?? []).filter((c) => c.key !== own)
+    const q = query.trim().toLowerCase()
+    return (q
+      ? list.filter((c) => `${c.name} ${c.phone} ${c.email} ${c.id_number}`.toLowerCase().includes(q))
+      : list
+    ).slice(0, 8)
+  }, [directory.data, own, query])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -1665,6 +1854,7 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
 
   const refundOff = settle === 'refund' && held > 0 && !!tillBlock
+  const transferOff = settle === 'transfer' && !target
 
   return (
     <motion.div
@@ -1706,12 +1896,13 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Settle the advance held</legend>
               <p className={`mb-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                 {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> covers
-                nights not yet slept. Refund it, or the house holds it as advance credit on their account.
+                nights not yet slept. Refund it, hold it as advance credit on their account, or offer it to another client's.
               </p>
               <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
                 {([
-                  { id: 'keep' as const, title: 'House keeps it', detail: `${formatMoney(held)} stays with the house as advance credit — ${b.guest_name.split(' ')[0]} redeems it on their next check-in.`, off: '' },
-                  { id: 'refund' as const, title: 'Refund it', detail: `Hand ${formatMoney(held)} back to the guest — pick the channel below.`, off: tillBlock },
+                  { id: 'keep' as const, icon: PiggyBank, title: 'House keeps it', detail: `${formatMoney(held)} stays with the house as advance credit — ${b.guest_name.split(' ')[0]} redeems it on their next check-in.`, off: '', span: '' },
+                  { id: 'refund' as const, icon: Banknote, title: 'Refund it', detail: `Hand ${formatMoney(held)} back to the guest — pick the channel below.`, off: tillBlock, span: '' },
+                  { id: 'transfer' as const, icon: ArrowLeftRight, title: 'Transfer it', detail: `Offer ${formatMoney(held)} to another client — the checkout completes when they accept on their portal.`, off: '', span: 'sm:col-span-2' },
                 ]).map((o) => {
                   const sel = settle === o.id
                   return (
@@ -1719,11 +1910,11 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
                       key={o.id} type="button" role="radio" aria-checked={sel}
                       disabled={!!o.off} title={o.off || undefined}
                       onClick={() => setSettle(o.id)}
-                      className={`flex flex-col gap-1.5 p-3 text-left transition disabled:cursor-not-allowed ${t.radius} ${
+                      className={`flex flex-col gap-1.5 p-3 text-left transition disabled:cursor-not-allowed ${t.radius} ${o.span} ${
                         sel ? t.navActive : o.off ? `${t.chip} opacity-50` : `${t.chip} ${t.cardHover}`
                       }`}
                     >
-                      <span className="flex items-center gap-1.5 text-xs font-semibold"><Banknote className="size-3.5" /> {o.title}</span>
+                      <span className="flex items-center gap-1.5 text-xs font-semibold"><o.icon className="size-3.5" /> {o.title}</span>
                       <span className={`text-[11px] ${sel ? 'opacity-80' : t.muted}`}>{o.off || o.detail}</span>
                     </button>
                   )
@@ -1736,15 +1927,145 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
                   </Select>
                 </div>
               )}
+              {settle === 'transfer' && (
+                <div className="mt-3">
+                  <Input
+                    t={t} label="Offer it to" placeholder="Search the register — name, phone or ID"
+                    value={query} onChange={(e) => { setQuery(e.target.value); setTarget(null) }}
+                  />
+                  {target ? (
+                    <div className={`mt-2 flex items-center gap-2.5 px-3 py-2 ${t.radius} ${t.navActive}`}>
+                      <span className={`grid size-7 shrink-0 place-items-center text-[10px] font-bold ${t.radius} ${t.iconBox}`}>{initials(target.name)}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{target.name}</span>
+                        <span className="block truncate text-xs opacity-80">{target.phone || target.email || target.id_number}</span>
+                      </span>
+                      <button
+                        type="button" onClick={() => setTarget(null)} aria-label="Pick a different client"
+                        className={`grid size-7 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <ul className={`mt-2 max-h-44 divide-y divide-slate-900/10 overflow-y-auto dark:divide-white/10 ${t.radius} ${t.chip}`}>
+                      {directory.loading && !directory.data ? (
+                        <li className={`px-3 py-2.5 text-xs ${t.muted}`}>Loading the register…</li>
+                      ) : matches.length ? matches.map((c) => (
+                        <li key={c.key}>
+                          <button
+                            type="button" onClick={() => { setTarget(c); setQuery('') }}
+                            className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+                          >
+                            <span className={`grid size-7 shrink-0 place-items-center text-[10px] font-bold ${t.radius} ${t.iconBox}`}>{initials(c.name)}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-semibold">{c.name}</span>
+                              <span className={`block truncate text-xs ${t.muted}`}>{c.phone || c.email || c.id_number || 'No contact on file'}</span>
+                            </span>
+                            {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
+                          </button>
+                        </li>
+                      )) : (
+                        <li className={`px-3 py-2.5 text-xs ${t.muted}`}>
+                          {directory.data
+                            ? `No client matches "${query.trim()}" — a transfer needs someone already on the register.`
+                            : 'No clients on the register yet.'}
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
             </section>
           )}
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Keep them in</Button>
-          <Button t={t} busy={busy} disabled={refundOff} onClick={() => onConfirm({ settle, method: settle === 'refund' ? picked : undefined })}>
-            <LogOut className="size-4" /> Check out{due > 0 ? ' on credit' : ''}
+          <Button
+            t={t} busy={busy} disabled={refundOff || transferOff}
+            onClick={() => onConfirm({
+              settle,
+              method: settle === 'refund' ? picked : undefined,
+              transfer: settle === 'transfer' ? target?.key : undefined,
+            }, target?.name)}
+          >
+            {settle === 'transfer'
+              ? <><ArrowLeftRight className="size-4" /> Send the offer</>
+              : <><LogOut className="size-4" /> Check out{due > 0 ? ' on credit' : ''}</>}
           </Button>
+        </footer>
+      </motion.div>
+    </motion.div>
+  )
+}
+
+/** The receiver's pop-up for offered advance — accepting runs the giver's
+ *  deferred checkout and lands the voucher on this client's account;
+ *  declining leaves the giver in house with their money. Dismissing keeps the
+ *  offers listed as banner rows on the portal. */
+function TransferPopup({ t, c, rows, busy, onDecide, onClose }: {
+  t: WorkspaceTheme
+  c: ClientRow
+  rows: CreditTransfer[]
+  busy: number
+  onDecide: (x: CreditTransfer, accept: boolean) => void
+  onClose: () => void
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`Advance credit offered to ${c.name}`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <ArrowLeftRight className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Advance offered</h3>
+              <p className={`text-xs ${t.muted}`}>{c.name} · {rows.length} waiting</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <ul className="divide-y divide-slate-900/10 px-5 py-2 dark:divide-white/10">
+          {rows.map((x) => (
+            <li key={x.id} className="py-3">
+              <p className="text-sm font-semibold">{x.from_name}{x.room_name ? ` · ${x.room_name}` : ''}</p>
+              <p className={`mt-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                They're checking out and offering <b className="text-violet-600 dark:text-violet-400">{formatMoney(x.amount)}</b> of
+                their held advance. Accepting recharges it onto {c.name.split(' ')[0]}'s account as advance credit
+                and checks {x.from_name.split(' ')[0]} out — declining leaves the money and the stay with them.
+              </p>
+              <div className="mt-2 flex justify-end gap-2">
+                <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={busy !== 0} onClick={() => onDecide(x, false)}>Decline</Button>
+                <Button t={t} className="h-8 px-2.5" busy={busy === x.id} onClick={() => onDecide(x, true)}>
+                  <Check className="size-3.5" /> Accept {formatMoney(x.amount)}
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <Button t={t} variant="ghost" onClick={onClose} disabled={busy !== 0}>Decide later</Button>
         </footer>
       </motion.div>
     </motion.div>
@@ -1764,7 +2085,7 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
  *  items — it wipes everything once the branch manager approves; while that
  *  request waits the menu locks to a single cancel item.
  *  `position: fixed` so the menu isn't clipped by the card's overflow. */
-function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onCancel, onReset, onCancelReset }: {
+function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onRecheckin, recheckinLocked, onCancel, onReset, onCancelReset }: {
   t: WorkspaceTheme
   /** Stays the desk can act on — foreign-branch bookings never reach this list. */
   bookings: Booking[]
@@ -1784,6 +2105,10 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
   onExtend: (b: Booking) => void
   onRedeem: (b: Booking) => void
   onCheckout: (b: Booking) => void
+  /** Undo a mistaken checkout — the stay reopens on its original span. */
+  onRecheckin: (b: Booking) => void
+  /** The room a checked-out stay left is spoken for again — the undo locks. */
+  recheckinLocked: (b: Booking) => boolean
   onCancel: (b: Booking) => void
   /** Client-level reset — asks the branch manager to wipe the whole history. */
   onReset: () => void
@@ -1844,11 +2169,26 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
     // Day rests bill by the hour — the nightly-rate change math doesn't apply.
     const active = b.status === 'occupied' || b.status === 'reserved'
     const isBusy = busy === b.id
+    // A checked-out stay can come back while its room is still free.
+    const checkedOut = b.status === 'completed' || b.status === 'credit'
+    const locked = checkedOut && recheckinLocked(b)
     return (
       <>
         <button type="button" role="menuitem" onClick={go(b, onEdit)} className={item}>
           <Pencil className="size-3.5" /> Edit stay
         </button>
+        {checkedOut && b.room != null && (
+          <button
+            type="button" role="menuitem"
+            disabled={isBusy || locked}
+            title={locked ? `${b.room_name} is reallocated to another guest` : 'Undo the checkout — the guest returns in house'}
+            onClick={go(b, onRecheckin)}
+            className={`${item} disabled:opacity-50`}
+          >
+            {locked ? <Lock className="size-3.5" /> : <LogIn className="size-3.5" />}
+            {isBusy ? 'Checking in…' : 'Re-check in'}
+          </button>
+        )}
         {b.status === 'reserved' && (
           <button type="button" role="menuitem" onClick={go(b, onCheckin)} className={item}>
             <LogIn className="size-3.5" /> Check in
