@@ -937,6 +937,10 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"option": "The new room costs more — top up, shorten the stay, or combine both."}
                 )
+            if option != "topup" and vd.get("amount") is not None:
+                raise serializers.ValidationError(
+                    {"amount": "Only the top-up option collects an amount."}
+                )
 
             method, ref = vd.get("method"), (vd.get("reference") or "").strip()
             pay_amt = Decimal(0)  # + collected from the guest · − refunded to them
@@ -960,7 +964,9 @@ class BookingViewSet(
                 leftover = diff - extra * room.price
                 new_end = booking.end + timedelta(days=extra)
             elif option == "topup":
-                pay_amt = -diff
+                # The desk can collect more or less than the shortfall — the
+                # balance stays owing or the extra rides on as advance credit.
+                pay_amt = vd["amount"] if vd.get("amount") is not None else -diff
             elif option == "shorten":
                 kept = int(credit // room.price)
                 if kept < 1:
@@ -2447,7 +2453,7 @@ class TillViewSet(
 
     permission_classes = [CanManageAccounts, TillOwnerWriteOnly]
     serializer_class = TillSessionSerializer
-    http_method_names = ["get", "post", "patch", "head", "options"]
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
 
     # The holder can fix their opening figures while the session is still
     # open; once it's closed only the branch manager can change it — closing

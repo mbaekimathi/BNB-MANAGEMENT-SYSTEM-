@@ -493,6 +493,9 @@ export interface RoomChangeRequest {
   option: RoomChangeOption
   /** `split` only — how many of the remaining nights to keep in the new room. */
   nights?: number
+  /** `topup` only — what to collect now; omitted charges the full shortfall,
+   *  less leaves the rest on the bill, more stays as advance credit. */
+  amount?: number
   /** The channel a top-up comes in or a refund leaves through. */
   method?: PaymentMethod
   reference?: string

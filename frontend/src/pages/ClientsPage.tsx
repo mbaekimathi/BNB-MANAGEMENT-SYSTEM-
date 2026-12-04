@@ -2868,7 +2868,13 @@ const moveText = (b: Booking, a: RoomChangeResult['applied']) => {
   if (a.voucher_code) return `${head} — voucher ${a.voucher_code} (${formatMoney(a.voucher_amount ?? 0)}) issued.`
   if (a.option === 'keep') return `${head} — ${formatMoney(a.difference)} stays on the booking as credit — nothing refunded.`
   if (a.extra_nights) return `${head} — ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(b.end)}.`
-  if (a.topup) return `${head} — collected ${formatMoney(a.topup)}.`
+  if (a.topup) {
+    const owing = a.option === 'topup' ? -Number(a.difference) - Number(a.topup) : 0
+    return owing > 0
+      ? `${head} — collected ${formatMoney(a.topup)}; ${formatMoney(owing)} stays on the bill.`
+      : `${head} — collected ${formatMoney(a.topup)}.`
+  }
+  if (a.option === 'topup') return `${head} — the ${formatMoney(-Number(a.difference))} shortfall stays on the bill.`
   if (a.kept_nights) return `${head} — now checks out ${fmtDT(b.end)}.`
   return `${head}.`
 }
@@ -3061,6 +3067,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const picked = validMethod(methods, method) as PaymentMethod
   const [ref, setRef] = useState('')
+  /** The top-up amount tracks the computed shortfall until the desk types
+   *  over it — `amtDirty` marks it manual, like `PayStay`'s `dirty`. */
+  const [topupAmt, setTopupAmt] = useState('')
+  const [amtDirty, setAmtDirty] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const now = useNow(30_000).getTime()
@@ -3107,6 +3117,11 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const affordable = newRate ? Math.floor(credit / newRate) : 0
   const top = keep * newRate - credit
   const needsMethod = option === 'refund' || option === 'topup' || (option === 'split' && top > 0)
+  const shortfall = Math.max(0, -diff)
+  // Collecting less leaves the rest owing on the bill; more rides on as
+  // advance credit; 0 defers the whole shortfall to checkout.
+  const topupShown = amtDirty ? topupAmt : (shortfall ? String(shortfall) : '')
+  const amtOk = option !== 'topup' || (topupShown.trim() !== '' && Number.isFinite(Number(topupShown)) && Number(topupShown) >= 0)
 
   type Opt = { id: RoomChangeOption; icon: LucideIcon; title: string; detail: string; off?: string }
   const left = (a: number) => (a > 0 ? ` Leftover ${formatMoney(a)} stays as credit.` : '')
@@ -3129,7 +3144,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         ]
       })()
     : [
-        { id: 'topup', icon: Wallet, title: 'Top up the shortfall', detail: `Collect ${formatMoney(-diff)} to keep all ${nightsLeft} nights — still out ${fmtDT(b.end)}.` },
+        { id: 'topup', icon: Wallet, title: 'Top up the shortfall', detail: `Collect ${formatMoney(-diff)} to keep all ${nightsLeft} nights — still out ${fmtDT(b.end)}. The amount is editable below.` },
         { id: 'shorten', icon: CalendarMinus, title: 'Shorten the stay',
           detail: `The credit covers ${affordable} of ${nightsLeft} nights — checks out ${fmtDT(new Date(endMs - (nightsLeft - affordable) * DAY).toISOString())}.${left(credit - affordable * newRate)}`,
           off: affordable < 1 ? `The credit doesn't cover one night in ${room.name} — pick another room.` : undefined },
@@ -3140,6 +3155,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
     setRoom(r)
     setOption('')
     setErr('')
+    setAmtDirty(false)
+    setTopupAmt('')
     setKeep(Math.max(1, Math.min(nightsLeft, Math.floor(credit / Number(r.price)) + 1)))
   }
 
@@ -3150,6 +3167,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
     setDir(d)
     setRoom(null)
     setOption('')
+    setAmtDirty(false)
+    setTopupAmt('')
     setErr('')
   }
 
@@ -3162,6 +3181,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         room: room.id,
         option,
         nights: option === 'split' ? keep : undefined,
+        amount: option === 'topup' ? Number(topupShown) : undefined,
         method: needsMethod ? picked : undefined,
         reference: ref.trim() || undefined,
       })
@@ -3345,12 +3365,26 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                   )}
 
                   {needsMethod && (
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className={`grid gap-3 ${option === 'topup' ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                      {option === 'topup' && (
+                        <Input
+                          t={t} label="Top-up amount" type="number" min={0} step="0.01" required
+                          value={topupShown}
+                          onChange={(e) => { setAmtDirty(true); setTopupAmt(e.target.value) }}
+                        />
+                      )}
                       <Select t={t} label={option === 'refund' ? 'Refund through' : 'Paid via'} value={picked} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
                         {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </Select>
                       <Input t={t} label="Reference (optional)" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Receipt or transaction ref" />
                     </div>
+                  )}
+                  {option === 'topup' && amtOk && Number(topupShown) !== shortfall && (
+                    <p className={`-mt-3 px-1 text-[11px] ${t.muted}`}>
+                      {Number(topupShown) < shortfall
+                        ? `${formatMoney(shortfall - Number(topupShown))} of the shortfall stays owing on the bill.`
+                        : `${formatMoney(Number(topupShown) - shortfall)} over the shortfall stays on the booking as advance credit.`}
+                    </p>
                   )}
                 </>
               )}
@@ -3361,7 +3395,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button t={t} busy={busy} disabled={!room || !option} onClick={() => void confirm()}>
+          <Button t={t} busy={busy} disabled={!room || !option || !amtOk} onClick={() => void confirm()}>
             <Check className="size-4" /> Confirm change
           </Button>
         </footer>

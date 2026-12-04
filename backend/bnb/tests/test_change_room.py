@@ -119,6 +119,38 @@ class ChangeRoomTests(APITestCase):
         pay = BookingPayment.objects.get(booking=b)
         self.assertEqual((pay.amount, pay.method, pay.reference), (Decimal("6000"), "mpesa", "QWE123"))
 
+    def test_upgrade_topup_custom_amount(self):
+        # The desk collected only 2500 of the 6000 shortfall — the rest stays
+        # owing on the bill — then 8000, the extra held as advance credit.
+        b = self.book()
+        r = self.move(b, self.dear, "topup", method="cash", amount="2500")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["topup"], "2500.00")
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.amount, Decimal("2500"))
+        b2 = self.book(room=self.old)
+        r2 = self.move(b2, self.dear2, "topup", method="cash", amount="8000")
+        self.assertEqual(r2.status_code, 200, r2.content)
+        self.assertEqual(r2.json()["applied"]["topup"], "8000.00")
+        self.assertEqual(BookingPayment.objects.get(booking=b2).amount, Decimal("8000"))
+
+    def test_upgrade_topup_zero_collects_later(self):
+        # amount 0 moves the room now and leaves the whole shortfall on the
+        # bill — no payment row, and no method needed.
+        b = self.book()
+        r = self.move(b, self.dear, "topup", amount="0")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertNotIn("topup", r.json()["applied"])
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
+        b.refresh_from_db()
+        self.assertEqual(b.room_id, self.dear.id)
+
+    def test_amount_only_on_topup(self):
+        b = self.book()
+        self.assertEqual(self.move(b, self.cheap, "refund", method="cash", amount="100").status_code, 400)
+        self.assertEqual(self.move(b, self.dear, "shorten", amount="100").status_code, 400)
+        self.assertEqual(self.move(b, self.dear, "topup", method="cash", amount="-100").status_code, 400)
+
     def test_upgrade_shorten(self):
         # 15000 credit covers 2 of 3 nights at 7000 — checkout pulls in a day,
         # the 1000 shortfall of a third night stays as credit.

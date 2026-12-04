@@ -1795,6 +1795,11 @@ class RoomChangeSerializer(serializers.Serializer):
     ])
     # `split` only — how many of the remaining nights to keep in the new room.
     nights = serializers.IntegerField(required=False, min_value=1)
+    # `topup` only — what the desk actually collects; blank charges the full
+    # shortfall, a smaller amount leaves the rest owing on the bill, a larger
+    # one stays on the booking as advance credit, 0 collects nothing now.
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=2, required=False, min_value=Decimal(0))
     # Money movement — the channel a top-up comes in or a refund leaves through.
     method = serializers.ChoiceField(choices=MONEY_METHODS, required=False)
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
