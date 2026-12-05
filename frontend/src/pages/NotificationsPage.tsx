@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, Flash, LinkButton, PageHeader, Panel, Pill } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type CreditTransfer, type PaymentMethod } from '../lib/bnb'
+import { bnb, checkoutRelease, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type CreditTransfer, type PaymentMethod } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import { departCountdown, fmtTime, markAllNoticesRead, sameDay, useDeskNotices, type DeskNotice } from '../lib/notifications'
 import { clientPath } from '../lib/roles'
@@ -41,7 +41,7 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
   const refundMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const refundPick = validMethod(refundMethods, refundMethod) as PaymentMethod
   const b = live.get(n.bookingId)
-  const held = Number(b?.held ?? 0)
+  const held = b ? checkoutRelease(b, now) : 0
   const end = b?.end ?? n.end
   const ms = new Date(end).getTime() - now
   const overdue = !!b && ms <= 0
@@ -199,12 +199,13 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
     try {
       const next = await bnb.checkoutBooking(b.id, body)
       bookings.setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
-      const refunded = body.settle === 'refund' && Number(b.held) > 0
-      const kept = body.settle !== 'refund' && Number(b.held) > 0
+      const released = checkoutRelease(b, now)
+      const refunded = body.settle === 'refund' && released > 0
+      const kept = body.settle !== 'refund' && released > 0
       setFlash({
         text: next.status === 'credit'
           ? `${b.guest_name} checked out on credit — ${b.room_name} is free, balance still due.`
-          : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(b.held)} of held advance refunded via ${body.method}.` : ''}${kept ? ` ${formatMoney(b.held)} held as advance credit on their account.` : ''}`,
+          : `${b.guest_name} checked out — ${b.room_name} is free.${refunded ? ` ${formatMoney(released)} of held advance refunded via ${body.method}.` : ''}${kept ? ` ${formatMoney(released)} held as advance credit on their account.` : ''}`,
         bad: false,
       })
       bookings.reload()

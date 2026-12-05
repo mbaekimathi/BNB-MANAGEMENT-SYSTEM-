@@ -10,8 +10,9 @@ from .test_change_room import make, make_branch, make_room
 
 
 class CheckoutTests(APITestCase):
-    """Checkout settles the advance held — the bill accrues per night slept,
-    so money paid ahead refunds or stays with the house by `settle`."""
+    """Checkout settles the advance held — an early departure reprices the
+    bill to the nights slept, so money paid ahead refunds or stays with the
+    house by `settle`."""
 
     def setUp(self):
         self.branch = make_branch("South House", "333333")
@@ -41,24 +42,24 @@ class CheckoutTests(APITestCase):
     def get(self, booking):
         return self.client.get(f"/api/bnb/bookings/{booking.pk}/").json()
 
-    def test_advance_held_accrues(self):
-        """Paid for the whole stay, one night in — the rest sits as held
-        advance and matures into payment as each night passes."""
+    def test_full_payment_settles_the_stay(self):
+        """Paid the whole booked stay — the bill's settled outright: nothing
+        owed and nothing held, however far into the span the night is."""
         b = self.book()
         self.assertEqual(self.pay(b, amount="20000", method="cash").status_code, 200)
         j = self.get(b)
-        # Started an hour ago — one of the four booked nights has been earned.
-        self.assertEqual(Decimal(j["earned"]), Decimal("5000"))
-        self.assertEqual(Decimal(j["held"]), Decimal("15000"))
+        self.assertEqual(Decimal(j["earned"]), Decimal("20000"))
+        self.assertEqual(Decimal(j["held"]), Decimal("0"))
         self.assertEqual(Decimal(j["due"]), Decimal("0"))
 
-    def test_due_counts_slept_nights_only(self):
-        """A guest who paid nothing owes only the nights elapsed — the booked
-        nights ahead aren't debt yet."""
+    def test_due_owes_the_booked_bill(self):
+        """A guest who paid nothing owes the booked bill as written — it
+        doesn't grow night by night, and a stay past checkout still stands
+        on that same figure until the desk extends it."""
         b = self.book()
         j = self.get(b)
-        self.assertEqual(Decimal(j["earned"]), Decimal("5000"))
-        self.assertEqual(Decimal(j["due"]), Decimal("5000"))
+        self.assertEqual(Decimal(j["earned"]), Decimal("20000"))
+        self.assertEqual(Decimal(j["due"]), Decimal("20000"))
         self.assertEqual(Decimal(j["held"]), Decimal("0"))
 
     def test_early_checkout_refund(self):
@@ -460,10 +461,11 @@ class CheckoutTests(APITestCase):
         self.assertEqual(b.end, end + timedelta(days=1))
         self.assertGreater(b.end, timezone.now())
         j = self.get(b)
-        # Stretching a night pulls the overrun into the booked span — 3
-        # nights @5000 billed, all of it still owed on the account.
-        self.assertEqual(Decimal(j["earned"]), Decimal("15000"))
-        self.assertEqual(Decimal(j["due"]), Decimal("15000"))
+        # Stretching a night pulls the overrun into the booked span — the
+        # widened span bills 4 nights @5000, all of it still owed on the
+        # account.
+        self.assertEqual(Decimal(j["earned"]), Decimal("20000"))
+        self.assertEqual(Decimal(j["due"]), Decimal("20000"))
         self.assertEqual(j["status"], "occupied")
 
     def test_proceed_on_credit_covers_short_advance(self):

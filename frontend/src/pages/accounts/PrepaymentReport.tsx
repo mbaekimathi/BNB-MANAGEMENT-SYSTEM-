@@ -1,7 +1,7 @@
 import { AlertTriangle, CalendarCheck, HandCoins, ReceiptText, Undo2, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, methodOn, type Booking } from '../../lib/bnb'
+import { bnb, checkoutRelease, clientKey, methodOn, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
@@ -30,7 +30,7 @@ interface Row {
   /** Raw status code — 'reserved' rows are bookings still holding the money. */
   status: string
   statusLabel: string
-  /** Owed to date on the booking — the earned bill past what's settled. */
+  /** Owed on the booking — the bill past what's settled. */
   balance: number
   /** True while the guest is in the room — the booking is 'occupied'. */
   inSession: boolean
@@ -126,12 +126,12 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
     const clients: ClientDue[] = [...byClient.entries()]
       .map(([key, c]) => ({ key, ...c, rooms: [...c.rooms].join(', '), status: [...c.status].join(', ') }))
       .sort((a, z) => z.balance - a.balance)
-    /** Advance held per client — money settled past the earned bill on every
-     *  booking (not just those with advances in the period). A cancelled
+    /** Advance held per client — money settled ahead of the nights slept on
+     *  every booking (not just those with advances in the period). A cancelled
      *  booking's money is all held — a refund due — so it counts too. */
     const byOver = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; balance: number }>()
     for (const b of bookings.data ?? []) {
-      const over = Number(b.held)
+      const over = checkoutRelease(b, +to)
       if (over <= 0) continue
       const c = byOver.get(clientKey(b)) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, balance: 0 }
       c.stays += 1

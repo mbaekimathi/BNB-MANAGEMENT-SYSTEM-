@@ -438,14 +438,14 @@ export interface Booking {
   /** The booked check-out an early departure repriced away — the span a
    *  re-check-in restores. Blank until the stay checks out early. */
   pre_checkout_end: string | null
-  /** Bill accrued to date — each elapsed night earns its rate, capped at the
-   *  booked span: a night past checkout only bills once the stay is extended;
-   *  equals `bill` once the stay ends. */
+  /** The billed account — what the stay owes as written: the booked span
+   *  plus packages. Nothing accrues night by night — a stay past checkout
+   *  stands on its booked bill until the desk extends it. */
   earned: string
-  /** Owed to date — `earned` past what's settled. */
+  /** Owed on the bill — `earned` past what's settled. */
   due: string
-  /** Advance held — settled past `earned`, waiting on nights still to come;
-   *  released to the guest or into the bill when the stay closes. */
+  /** Advance held — settled past `earned`; an early checkout releases the
+   *  slice beyond the repriced bill (`checkoutRelease` projects it). */
   held: string
   /** The stay's effective nightly rate — the agreed `rate`, else the room's
    *  listed price; a day rest's flat charge. */
@@ -462,6 +462,57 @@ export interface Booking {
   created_by_name: string | null
   created_at: string
 }
+
+const DAY_MS = 86400000
+
+/** The bill as it would stand if the stay closed at `t` — the nights slept
+ *  to that point price at each room's effective rate (companions on their own
+ *  spans), capped at the booked span: a stay past checkout doesn't bill the
+ *  next day until the desk extends it. Packages bill once sold. The server
+ *  prices the same repriced bill at checkout, so this is also the projection
+ *  for the advance an early departure releases.
+ *  `listed(room, dayRest)` prices a room's card — callers with a room map
+ *  pass it, the stay's own `nightly` is the fallback. */
+export function earnedAt(
+  b: Booking,
+  t: Date,
+  listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
+) {
+  if (b.status === 'cancelled') return 0
+  const ref = Math.min(+t, Date.now())
+  const dayRest = b.kind === 'day_rest'
+  const live = b.status === 'occupied'
+  const span = (start: string, end: string, rate: number, floor: boolean) => {
+    const s = +new Date(start)
+    if (ref <= s) return 0
+    if (dayRest) return rate
+    const booked = Math.max(1, Math.ceil((+new Date(end) - s) / DAY_MS))
+    const elapsed = Math.max(live && floor ? 1 : 0, Math.ceil((ref - s) / DAY_MS))
+    return Math.min(elapsed, booked) * rate
+  }
+  let earned = 0
+  if (b.status !== 'reserved') {
+    if (b.room != null) {
+      const rate = b.rate != null ? Number(b.rate) : (listed(b.room, dayRest) ?? Number(b.nightly))
+      earned += span(b.start, b.end, rate, true)
+    }
+    for (const c of b.companions ?? []) {
+      if (c.room == null) continue
+      const rate = c.rate != null ? Number(c.rate) : (listed(c.room, dayRest) ?? Number(b.nightly))
+      earned += span(c.start ?? b.start, c.end ?? b.end, rate, false)
+    }
+  }
+  earned += (b.packages ?? []).filter((p) => +new Date(p.created_at) <= ref).reduce((s, p) => s + Number(p.amount), 0)
+  return earned
+}
+
+/** The advance a checkout releases — settled money past the bill as it
+ *  stands once the stay closes now: the booked bill, repriced to the nights
+ *  slept on an early departure. The server's `settle_at` computes the same
+ *  figure; use it to decide whether the settle choice (refund / house-held
+ *  credit / transfer) needs asking before checking the guest out. */
+export const checkoutRelease = (b: Booking, now: number) =>
+  Math.max(0, Number(b.paid) - earnedAt(b, new Date(now)))
 
 /** House-held client credit — an 'advance' voucher is a checkout's kept
  *  advance redeemable on the next stay; a 'credit' voucher is a cancellation

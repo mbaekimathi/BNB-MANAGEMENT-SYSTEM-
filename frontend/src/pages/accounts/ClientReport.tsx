@@ -1,7 +1,7 @@
 import { BedDouble, Search, TrendingUp, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, type Booking } from '../../lib/bnb'
+import { bnb, checkoutRelease, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
@@ -85,11 +85,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           billed,
           paid,
           /** Paid ahead of the nights slept — money held for the client. */
-          advance: sum(stays.map((b) => Number(b.held))),
+          advance: sum(stays.map((b) => checkoutRelease(b, +to))),
           /** Advance utilised — earlier money earned by this period's nights;
            *  not a new sale, it already counted when it moved. */
           used: sum(stays.map((b) => advanceUsed(b, from, to))),
-          /** Still owed on the nights slept — credit extended to the client. */
+          /** Still owed on the bill — credit extended to the client. */
           credit: sum(stays.map((b) => Number(b.due))),
           referredBy,
           earned,

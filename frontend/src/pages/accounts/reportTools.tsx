@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
-import { bnb, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
+import { bnb, earnedAt, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
 import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
 import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
@@ -72,47 +72,11 @@ export const payTime = (p: { paid_at: string | null; created_at: string }) =>
   p.paid_at ?? p.created_at
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
 
-const DAY_MS = 86400000
+// `earnedAt` lives in lib/bnb — the bill repriced to a moment in time,
+// shared with the desk pages that project a checkout's released advance.
+export { earnedAt }
 
-/** The bill accrued by a moment in time — the same per-night walk `earned`
- *  tracks live on the server, evaluated for a report boundary: each elapsed
- *  night earns the room's effective rate (companions on their own spans),
- *  capped at the booked span — a stay past checkout doesn't accrue the next
- *  night until the desk extends it. Packages earn once sold.
- *  `listed(room, dayRest)` prices a room's card — callers with a room map
- *  pass it, the stay's own `nightly` is the fallback. */
-export function earnedAt(
-  b: Booking,
-  t: Date,
-  listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
-) {
-  if (b.status === 'cancelled') return 0
-  const ref = Math.min(+t, Date.now())
-  const dayRest = b.kind === 'day_rest'
-  const live = b.status === 'occupied'
-  const span = (start: string, end: string, rate: number, floor: boolean) => {
-    const s = +new Date(start)
-    if (ref <= s) return 0
-    if (dayRest) return rate
-    const booked = Math.max(1, Math.ceil((+new Date(end) - s) / DAY_MS))
-    const elapsed = Math.max(live && floor ? 1 : 0, Math.ceil((ref - s) / DAY_MS))
-    return Math.min(elapsed, booked) * rate
-  }
-  let earned = 0
-  if (b.status !== 'reserved') {
-    if (b.room != null) {
-      const rate = b.rate != null ? Number(b.rate) : (listed(b.room, dayRest) ?? Number(b.nightly))
-      earned += span(b.start, b.end, rate, true)
-    }
-    for (const c of b.companions ?? []) {
-      if (c.room == null) continue
-      const rate = c.rate != null ? Number(c.rate) : (listed(c.room, dayRest) ?? Number(b.nightly))
-      earned += span(c.start ?? b.start, c.end ?? b.end, rate, false)
-    }
-  }
-  earned += (b.packages ?? []).filter((p) => +new Date(p.created_at) <= ref).reduce((s, p) => s + Number(p.amount), 0)
-  return earned
-}
+/** The slice of the period's earned bill funded by money filed before it —
 
 /** The slice of the period's earned bill funded by money filed before it —
  *  yesterday's prepayment maturing into today's nights. Reports show it as

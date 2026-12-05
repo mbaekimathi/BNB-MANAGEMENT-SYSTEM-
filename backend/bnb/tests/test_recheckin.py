@@ -60,11 +60,11 @@ class RecheckinTests(APITestCase):
         b.refresh_from_db()
         self.assertEqual((b.status, b.end), (Booking.Status.OCCUPIED, booked_end))
         self.assertIsNone(b.pre_checkout_end)
-        # The whole booked span earns again — the paid 20000 covers all four
+        # The whole booked span bills again — the paid 20000 covers all four
         # nights, so the bill's back to 20000 with nothing held nor due.
         j = self.get(b)
         self.assertEqual(Decimal(j["bill"]), Decimal("20000"))
-        self.assertEqual(Decimal(j["held"]), Decimal("15000"))
+        self.assertEqual(Decimal(j["held"]), Decimal("0"))
 
     def test_recheckin_pulls_back_the_advance_voucher(self):
         """The 'advance' voucher the checkout issued never leaves the desk —
@@ -122,7 +122,7 @@ class RecheckinTests(APITestCase):
 
     def test_recheckin_on_credit_returns_in_house_owing(self):
         """A checkout that left a balance undoes too — the stay reopens with
-        the nights slept still owed."""
+        its booked bill still owed."""
         b = self.book(start_offset_h=-26, end_offset_d=2)
         self.assertEqual(self.pay(b, amount="5000", method="cash").status_code, 200)
         self.assertEqual(self.checkout(b).status_code, 200)
@@ -132,8 +132,8 @@ class RecheckinTests(APITestCase):
         self.assertEqual(r.status_code, 200, r.content)
         j = self.get(b)
         self.assertEqual(j["status"], "occupied")
-        # Two nights slept of the restored 4-night span — 5000 still due.
-        self.assertEqual(Decimal(j["due"]), Decimal("5000"))
+        # The restored 4-night span bills 20000 — the 5000 paid leaves 15000 due.
+        self.assertEqual(Decimal(j["due"]), Decimal("15000"))
         # The client-credit lookup stops flagging them as out on credit.
         r = self.client.get("/api/bnb/bookings/client-credit/?key=ph:254712345678")
         self.assertEqual(Decimal(r.json()["owed"]), Decimal("0"))

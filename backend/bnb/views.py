@@ -609,19 +609,18 @@ class BookingViewSet(
 
     @action(detail=True, methods=["post"])
     def checkout(self, request, pk=None):
-        """The guest left — the stay ends and the room frees up. The bill
-        accrues night by night, so money paid ahead of the nights slept is an
-        advance held: `settle` decides what happens to it — 'refund' hands it
-        back through a channel (the till must be open); the default 'keep'
-        holds it as client credit — an 'advance' voucher on their rollup key
-        they redeem on a future check-in; 'transfer' instead offers the held
-        advance to another client — the stay stays in house until they accept
-        (the checkout then lands the voucher on their key) or decline (the
-        giver keeps their stay and their money). Otherwise the stay reprices to the
-        nights slept. A guest still owing for the nights they
-        slept checks out `credit` instead of `completed`, so clients who left
-        with a balance are easy to tell apart; a later payment settles it
-        back to completed."""
+        """The guest left — the stay ends and the room frees up. An early
+        departure reprices the bill to the nights slept, so money paid ahead
+        of them is an advance held: `settle` decides what happens to it —
+        'refund' hands it back through a channel (the till must be open); the
+        default 'keep' holds it as client credit — an 'advance' voucher on
+        their rollup key they redeem on a future check-in; 'transfer'
+        instead offers the held advance to another client — the stay stays
+        in house until they accept (the checkout then lands the voucher on
+        their key) or decline (the giver keeps their stay and their money).
+        A guest still owing on the repriced bill checks out `credit` instead
+        of `completed`, so clients who left with a balance are easy to tell
+        apart; a later payment settles it back to completed."""
         ser = CheckoutBookingSerializer(data=request.data or {})
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
@@ -633,7 +632,9 @@ class BookingViewSet(
                     {"detail": f"This booking is {booking.get_status_display().lower()} — only a stay in house checks out."}
                 )
             now = timezone.now()
-            earned, settled = booking.earned_total, booking.earned_paid
+            # Settle against the bill as it stands once the stay closes —
+            # an early departure repriced to the nights slept.
+            earned, settled = booking.settle_at(now)
             held = max(settled - earned, Decimal(0))
             settle = vd.get("settle") or "keep"
             if held > 0 and settle == "transfer":
@@ -2193,13 +2194,13 @@ class CreditTransferViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 return self._dead_offer(
                     req, request, now,
                     f"The stay already {booking.get_status_display().lower()} — the offer is cancelled.")
-            earned, settled = booking.earned_total, booking.earned_paid
+            earned, settled = booking.settle_at(now)
             held = max(settled - earned, Decimal(0))
             moved = min(req.amount, held)
             if moved <= 0:
                 return self._dead_offer(
                     req, request, now,
-                    "There's no advance left to move — the nights since ate it. The offer is cancelled.")
+                    "There's no advance left to move — the repriced bill ate it. The offer is cancelled.")
             _finish_checkout(booking, now, (req.to_key, req.to_name, req.to_phone, moved))
             req.status = CreditTransfer.Status.ACCEPTED
             req.decided_by = request.user

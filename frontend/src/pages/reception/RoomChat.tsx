@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
+import { bnb, CHECKIN_METHODS, checkoutRelease, clientKey, enabledMethods, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
 import { fmtD, fmtDT } from './wa-util'
 import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, wa } from './chat-ui'
@@ -97,7 +97,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       {
         text: live
           ? live.status === 'occupied'
-            ? `${live.guest_name} is in house — out ${fmtDT(live.end)}. Balance ${formatMoney(live.balance)}${Number(live.held) > 0 ? ` · ${formatMoney(live.held)} held ahead` : ''}.`
+            ? `${live.guest_name} is in house — out ${fmtDT(live.end)}. Balance ${formatMoney(live.balance)}${checkoutRelease(live, Date.now()) > 0 ? ` · ${formatMoney(checkoutRelease(live, Date.now()))} held ahead` : ''}.`
             : `${live.guest_name} holds this room from ${fmtDT(live.start)}.`
           : `${room.name} is free${next ? ` — next up, ${next.guest_name} on ${fmtD(next.start)}` : ''}.`,
       },
@@ -140,13 +140,14 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
       ? `${b.guest_name} checked out on credit — ${room.name} is free, balance still due.`
       : `${b.guest_name} checked out — ${room.name} is free.`) + tail
 
-  /** Checkout settles any advance held first — money paid ahead of the nights
-   *  slept refunds through a channel, or the house holds it as client credit. */
+  /** Checkout settles any advance first — money paid past the repriced bill
+   *  (an early departure's unslept nights) refunds through a channel, or the
+   *  house holds it as client credit. */
   const startCheckout = (b: Booking) => {
-    const held = Number(b.held)
+    const held = checkoutRelease(b, Date.now())
     if (!(held > 0)) return void act(() => bnb.checkoutBooking(b.id), doneText(b))
     bot([{
-      text: `${b.guest_name} paid ahead — ${formatMoney(held)} is held for nights not slept. Refund it, or does the house hold it as credit on their account?`,
+      text: `${b.guest_name} paid ahead — ${formatMoney(held)} releases over the repriced bill. Refund it, or does the house hold it as credit on their account?`,
       chips: [
         { act: `cos:keep:${b.id}`, label: `Hold ${formatMoney(held)} as credit` },
         { act: `cos:refund:${b.id}`, label: `Refund ${formatMoney(held)}` },
@@ -229,7 +230,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         const [choice, id] = (val ?? '').split(':')
         const b = history.find((x) => x.id === Number(id))
         if (!b) return
-        const held = Number(b.held)
+        const held = checkoutRelease(b, Date.now())
         if (choice === 'keep') {
           return void act(
             () => bnb.checkoutBooking(b.id, { settle: 'keep' }),
@@ -250,7 +251,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         if (!b) return
         return void act(
           () => bnb.checkoutBooking(b.id, { settle: 'refund', method: m as PaymentMethod }),
-          doneText(b, ` ${formatMoney(Number(b.held))} refunded via ${m}.`),
+          doneText(b, ` ${formatMoney(checkoutRelease(b, Date.now()))} refunded via ${m}.`),
         )
       }
       case 'cancel': {
@@ -387,7 +388,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
         <div className={`mt-1.5 flex items-center justify-between border-t pt-1.5 text-[12px] ${wa.divider}`}>
           <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
           <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>
-          {Number(b.held) > 0 && <span className={wa.muted}>Held {formatMoney(b.held)}</span>}
+          {checkoutRelease(b, Date.now()) > 0 && <span className={wa.muted}>Held {formatMoney(checkoutRelease(b, Date.now()))}</span>}
           <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>{formatMoney(b.balance)}</span>
         </div>
         {(b.status === 'reserved' || b.status === 'occupied') && (

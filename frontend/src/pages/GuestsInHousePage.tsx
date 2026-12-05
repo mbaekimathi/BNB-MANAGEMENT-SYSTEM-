@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
-import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type PaymentMethod } from '../lib/bnb'
+import { bnb, checkoutRelease, clientKey, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type PaymentMethod } from '../lib/bnb'
 import { clientPath, rolePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { CheckinPayDialog } from './CheckinPay'
@@ -197,12 +197,13 @@ const payState = (b: Booking) =>
 /** Payment state for a booking row — Paid / Partial / Not paid, plus the balance owed. */
 export function PayState({ t, b }: { t: WorkspaceTheme; b: Booking }) {
   const balance = Math.max(0, Number(b.balance))
+  const held = checkoutRelease(b, useNow(60_000).getTime())
   const state = ({ paid: { tone: 'green', text: 'Paid' }, partial: { tone: 'amber', text: 'Partial' }, unpaid: { tone: 'red', text: 'Not paid' } } as const)[payState(b)]
   return (
     <div className="flex flex-col items-start gap-1">
       <Pill tone={state.tone}><Wallet className="mr-1 inline size-3" />{state.text}</Pill>
       {balance > 0 && <span className={`text-[11px] font-semibold tabular-nums ${t.muted}`}>Balance {formatMoney(balance)}</span>}
-      {Number(b.held) > 0 && <span className="text-[11px] font-semibold tabular-nums text-violet-600 dark:text-violet-400">Held {formatMoney(b.held)}</span>}
+      {held > 0 && <span className="text-[11px] font-semibold tabular-nums text-violet-600 dark:text-violet-400">Held {formatMoney(held)}</span>}
     </div>
   )
 }
@@ -720,9 +721,10 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   const allPicked = list.length > 0 && chosen.length === list.length
   const overdue = due.filter((b) => new Date(b.end).getTime() < now).length
   const unpaid = due.filter((b) => Number(b.balance) > 0).length
-  /** Selected guests' paid-ahead money — held for nights not yet slept. */
-  const heldPicked = chosen.filter((b) => Number(b.held) > 0)
-  const heldTotal = heldPicked.reduce((s, b) => s + Number(b.held), 0)
+  /** Selected guests' paid-ahead money — the advance an early checkout
+   *  releases over the repriced bill. */
+  const heldPicked = chosen.filter((b) => checkoutRelease(b, now) > 0)
+  const heldTotal = heldPicked.reduce((s, b) => s + checkoutRelease(b, now), 0)
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
   function toggle(id: number) {

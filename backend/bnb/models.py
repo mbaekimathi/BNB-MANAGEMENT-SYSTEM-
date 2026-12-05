@@ -499,48 +499,37 @@ class Booking(models.Model):
 
     @cached_property
     def earned_total(self):
-        """The bill accrued to date — while the stay is occupied each elapsed
-        night earns that night's rate, capped at the booked span: nights past
-        checkout aren't earned until the desk proceeds or extends the stay, so
-        an overdue account keeps standing on its checkout day. Paid-ahead
-        money is an advance held until its night comes. An ended stay earned
-        its whole bill; a stay not yet started earned only its sold packages;
-        a cancelled stay earned nothing — money left on it is all held."""
-        from math import ceil
+        """The bill on the account — a stay owes what the desk wrote: the
+        booked span plus its packages. Nothing accrues night by night on its
+        own — the next day's charge only exists once the desk proceeds or
+        extends the stay, so a stay past checkout keeps standing on its
+        booked bill while flagged overdue. An early departure repriced the
+        bill to the nights slept at checkout; a stay not yet started owes
+        only its sold packages; a cancelled stay owes nothing — money left
+        on it is all held."""
         if self.status == Booking.Status.CANCELLED:
             return Decimal(0)
-        if self.status != Booking.Status.OCCUPIED:
+        if self.status == Booking.Status.RESERVED:
             # Reserved earns nothing yet — only packages already sold on it.
-            if self.status == Booking.Status.RESERVED:
-                return sum((p.amount for p in self.extra_packages.all()), Decimal(0))
-            return self.bill_total
-        if self.kind == Booking.Kind.DAY_REST:
-            return self.bill_total
-        now = timezone.now()
+            return sum((p.amount for p in self.extra_packages.all()), Decimal(0))
+        return self.bill_total
 
-        def listed(room):
-            return room.price
-
-        # Same per-room walk as `bill_total`, but each room's nights are the
-        # elapsed ones — capped at its booked span.
-        days, prices = {}, {}
-        if self.room_id:
-            booked = max(1, ceil((self.end - self.start).total_seconds() / 86400))
-            # In house = consuming tonight — the current night counts even if
-            # the booked start is still a moment ahead.
-            elapsed = max(1, ceil((now - self.start).total_seconds() / 86400))
-            days[self.room_id] = min(elapsed, booked)
-            prices[self.room_id] = self._rate_or_listed(self.room, self.rate, listed)
-        for c in self.companions.all():
-            if not c.room_id:
-                continue
-            s, e = c.start or self.start, c.end or self.end
-            booked = max(1, ceil((e - s).total_seconds() / 86400))
-            elapsed = max(0, ceil((now - s).total_seconds() / 86400))
-            days[c.room_id] = max(days.get(c.room_id, 0), min(elapsed, booked))
-            prices[c.room_id] = self._rate_or_listed(c.room, c.rate, listed)
-        rooms_total = sum(prices.get(rid, Decimal(0)) * n for rid, n in days.items())
-        return rooms_total + sum(p.amount for p in self.extra_packages.all())
+    def settle_at(self, now):
+        """`(earned, settled)` as they'll stand once the stay closes at
+        `now` — an early departure reprices `end` to the leaving moment, so
+        the bill shrinks to the nights slept; leaving at or past `end`
+        stands on the full booked bill. `end` is restored afterwards."""
+        end = self.end
+        try:
+            if self.kind != Booking.Kind.DAY_REST and self.start < now < end:
+                self.end = now
+            for key in self.DERIVED_MEMO:
+                self.__dict__.pop(key, None)
+            return self.earned_total, self.earned_paid
+        finally:
+            self.end = end
+            for key in self.DERIVED_MEMO:
+                self.__dict__.pop(key, None)
 
     @cached_property
     def tax_vat(self):
@@ -571,21 +560,21 @@ class Booking(models.Model):
 
     @cached_property
     def earned_paid(self):
-        """Money settled against the earned bill — the same rule as
-        `paid_total`, only the VAT top-up stops at what's earned so far."""
+        """Money settled against the billed account — the same rule as
+        `paid_total`, only the VAT top-up stops at what's billed."""
         money = self._money
         return money + min(self.tax_vat, max(self.earned_total - money, Decimal(0)))
 
     @cached_property
     def due_total(self):
-        """Owed to date — the earned bill past what's settled."""
+        """Owed on the bill — what's billed past what's settled."""
         return max(self.earned_total - self.earned_paid, Decimal(0))
 
     @cached_property
     def held_total(self):
-        """Advance held — money settled past the earned bill, waiting on nights
-        still to come. It matures into payment as each night passes; on an
-        early checkout it releases back to the guest or stays with the house."""
+        """Advance held — money settled past the bill. On an early checkout
+        the bill reprices to the nights slept and the released advance pays
+        the guest back or stays with the house."""
         return max(self.earned_paid - self.earned_total, Decimal(0))
 
     @property

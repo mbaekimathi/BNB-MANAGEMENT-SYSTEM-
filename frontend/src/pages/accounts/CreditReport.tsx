@@ -88,8 +88,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  per client — several owing stays roll into one line of debt. */
     const byClient = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; billed: number; paid: number; balance: number }>()
     for (const b of all) {
-      // Owed to date — the earned bill past what's settled; nights still
-      // ahead aren't debt yet.
+      // Owed on the bill — what's billed past what's settled.
       const balance = Number(b.due)
       if (b.status === 'cancelled' || balance <= 0) continue
       const key = clientKey(b)

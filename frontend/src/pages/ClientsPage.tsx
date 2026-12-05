@@ -15,7 +15,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, clientKey, enabledMethods, stayLength, useBranchProfile, validMethod,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, checkoutRelease, clientKey, enabledMethods, stayLength, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
   type ClientRow, type ConvertStayResult, type CreditTransfer, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
@@ -541,8 +541,8 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   const nightsLeft = current && current.kind !== 'day_rest'
     ? Math.max(0, Math.ceil((new Date(current.end).getTime() - Math.max(now, new Date(current.start).getTime())) / DAY))
     : 0
-  // The signed position as of today — what's owed on nights already slept,
-  // or the excess advance when paid money reaches nights past today.
+  // The signed position on the bill — what's owed on it, or the advance
+  // overpaid past it.
   const todayBal = current ? Number(current.due) - Number(current.held) : 0
 
   // Credit vouchers across all of the client's bookings — issued by room changes.
@@ -557,7 +557,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     setFlash({ text: '', bad: false })
     try {
       const next = await bnb.checkoutBooking(b.id, req)
-      const held = Number(b.held)
+      const held = checkoutRelease(b, now)
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
       if (req?.settle === 'transfer' && next.status === 'occupied') {
         // The offer parks the checkout — the stay waits on the receiver.
@@ -603,10 +603,11 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     }
   }
 
-  /** Anything to settle asks first — owed for the nights slept goes on
-   *  credit by choice; advance held refunds or stays with the house. */
+  /** Anything to settle asks first — owed on the bill goes on credit by
+   *  choice; the advance an early checkout releases refunds or stays with
+   *  the house. */
   function checkout(b: Booking) {
-    if (Number(b.due) > 0 || Number(b.held) > 0) setCheckingOut(b)
+    if (Number(b.due) > 0 || checkoutRelease(b, now) > 0) setCheckingOut(b)
     else void doCheckout(b)
   }
 
@@ -1800,10 +1801,11 @@ function ClearClient({ t, c, me, onClose, onDone }: {
   )
 }
 
-/** Confirms checking a guest out when there's money to settle — nights slept
- *  still owed go "Out on credit" so the debt stays visible; advance held for
- *  nights not slept refunds through a channel, stays with the house, or moves
- *  onto another client's account as their advance credit. */
+/** Confirms checking a guest out when there's money to settle — a balance
+ *  still owed goes "Out on credit" so the debt stays visible; the advance an
+ *  early departure releases (paid money past the repriced bill) refunds
+ *  through a channel, stays with the house, or moves onto another client's
+ *  account as their advance credit. */
 function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
   t: WorkspaceTheme
   b: Booking
@@ -1816,7 +1818,7 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
 }) {
   const tills = useApi(() => bnb.tills({ open: '1' }))
   const due = Number(b.due)
-  const held = Number(b.held)
+  const held = checkoutRelease(b, useNow(60_000).getTime())
   const [settle, setSettle] = useState<'keep' | 'refund' | 'transfer'>('keep')
   const [method, setMethod] = useState<PaymentMethod>('cash')
   /** 'transfer' — the register search and the client picked to recharge. */
@@ -1886,7 +1888,7 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
         <div className="space-y-4 px-5 py-5">
           {due > 0 && (
             <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-              {b.guest_name} still owes <b className="text-amber-600 dark:text-amber-400">{formatMoney(due)}</b> for the nights slept.
+              {b.guest_name} still owes <b className="text-amber-600 dark:text-amber-400">{formatMoney(due)}</b> on the bill.
               Checking out frees {b.room_name} and marks the stay <b>Out on credit</b> — the balance stays
               on their account and can be settled later, which flips the stay back to completed.
             </p>
@@ -1895,8 +1897,8 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
             <section>
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Settle the advance held</legend>
               <p className={`mb-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-                {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> covers
-                nights not yet slept. Refund it, hold it as advance credit on their account, or offer it to another client's.
+                {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> releases
+                over the repriced bill. Refund it, hold it as advance credit on their account, or offer it to another client's.
               </p>
               <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
                 {([

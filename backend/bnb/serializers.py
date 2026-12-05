@@ -1361,17 +1361,18 @@ class BookingSerializer(serializers.ModelSerializer):
         return str(Decimal(self.get_bill(obj)) - Decimal(self.get_paid(obj)))
 
     def get_earned(self, obj):
-        """Bill accrued to date — each elapsed night earns its rate while the
-        stay is occupied, capped at the booked span until the stay is extended;
-        equals `bill` once the stay ends."""
+        """The billed account — what the stay owes as written: the booked
+        span plus packages. Nothing accrues night by night — a stay past
+        checkout stands on its booked bill until the desk extends it."""
         return str(obj.earned_total)
 
     def get_due(self, obj):
-        """Owed to date — `earned` past what's settled."""
+        """Owed on the bill — `earned` past what's settled."""
         return str(obj.due_total)
 
     def get_held(self, obj):
-        """Advance held — settled past `earned`, waiting on nights still to come."""
+        """Advance held — settled past `earned`; an early checkout releases
+        the slice beyond the repriced bill."""
         return str(obj.held_total)
 
     def get_nightly(self, obj):

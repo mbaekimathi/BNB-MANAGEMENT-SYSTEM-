@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
+import { bnb, checkoutRelease, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
@@ -69,7 +69,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
          *  not a fresh sale (it counted when it moved). */
         used: advanceUsed(b, from, to, listed),
         /** Advance still held — settled money ahead of the nights slept. */
-        advance: Number(b.held),
+        advance: checkoutRelease(b, +to),
         receipts: pays.map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
