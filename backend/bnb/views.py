@@ -2590,9 +2590,9 @@ class TillViewSet(
         return Response(serializer.data)
 
     def _bucket_channel_totals(self, sessions):
-        """Attach `_cash_in`/`_mpesa_in`/`_card_in` (+ counts, `_cash_refunded`
-        & siblings) onto each session — the same attributes the serializer's
-        channel getters look for."""
+        """Attach `_cash_in`/`_mpesa_in`/`_card_in` (+ counts) onto each
+        session — the same attributes the serializer's channel getters look
+        for."""
         by_branch = {}
         for s in sessions:
             by_branch.setdefault(s.branch_id, []).append(s)
@@ -2647,12 +2647,10 @@ class TillViewSet(
                 window = pays[bisect_left(times, s.opened_at):bisect_left(times, end)]
                 for method, name in self._CHANNELS:
                     # Refunds file as negative payment rows — money handed
-                    # back, not received — so they count on the out side.
+                    # back, not received — so they never count in.
                     sel = [p for p in window if p[0] == method and p[2] >= 0]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
-                    refunded = [p for p in window if p[0] == method and p[2] < 0]
-                    setattr(s, f"_{name}_refunded", -sum((p[2] for p in refunded), Decimal(0)))
                 dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
                 s._advance_in = (
                     sum((p[2] for p in window if p[3]), Decimal(0))

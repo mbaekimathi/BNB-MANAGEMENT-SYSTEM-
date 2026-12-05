@@ -110,8 +110,8 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       stays,
       rows,
       payments,
-      /** Cash refunds handed back in the period — positive figure, counted
-       *  out of the drawer like the till's `refunds_cash`. */
+      /** Cash refunds handed back in the period — a positive figure, counted
+       *  in the money-out ledger. The till itself never sees refunds. */
       refundCash: sum(refunds.filter((p) => p.method === 'cash').map((p) => -Number(p.amount))),
       cashIn: byMethod('cash'),
       mpesaIn: byMethod('mpesa'),
