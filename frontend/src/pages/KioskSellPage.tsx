@@ -520,8 +520,8 @@ async function printKioskReceipt(receipt: KioskReceipt, me: Employee) {
     <title>${escHtml(receipt.number)} — Kiosk receipt</title>
     <style>
       * { margin: 0; box-sizing: border-box; }
-      body { font: 12px/1.5 'Courier New', monospace; color: #0f172a; padding: 24px; }
-      .ticket { max-width: 280px; margin: 0 auto; }
+      body { font: 12px/1.5 'Courier New', monospace; color: #0f172a; padding: 2mm 0 0; }
+      .ticket { width: 72mm; max-width: 100%; margin: 0 auto; }
       .center { text-align: center; }
       .company { font-size: 15px; font-weight: 700; letter-spacing: .04em; }
       .muted { color: #64748b; }
@@ -557,7 +557,18 @@ async function printKioskReceipt(receipt: KioskReceipt, me: Employee) {
       <div class="rule"></div>
       <p class="center muted foot">Thank you for shopping with us · ${escHtml(stamp())}</p>
     </div>
-    <script>window.addEventListener('load', () => window.print())</script>
+    <script>
+      // An 80 mm roll has no fixed page length and 'size: 80mm auto' is
+      // invalid CSS browsers drop — measure the ticket and declare a real
+      // page size so the printer feeds exactly this far and cuts once.
+      window.addEventListener('load', () => {
+        var mm = document.body.getBoundingClientRect().height / 3.7795275591 + 3
+        var tag = document.createElement('style')
+        tag.textContent = '@page { size: 80mm ' + mm.toFixed(1) + 'mm; margin: 0 }'
+        document.head.appendChild(tag)
+        window.print()
+      })
+    </script>
   </body>
 </html>`)
   win.document.close()

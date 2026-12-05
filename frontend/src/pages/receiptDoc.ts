@@ -75,6 +75,43 @@ const printHost = () => {
 
 const dash = '<div class="rc-dash"></div>'
 
+const PX_PER_MM = 96 / 25.4
+
+/** Receipts print on an 80 mm roll. CSS can't express "page as tall as the
+ *  content" — `size: 80mm auto` is invalid and browsers silently drop it —
+ *  so the receipt's rendered height is measured off-screen and written into
+ *  a real @page rule. The roll then feeds exactly the receipt's length and
+ *  the auto-cutter fires once, ~3 mm under the last line. The injected tag
+ *  is removed after printing so reports keep their normal paper size. */
+const fitPage = async (host: HTMLElement) => {
+  await Promise.all(
+    Array.from(host.querySelectorAll('img')).map((img) =>
+      img.complete ? null : new Promise<void>((r) => { img.onload = img.onerror = () => r() }),
+    ),
+  )
+  await document.fonts?.ready
+  const doc = host.firstElementChild as HTMLElement | null
+  if (!doc) return null
+  host.style.cssText = 'display:block; position:fixed; top:0; left:0; width:80mm; visibility:hidden'
+  const mm = doc.getBoundingClientRect().height / PX_PER_MM + 3
+  host.style.cssText = ''
+  const tag = document.createElement('style')
+  tag.textContent = `@media print { body { margin: 0 } } @page { size: 80mm ${mm.toFixed(1)}mm; margin: 0 }`
+  document.head.appendChild(tag)
+  return tag
+}
+
+/** Print whatever is staged in the hidden host, on a page measured to the
+ *  document's exact height. */
+const printDoc = async () => {
+  const page = await fitPage(printHost())
+  const cleanup = () => page?.remove()
+  window.addEventListener('afterprint', cleanup, { once: true })
+  window.print()
+  window.removeEventListener('afterprint', cleanup)
+  cleanup()
+}
+
 /** Centered brand block — the letterhead a till receipt carries on top. */
 const brand = (c: Company) => `
   <div class="rc-brand">
@@ -143,10 +180,11 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
     ${manyGuests ? `<p class="rc-who">${escHtml(guest)}</p>` : ''}
     ${ls.map((l) => line(l.label, l.detail, l.amount)).join('')}`).join('')
 
-  // Money received — a reservation's deposit plus every recorded payment.
+  // Money received — a reservation's deposit plus every recorded payment;
+  // nulled payments print no slip so the receipt skips them too.
   const money = [
     ...(Number(b.deposit) > 0 ? [depositPayment(b)] : []),
-    ...(b.payments ?? []).filter((p) => Number(p.amount) > 0).map(receiptPayment),
+    ...(b.payments ?? []).filter((p) => Number(p.amount) > 0 && !p.voided_at).map(receiptPayment),
   ]
   const manyPayers = new Set(money.map((m) => m.payer)).size > 1
   const paid = money.map((m) =>
@@ -191,7 +229,7 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
       <p class="rc-meta">${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</p>
     </div>`
 
-  window.print()
+  await printDoc()
 }
 
 /** Print the receipt for a single payment — the transaction in a band of its
@@ -230,5 +268,5 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
       <p class="rc-meta">${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</p>
     </div>`
 
-  window.print()
+  await printDoc()
 }
