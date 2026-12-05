@@ -2,16 +2,16 @@ import axios from 'axios'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDownToLine, ArrowUpFromLine, Calculator, ChevronDown,
-  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Pencil, Scale, Smartphone, Wallet,
+  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Pencil, Scale, Smartphone, Store, Wallet,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Stat, Textarea } from '../../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
 import { bnb, DRAWING_LABEL, EXPENSE_CATEGORIES, methodOn, useBranchProfile, type DrawingMethod, type PaymentMethod, type TillSession } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
-import { Dialog, DialogFooter } from './Dialog'
+import { Dialog, DialogFooter, TillGateDialog } from './Dialog'
 import type { AccountPageProps } from './types'
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -27,10 +27,12 @@ const commOut = (s: TillSession, method: PaymentMethod) =>
 
 
 
-export default function Counter({ t, me }: AccountPageProps) {
+export default function Counter({ t, me, view }: AccountPageProps) {
   const { data, error, loading, reload } = useApi(() => bnb.tills({ limit: 500 }))
-  const [dialog, setDialog] = useState<'' | 'open' | 'drawing' | 'close'>('')
+  const [dialog, setDialog] = useState<'' | 'open' | 'drawing' | 'close' | 'edit'>('')
   const [params, setParams] = useSearchParams()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const [flash, setFlash] = useState({ text: '', bad: false })
   const [open, setOpen] = useState<Set<number>>(new Set())
 
@@ -43,15 +45,27 @@ export default function Counter({ t, me }: AccountPageProps) {
   const held = sessions.find((s) => s.status === 'open' && s.opened_by !== me.id)
   const history = mine.filter((s) => s.status === 'closed')
 
-  /** Pick a dialog — always drops the ?open param so it can't retrigger. */
+  /** The sidebar's action links route here as sub-slugs — 'drawing' and
+   *  'edit' pop their dialogs over this page; closing returns to the till's
+   *  own URL. On the till route (`view` set) those actions live in the
+   *  sidebar, so the page keeps only the lifecycle buttons. */
+  const basePath = pathname.replace(/\/(drawing|edit)$/, '')
+  const viewAction = view === 'drawing' || view === 'edit' ? view : ''
+
+  /** Pick a dialog — always drops the ?open param so it can't retrigger, and
+   *  leaves any action sub-route so its dialog doesn't retrigger either. */
   const pick = (d: typeof dialog) => {
     setDialog(d)
     if (params.has('open')) setParams({}, { replace: true })
+    if (pathname !== basePath) navigate(basePath)
   }
 
   // ?open in the URL (e.g. the "open the till" gate link) pops the dialog once
   // sessions have loaded — but not when a till is already open.
-  const effDialog = dialog || (data && !current && !held && params.has('open') ? 'open' as const : '' as const)
+  const effDialog =
+    dialog ||
+    (data && current && viewAction ? viewAction : '') ||
+    (data && !current && !held && params.has('open') ? 'open' as const : '' as const)
 
   const toggle = (id: number) =>
     setOpen((s) => {
@@ -80,9 +94,11 @@ export default function Counter({ t, me }: AccountPageProps) {
           )}
           {current && (
             <>
-              <Button t={t} variant="ghost" onClick={() => pick('drawing')}>
-                <ArrowDownToLine className="size-3.5" /> Register drawing
-              </Button>
+              {view === undefined && (
+                <Button t={t} variant="ghost" onClick={() => pick('drawing')}>
+                  <ArrowDownToLine className="size-3.5" /> Register drawing
+                </Button>
+              )}
               <Button t={t} variant="danger" onClick={() => pick('close')}>
                 <DoorClosed className="size-3.5" /> Close till
               </Button>
@@ -161,7 +177,9 @@ export default function Counter({ t, me }: AccountPageProps) {
       <AnimatePresence>
         {effDialog === 'open' && <OpenTillDialog t={t} me={me} onClose={() => pick('')} onSaved={saved} />}
         {effDialog === 'drawing' && current && <DrawingDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
+        {effDialog === 'edit' && current && <EditTillDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
         {effDialog === 'close' && current && <CloseTillDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
+        {data && viewAction && !current && <TillGateDialog t={t} onClose={() => pick('')} owner={held?.opened_by_name} />}
       </AnimatePresence>
     </>
   )
@@ -178,8 +196,13 @@ interface TillRow {
   visa: number | null
   /** Client credit the session left unpaid — money owed, outside the drawer. */
   credit?: number | null
+  /** Credit balances settled in the window — a memo: the money already sits
+   *  inside the channel totals. */
+  creditPaid?: number | null
   /** Advance money collected — a memo: it already sits inside the channels. */
   advance?: number | null
+  /** Kiosk takings in the window — real money, but held at the kiosk. */
+  kiosk?: number | null
   /** `in` adds a green +, `out` a red −, `diff` colours over/short. */
   sign?: 'in' | 'out' | 'diff'
   strong?: boolean
@@ -194,28 +217,33 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     { key: 'cash' as const, label: 'Cash', icon: Wallet },
     { key: 'visa' as const, label: 'Visa', icon: CreditCard },
   ]).filter((c) => methodOn(profile, c.key))
-  const num = (v: string | null) => (v === null ? null : Number(v))
+  /** `null` on missing or unparseable figures — a gap renders as a dash
+   *  instead of NaN leaking into cells and row totals. */
+  const num = (v: string | null | undefined) => {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : null
+  }
   const payCount = s.cash_in_count + s.mpesa_in_count + s.card_in_count
   const rows: TillRow[] = [
     {
       label: 'Opening',
       hint: `${s.opened_by_name ?? 'staff'} · ${fmtDT(s.opened_at)}`,
-      mpesa: Number(s.opening_mpesa), cash: Number(s.opening_float), visa: Number(s.opening_card),
+      mpesa: num(s.opening_mpesa), cash: num(s.opening_float), visa: num(s.opening_card),
     },
     {
       label: 'Received',
       hint: `${payCount} ${payCount === 1 ? 'payment' : 'payments'} on bookings`,
-      mpesa: Number(s.mpesa_in), cash: Number(s.cash_in), visa: Number(s.card_in), advance: Number(s.advance_in), sign: 'in',
+      mpesa: num(s.mpesa_in), cash: num(s.cash_in), visa: num(s.card_in), advance: num(s.advance_in), creditPaid: num(s.credit_paid), kiosk: num(s.kiosk_in), sign: 'in',
     },
     {
       label: 'Drawings',
       hint: `${s.drawings.length} ${s.drawings.length === 1 ? 'drawing' : 'drawings'}`,
-      mpesa: Number(s.drawings_mpesa), cash: Number(s.drawings_cash), visa: Number(s.drawings_card), sign: 'out',
+      mpesa: num(s.drawings_mpesa), cash: num(s.drawings_cash), visa: num(s.drawings_card), sign: 'out',
     },
     {
       label: 'Expenses & stock',
       hint: 'paid spend out of the till',
-      mpesa: Number(s.expenses_mpesa) - commOut(s, 'mpesa'), cash: Number(s.expenses_cash) + Number(s.stock_out) - commOut(s, 'cash'), visa: Number(s.expenses_card) - commOut(s, 'visa'), sign: 'out',
+      mpesa: (num(s.expenses_mpesa) ?? 0) - commOut(s, 'mpesa'), cash: (num(s.expenses_cash) ?? 0) + (num(s.stock_out) ?? 0) - commOut(s, 'cash'), visa: (num(s.expenses_card) ?? 0) - commOut(s, 'visa'), sign: 'out',
     },
     {
       label: 'Commissions',
@@ -225,7 +253,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     {
       label: 'Expected',
       hint: 'drawer · plus client credit still owed',
-      mpesa: Number(s.expected_mpesa), cash: Number(s.expected), visa: Number(s.expected_card), credit: Number(s.credit_due), strong: true,
+      mpesa: num(s.expected_mpesa), cash: num(s.expected), visa: num(s.expected_card), credit: num(s.credit_due), strong: true,
     },
   ]
   if (s.closed_at) {
@@ -254,9 +282,10 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
       )
     return <>{formatMoney(v)}</>
   }
-  /** Row totals take the credit owed too — advances stay out: that money is
-   *  already counted in its channel. */
-  const rowTotal = (r: TillRow) => chans.reduce((n, c) => n + (r[c.key] ?? 0), 0) + (r.credit ?? 0)
+  /** Row totals take the credit owed too — advances and settled credit stay
+   *  out: that money is already counted in its channel. Kiosk sales count —
+   *  its takings never touch the till channels. */
+  const rowTotal = (r: TillRow) => chans.reduce((n, c) => n + (r[c.key] ?? 0), 0) + (r.credit ?? 0) + (r.kiosk ?? 0)
   const th = 'px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wider'
   const td = 'border-t border-slate-900/10 px-3 py-2.5 text-right text-sm dark:border-white/10'
   return (
@@ -272,10 +301,13 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                 </th>
               ))}
               <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><HandCoins className="size-3.5" /> Credits</span>
+                <span className="inline-flex items-center gap-1.5"><HandCoins className="size-3.5" /> Credits paid</span>
               </th>
               <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><ArrowUpFromLine className="size-3.5" /> Advances</span>
+                <span className="inline-flex items-center gap-1.5"><ArrowUpFromLine className="size-3.5" /> Advances received</span>
+              </th>
+              <th className={th}>
+                <span className="inline-flex items-center gap-1.5"><Store className="size-3.5" /> Kiosk</span>
               </th>
               <th className={th}>Total</th>
             </tr>
@@ -290,8 +322,9 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                 {chans.map((c) => (
                   <td key={c.key} className={td}>{cell(r[c.key], r.sign)}</td>
                 ))}
-                <td className={td}>{r.credit ? <span className="text-teal-700 dark:text-teal-300">{formatMoney(r.credit)}</span> : dash}</td>
+                <td className={td}>{(r.creditPaid ?? r.credit) ? <span className="text-teal-700 dark:text-teal-300">{formatMoney((r.creditPaid ?? r.credit)!)}</span> : dash}</td>
                 <td className={td}>{r.advance ? <span className="text-violet-700 dark:text-violet-300">{formatMoney(r.advance)}</span> : dash}</td>
+                <td className={td}>{r.kiosk ? <span className="text-indigo-700 dark:text-indigo-300">{formatMoney(r.kiosk)}</span> : dash}</td>
                 <td className={td}>{cell(rowTotal(r), r.sign)}</td>
               </tr>
             ))}

@@ -23,7 +23,7 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   history: TransactionHistory,
 }
 
-export default function AccountsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
+export default function AccountsPage({ item, t, me, view }: { item: NavItem; t: WorkspaceTheme; me: Employee; view?: string }) {
   const Page = PAGES[item.slug] ?? IncomeRecords
   return (
     <div className="space-y-5">
@@ -38,7 +38,7 @@ export default function AccountsPage({ item, t, me }: { item: NavItem; t: Worksp
           />
         </Panel>
       ) : (
-        <Page t={t} me={me} item={item} />
+        <Page t={t} me={me} item={item} view={view} />
       )}
     </div>
   )

@@ -2520,7 +2520,7 @@ class TillViewSet(
                     booking__branch_id=branch_id,
                     voided_at__isnull=True,
                     created_at__gte=first_open,
-                ).values_list("method", "created_at", "amount", "prepayment"),
+                ).values_list("method", "created_at", "amount", "prepayment", "paid_at", "booking__actual_end"),
                 key=lambda p: p[1],
             )
             times = [p[1] for p in pays]
@@ -2545,6 +2545,14 @@ class TillViewSet(
                 )
             )
             owed_times = [o[0] for o in owed]
+            # Kiosk takings — held at the kiosk, never through the till.
+            ksales = sorted(
+                KioskReceipt.objects.filter(
+                    branch_id=branch_id, created_at__gte=first_open,
+                ).values_list("created_at", "total"),
+                key=lambda k: k[0],
+            )
+            ks_times = [k[0] for k in ksales]
             for s in group:
                 # Sessions don't overlap, so each window is one slice of the
                 # sorted payments — bisect it instead of scanning every row.
@@ -2561,6 +2569,14 @@ class TillViewSet(
                 )
                 owed_slice = owed[bisect_left(owed_times, s.opened_at):bisect_left(owed_times, end)]
                 s._credit_due = sum((o[1] for o in owed_slice), Decimal(0))
+                # Credit settled in the window — payments stamped after the
+                # stay's checkout (a completed stay takes no payments).
+                s._credit_paid = sum(
+                    (p[2] for p in window if p[5] is not None and (p[4] or p[1]) > p[5]),
+                    Decimal(0),
+                )
+                ks_slice = ksales[bisect_left(ks_times, s.opened_at):bisect_left(ks_times, end)]
+                s._kiosk_in = sum((k[1] for k in ks_slice), Decimal(0))
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()

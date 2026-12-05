@@ -2531,6 +2531,8 @@ class TillSessionSerializer(serializers.ModelSerializer):
     card_in_count = serializers.SerializerMethodField()
     advance_in = serializers.SerializerMethodField()
     credit_due = serializers.SerializerMethodField()
+    credit_paid = serializers.SerializerMethodField()
+    kiosk_in = serializers.SerializerMethodField()
     expected = serializers.SerializerMethodField()
     expected_mpesa = serializers.SerializerMethodField()
     expected_card = serializers.SerializerMethodField()
@@ -2548,7 +2550,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
             "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
-            "advance_in", "credit_due",
+            "advance_in", "credit_due", "credit_paid", "kiosk_in",
             "expected", "expected_mpesa", "expected_card",
             "over_short", "over_short_mpesa", "over_short_card",
         ]
@@ -2711,6 +2713,41 @@ class TillSessionSerializer(serializers.ModelSerializer):
         if hasattr(obj, "_credit_due"):
             return str(Decimal(obj._credit_due))
         return str(sum((b.due_total for b in self._credit_bookings(obj)), Decimal(0)))
+
+    def _credit_paid(self, obj):
+        """Credit balances settled inside the session — money recorded after
+        the stay's checkout. A completed stay takes no payments, so a payment
+        stamped past `actual_end` was paying off a credit. The money already
+        sits inside the channel totals — a memo column like advances."""
+        if hasattr(obj, "_credit_paid"):
+            return Decimal(obj._credit_paid)
+        end = obj.closed_at or timezone.now()
+        return sum(
+            (
+                amount
+                for amount, paid_at, created, actual_end in BookingPayment.objects.filter(
+                    booking__branch=obj.branch, voided_at__isnull=True,
+                    booking__actual_end__isnull=False,
+                    created_at__gte=obj.opened_at, created_at__lt=end,
+                ).values_list("amount", "paid_at", "created_at", "booking__actual_end")
+                if (paid_at or created) > actual_end
+            ),
+            Decimal(0),
+        )
+
+    def get_credit_paid(self, obj):
+        return str(self._credit_paid(obj))
+
+    def get_kiosk_in(self, obj):
+        """Kiosk sales taken inside the session window — its takings are held
+        at the kiosk and never pass through the till channels."""
+        if hasattr(obj, "_kiosk_in"):
+            return str(Decimal(obj._kiosk_in))
+        end = obj.closed_at or timezone.now()
+        return str(KioskReceipt.objects.filter(
+            branch=obj.branch,
+            created_at__gte=obj.opened_at, created_at__lt=end,
+        ).aggregate(s=Sum("total"))["s"] or Decimal(0))
 
     def _expected(self, obj):
         """The drawer only holds cash — M-Pesa/card spending doesn't touch it.

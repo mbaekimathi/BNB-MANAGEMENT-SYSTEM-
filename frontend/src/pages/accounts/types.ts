@@ -11,4 +11,7 @@ export interface AccountPageProps {
   branch?: number
   /** Scope label for the sheet header — 'All branches' or the picked branch's name. */
   scope?: string
+  /** The sub-slug that routed here — pages whose actions sit in the sidebar
+   *  as links (the till's 'drawing' / 'edit') read it to pop their dialog. */
+  view?: string
 }

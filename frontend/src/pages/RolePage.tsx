@@ -959,7 +959,7 @@ export default function RolePage() {
     content = <TicketsPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
   else if (recep?.slug === 'room-availability') content = <RoomAvailabilityPage item={active} t={workspace.theme} me={user} />
   /** Receptionists don't clock in — the till page is their shift start/end. */
-  else if (recep?.slug === 'till') content = <AccountsPage item={{ ...active, slug: 'counter' }} t={workspace.theme} me={user} />
+  else if (recep?.slug === 'till') content = <AccountsPage item={{ ...active, slug: 'counter' }} t={workspace.theme} me={user} view={subSlug} />
   else if (recep?.slug === 'accounts' && subSlug in MOVED_REPORTS)
     content = <Navigate to={`${basePath}/reports/${MOVED_REPORTS[subSlug]}`} replace />
   else if (recep?.slug === 'accounts' || mgr?.slug === 'accounts') content = <AccountsPage item={active} t={workspace.theme} me={user} />

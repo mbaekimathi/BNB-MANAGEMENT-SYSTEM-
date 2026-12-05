@@ -35,6 +35,7 @@ import {
   PackageCheck,
   PackageSearch,
   Palette,
+  Pencil,
   Plus,
   Receipt,
   Settings,
@@ -149,6 +150,8 @@ const tillInOut: NavItem = {
   description: 'Open the till to start your shift, close it to end — your attendance follows the session.',
   children: [
     { slug: '', label: 'Open / close till', short: 'Till', icon: Calculator, description: 'Open the till to start your shift, close it to end — your attendance follows the session.' },
+    { slug: 'drawing', label: 'Register drawing', short: 'Drawing', icon: ArrowDownToLine, description: 'Money drawn from the till mid-session — cash, M-Pesa or Visa card.' },
+    { slug: 'edit', label: 'Edit till details', short: 'Edit', icon: Pencil, description: 'Correct the open session’s opening floats and note.' },
   ],
 }
 
@@ -168,7 +171,7 @@ const REPORT_CHILDREN: NavItem[] = [
   { slug: '', label: 'General money flow report', short: 'Money flow', icon: ArrowLeftRight, description: 'Sales and expenses across all channels — the net position for any period.' },
   { slug: 'cash', label: 'Cash summary report', short: 'Cash report', icon: FileBarChart, description: 'Shift cash summary — room ledger plus M-Pesa, cash and Visa summaries.' },
   { slug: 'expenses', label: 'Expenses report', short: 'Expenses', icon: Banknote, description: 'Branch spending by category and payee — paid and pending expenses for any period.' },
-  { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-room stays, nights and revenue for any period.' },
+  { slug: 'rooms', label: 'Room summary report', short: 'Room report', icon: BedDouble, description: 'Per-stay ledger — guests, payments, balances, advances and credit for any period.' },
   { slug: 'clients', label: 'Client summary report', short: 'Client report', icon: Users, description: 'Per-client stays, spend, vouchers and extra packages.' },
   { slug: 'referrals', label: 'Referral summary report', short: 'Referral report', icon: Gift, description: 'Gift vouchers earned, matured and redeemed.' },
   { slug: 'packages', label: 'Extra packages report', short: 'Package report', icon: PackageSearch, description: 'Extra package sales by item, guest and period.' },

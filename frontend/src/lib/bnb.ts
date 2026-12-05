@@ -1476,6 +1476,13 @@ export interface TillSession {
   /** Client balances the session checked out still owing — guests who left
    *  unpaid in the window (a settled debt drops back off). */
   credit_due: string
+  /** Credit balances settled inside the session — payments recorded after a
+   *  stay's checkout (a completed stay takes no payments). A memo: the money
+   *  already sits inside the channel totals, like `advance_in`. */
+  credit_paid: string
+  /** Kiosk sales taken inside the session — real money, but held at the
+   *  kiosk: it never passes through the till channels. */
+  kiosk_in: string
   /** What each channel should hold: opening + payments in − channel drawings. */
   expected: string
   expected_mpesa: string
