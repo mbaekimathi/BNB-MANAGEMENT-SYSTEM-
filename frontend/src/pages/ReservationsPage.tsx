@@ -1096,8 +1096,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // so the desk knows the account carries a balance before registering them.
   const owedTotal = credit ? Number(credit.owed) : 0
   const refMatch = phoneComplete(form.ref_phone) ? clients.find((c) => tail9(c.phone) === tail9(form.ref_phone)) : undefined
-  // One referral per booking — offered when the client is new to the branch.
-  const offerRef = !known
+  // One referral per booking — offered on every registration, new or
+  // returning, so a repeat client's referrer still earns the voucher.
   // A referrer counts as captured once either field holds something — the
   // referral chip then reads as filled and reopens its popup for editing.
   // A Bookings.com referral counts on its own — it needs neither field.
@@ -1518,15 +1518,15 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
    *  than unfolding on the card. `summary` non-null means the section already
    *  holds data: the chip shows it and reopens the popup for editing; `bad`
    *  flags a field error sitting inside the popup. */
-  const addBtn = (label: string, summary: string | null, Icon: LucideIcon, onClick: () => void, opts: { amber?: boolean; bad?: boolean } = {}) => {
-    const { amber = false, bad = false } = opts
+  const addBtn = (label: string, summary: string | null, Icon: LucideIcon, onClick: () => void, opts: { amber?: boolean; red?: boolean; bad?: boolean } = {}) => {
+    const { amber = false, red = false, bad = false } = opts
     const filled = summary !== null
-    const tone = bad
+    const tone = bad || red
       ? 'border-rose-500/50 bg-rose-500/[0.06] hover:border-rose-500/80'
       : amber
         ? 'border-amber-500/40 bg-amber-500/[0.05] hover:border-amber-500/70 hover:bg-amber-500/10 dark:border-amber-400/30 dark:bg-amber-400/[0.05] dark:hover:border-amber-400/60'
         : `${t.chip} ${t.cardHover}`
-    const mark = bad ? 'text-rose-500' : amber ? 'text-amber-500 dark:text-amber-300' : filled ? 'text-emerald-500' : t.muted
+    const mark = bad || red ? 'text-rose-500' : amber ? 'text-amber-500 dark:text-amber-300' : filled ? 'text-emerald-500' : t.muted
     return (
       <button
         type="button" onClick={onClick}
@@ -2297,18 +2297,18 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           { bad: !!errors.tax_reference },
         )}
       </section>
-      {offerRef && (
-        <section>
-          <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
-            <Gift className="mr-1 inline size-3.5" /> Referral voucher (optional)
-          </legend>
-          {addBtn(
-            'Add who referred them', hasRef ? `Referred by ${refOta ? 'Bookings.com' : form.ref_name.trim() || form.ref_phone.trim()}` : null,
-            Gift, () => setRefOpen(true),
-            { amber: true, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
-          )}
-        </section>
-      )}
+      <section>
+        <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
+          <Gift className="mr-1 inline size-3.5" /> Referral voucher (optional)
+        </legend>
+        {addBtn(
+          'Add who referred them', hasRef ? `Referred by ${refOta ? 'Bookings.com' : form.ref_name.trim() || form.ref_phone.trim()}` : null,
+          Gift, () => setRefOpen(true),
+          // A returning client still earns their referrer the voucher — the chip
+          // flags red so the desk doesn't skip it as an already-known guest.
+          { amber: !known, red: known, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
+        )}
+      </section>
     </div>
   )
 
