@@ -902,8 +902,9 @@ function SuggestList({ t, items, onPick }: { t: WorkspaceTheme; items: GuestRef[
 }
 
 /** One payment row's editable fields on the payment card — an untouched field
- *  falls back to the room-holder's full charge paid in cash. */
-type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string; till?: string }
+ *  falls back to the room-holder's full charge paid in cash. `split` adds a
+ *  second channel for a guest paying two ways at once (M-Pesa plus cash). */
+type PayEdit = { amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string; till?: string; split?: boolean; method2?: PaymentMethod | ''; amount2?: string; reference2?: string }
 
 /** Wizard card transition — the card flips around its vertical axis, the direction
  *  following the navigation (next tips it left, back tips it right). */
@@ -1216,14 +1217,21 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const tillPicks = useTillPicks(earliestPaid)
   const tillFor = (paid_at: string, stored?: string) => stored ?? suggestTill(tillPicks.open, tillPicks.sessions, paid_at)
   /** A payment row's live value — untouched fields default to the full charge,
-   *  but the method stays unset until the receptionist picks one. */
+   *  but the method stays unset until the receptionist picks one. A split leg
+   *  the desk hasn't typed into auto-balances to the rest of the due. */
   const payRow = (gi: number, due: number) => {
     const e = payEdits[gi] ?? {}
+    // What an untouched split leg settles to — the due minus the other leg.
+    const rest = (v: string) => String(Math.max(0, Math.round((due - (Number(v) || 0)) * 100) / 100))
     // Time paid defaults to now (ticking until the receptionist overrides it).
     const paid_at = e.paid_at ?? localDT(new Date(payNow.getTime()))
+    const amount = e.amount ?? (e.split && e.amount2?.trim() ? rest(e.amount2) : due > 0 ? String(due) : '')
     return {
-      amount: e.amount ?? (due > 0 ? String(due) : ''), method: e.method ?? '', reference: e.reference ?? '',
+      amount, method: e.method ?? '', reference: e.reference ?? '',
       note: e.note ?? '',
+      split: e.split ?? false,
+      method2: e.method2 ?? '', reference2: e.reference2 ?? '',
+      amount2: e.amount2 ?? (e.split ? rest(amount) : ''),
       paid_at,
       till: tillFor(paid_at, e.till),
     }
@@ -1233,6 +1241,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
   const setPay = <K extends keyof PayEdit>(gi: number, k: K, v: PayEdit[K]) =>
     setPayEdits((m) => ({ ...m, [gi]: { ...(m[gi] ?? {}), [k]: v } }))
+  /** A method's display name for a split leg's amount label ('M-Pesa amount'). */
+  const legLabel = (m: PaymentMethod | '') => checkinMethods.find((o) => o.value === m)?.label ?? 'Amount'
 
   /** The reservation's prepayment row — a blank amount means no money collected
    *  now; an amount needs a method (and a code for the channels that leave one).
@@ -1257,6 +1267,15 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     if (rt !== undefined && rt !== '' && !(Number(rt) >= 0)) return false
     // Pay-later marks the whole balance due — nothing else on the row matters.
     if (r.method === 'later') return true
+    if (r.split) {
+      // Both legs settle real money — each needs a positive amount and a usable
+      // channel (plus the transaction code where the channel leaves one).
+      if (!(Number(r.amount) > 0) || !(Number(r.amount2) > 0)) return false
+      if (!r.method || !r.method2) return false
+      if (needsRef(r.method) && !r.reference.trim()) return false
+      if (needsRef(r.method2) && !r.reference2.trim()) return false
+      return true
+    }
     const amt = r.amount.trim()
     if (!amt) return true
     if (!(Number(amt) > 0)) return false
@@ -1277,7 +1296,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     ? (preRow.method && Number(preRow.amount) > 0 ? Number(preRow.amount) : 0)
     : payers.reduce((n, p) => {
         const r = payRow(p.gi, dueFor(p))
-        return r.method === 'later' || !r.amount.trim() ? n : n + (Number(r.amount) || 0)
+        if (r.method === 'later' || !r.amount.trim()) return n
+        return n + (Number(r.amount) || 0) + (r.split ? Number(r.amount2) || 0 : 0)
       }, 0)
   // The room share of the bill — packages bill on top but their sales aren't
   // room payments, so the voucher neither earns on them nor waits on them.
@@ -1400,18 +1420,31 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             : []
           : tillOpen || mode !== 'reserve'
             ? payers
-                .map((p) => {
+                .flatMap((p) => {
                   const r = payRow(p.gi, dueFor(p))
                   // 'later' writes a zero-amount marker — the balance stays due
                   // and the guest settles it on arrival or during the stay.
                   const later = r.method === 'later'
-                  return {
-                    guest: p.gi, amount: later ? 0 : Number(r.amount), method: validMethod(checkinMethods, r.method) as PaymentMethod,
-                    reference: later ? '' : r.reference.trim(),
+                  const shared = {
+                    guest: p.gi,
                     note: r.note.trim(),
                     paid_at: later ? null : r.paid_at ? new Date(r.paid_at).toISOString() : null,
                     till: later || !r.till ? undefined : Number(r.till),
                   }
+                  // A split settles through two channels — each leg records its
+                  // own payment row (and receipt) against the same guest.
+                  if (r.split && !later) {
+                    return [
+                      { ...shared, amount: Number(r.amount), method: validMethod(checkinMethods, r.method) as PaymentMethod, reference: r.reference.trim() },
+                      { ...shared, amount: Number(r.amount2), method: validMethod(payMethods, r.method2) as PaymentMethod, reference: r.reference2.trim() },
+                    ]
+                  }
+                  return [{
+                    ...shared,
+                    amount: later ? 0 : Number(r.amount),
+                    method: validMethod(checkinMethods, r.method) as PaymentMethod,
+                    reference: later ? '' : r.reference.trim(),
+                  }]
                 })
                 .filter((p) => p.amount > 0 || p.method === 'later')
             : [],
@@ -2193,7 +2226,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             {payers.map((p) => {
               const due = dueFor(p)
               const row = payRow(p.gi, due)
-              const paid = Number(row.amount) || 0
+              const paid = (Number(row.amount) || 0) + (row.split ? Number(row.amount2) || 0 : 0)
               const bal = due - paid
               return (
                 <div key={p.gi} className={`overflow-hidden ${t.radius} ${t.chip}`}>
@@ -2210,7 +2243,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                   </p>
                   <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                     <Select
-                      t={t} label="Method" value={validMethod(checkinMethods, row.method)}
+                      t={t} label={row.split ? 'Method 1' : 'Method'} value={validMethod(checkinMethods, row.method)}
                       onChange={(e) => {
                         const m = e.target.value as PaymentMethod | ''
                         setPay(p.gi, 'method', m)
@@ -2219,7 +2252,12 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                           // Pay later moves no money — the row is a zero marker.
                           setPay(p.gi, 'amount', '0')
                           setPay(p.gi, 'reference', '')
+                          setPay(p.gi, 'split', false)
+                          setPay(p.gi, 'method2', '')
+                          setPay(p.gi, 'amount2', '')
+                          setPay(p.gi, 'reference2', '')
                           clearErr(`p${p.gi}amount`); clearErr(`p${p.gi}reference`); clearErr(`p${p.gi}paid_at`)
+                          clearErr(`p${p.gi}method2`); clearErr(`p${p.gi}amount2`); clearErr(`p${p.gi}reference2`)
                         } else {
                           if (row.method === 'later') setPay(p.gi, 'amount', String(due))
                           // Switching to cash drops the reference — cash leaves no code.
@@ -2238,7 +2276,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                       error={errors[`p${p.gi}rate`]}
                     />
                     <Input
-                      t={t} label="Amount received" type="number" min={0} step="0.01"
+                      t={t} label={row.split ? `${legLabel(row.method)} amount` : 'Amount received'} type="number" min={0} step="0.01"
                       value={row.amount} onChange={(e) => { setPay(p.gi, 'amount', e.target.value); clearErr(`p${p.gi}amount`) }}
                       error={errors[`p${p.gi}amount`]} disabled={row.method === 'later'}
                     />
@@ -2250,7 +2288,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                       <>
                         {row.method !== '' && row.method !== 'cash' && (
                           <Input
-                            t={t} label={needsRef(row.method) ? 'Reference' : 'Reference (optional)'} required={needsRef(row.method)}
+                            t={t} label={needsRef(row.method) ? (row.split ? 'Reference 1' : 'Reference') : (row.split ? 'Reference 1 (optional)' : 'Reference (optional)')} required={needsRef(row.method)}
                             value={row.reference}
                             onChange={(e) => { setPay(p.gi, 'reference', e.target.value.toUpperCase()); clearErr(`p${p.gi}reference`) }}
                             error={errors[`p${p.gi}reference`]} placeholder="Transaction / M-Pesa code" autoComplete="off"
@@ -2270,6 +2308,63 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                               required={!tillPicks.open} dayIso={row.paid_at}
                             />
                           </div>
+                        )}
+                      </>
+                    )}
+                    {row.method !== '' && row.method !== 'later' && (
+                      <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold sm:col-span-2 ${t.radius} ${t.chip}`}>
+                        <input
+                          type="checkbox" checked={row.split}
+                          onChange={(e) => {
+                            setPay(p.gi, 'split', e.target.checked)
+                            // Toggling resets the second leg — its amount derives
+                            // from the rest of the due until the desk types it.
+                            setPay(p.gi, 'method2', '')
+                            setPay(p.gi, 'amount2', '')
+                            setPay(p.gi, 'reference2', '')
+                            clearErr(`p${p.gi}method2`); clearErr(`p${p.gi}amount2`); clearErr(`p${p.gi}reference2`)
+                          }}
+                          className="size-4 shrink-0 accent-sky-600"
+                        />
+                        Split across two methods — e.g. M-Pesa + cash
+                      </label>
+                    )}
+                    {row.split && row.method !== 'later' && (
+                      <>
+                        <Select
+                          t={t} label="Method 2" value={validMethod(payMethods, row.method2)} required
+                          onChange={(e) => {
+                            const m = e.target.value as PaymentMethod | ''
+                            setPay(p.gi, 'method2', m)
+                            clearErr(`p${p.gi}method2`)
+                            // Switching to cash drops the reference — cash leaves no code.
+                            if (m === 'cash') { setPay(p.gi, 'reference2', ''); clearErr(`p${p.gi}reference2`) }
+                          }}
+                          error={errors[`p${p.gi}method2`]}
+                        >
+                          <option value="" disabled>Pick a method</option>
+                          {payMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </Select>
+                        <Input
+                          t={t} label={`${legLabel(row.method2)} amount`} type="number" min={0} step="0.01" required
+                          value={row.amount2}
+                          onChange={(e) => { setPay(p.gi, 'amount2', e.target.value); clearErr(`p${p.gi}amount2`) }}
+                          error={errors[`p${p.gi}amount2`]} disabled={row.method2 === ''}
+                        />
+                        {row.method2 !== '' && row.method2 !== 'cash' && (
+                          <Input
+                            t={t} label={needsRef(row.method2) ? 'Reference 2' : 'Reference 2 (optional)'} required={needsRef(row.method2)}
+                            value={row.reference2}
+                            onChange={(e) => { setPay(p.gi, 'reference2', e.target.value.toUpperCase()); clearErr(`p${p.gi}reference2`) }}
+                            error={errors[`p${p.gi}reference2`]} placeholder="Transaction / M-Pesa code" autoComplete="off"
+                          />
+                        )}
+                        {paid !== due && (
+                          <p className={`px-3 py-2.5 text-xs sm:col-span-2 ${t.radius} ${t.chip}`}>
+                            {paid < due
+                              ? `${formatMoney(paid)} collected now — ${formatMoney(due - paid)} stays on the bill.`
+                              : `${formatMoney(paid)} collected — ${formatMoney(paid - due)} over the bill, held as advance.`}
+                          </p>
                         )}
                       </>
                     )}
@@ -2330,7 +2425,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         ? /^(guest_|guests$|companions$)/.test(k)
         : i === 2
           ? /^(room|start|end|days|hours)$/.test(k)
-          : /^(deposit|payments?|packages|detail|tax_reference|pre_|referrer_)/.test(k) || /^p\d+(amount|method|reference|paid_at|rate)$/.test(k)
+          : /^(deposit|payments?|packages|detail|tax_reference|pre_|referrer_)/.test(k) || /^p\d+(amount2?|method2?|reference2?|paid_at|rate)$/.test(k)
 
   /** Per-card gate — Next only advances when the current card passes its checks. */
   const cardOk = (i: number) => {
@@ -2371,6 +2466,17 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           const rt = payEdits[p.gi]?.rate?.trim()
           if (rt !== undefined && rt !== '' && !(Number(rt) >= 0)) errs[`p${p.gi}rate`] = 'Enter a valid rate.'
           if (row.method === 'later') continue
+          if (row.split) {
+            // Two legs settle the payment — each needs a positive amount and a
+            // real channel (plus the transaction code where one leaves one).
+            if (!(Number(row.amount) > 0)) errs[`p${p.gi}amount`] = 'Enter a valid amount.'
+            if (!(Number(row.amount2) > 0)) errs[`p${p.gi}amount2`] = 'Enter a valid amount.'
+            if (!row.method) errs[`p${p.gi}method`] = 'Pick the payment method.'
+            else if (needsRef(row.method) && !row.reference.trim()) errs[`p${p.gi}reference`] = 'Add the transaction code.'
+            if (!row.method2) errs[`p${p.gi}method2`] = 'Pick the second method.'
+            else if (needsRef(row.method2) && !row.reference2.trim()) errs[`p${p.gi}reference2`] = 'Add the transaction code.'
+            continue
+          }
           const amt = row.amount.trim()
           if (!amt) continue
           if (!(Number(amt) > 0)) {
