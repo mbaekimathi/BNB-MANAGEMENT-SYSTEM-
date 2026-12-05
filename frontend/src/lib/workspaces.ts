@@ -646,11 +646,12 @@ export const WORKSPACES: Record<Role, Workspace> = {
         ],
       },
       {
-        slug: 'kiosk', label: 'Kiosk management', short: 'Kiosk', icon: Store, description: 'Items, stock and sales for the branch kiosk.',
+        slug: 'kiosk', label: 'Kiosk management', short: 'Kiosk', icon: Store, description: 'Sell at the kiosk, manage its items and stock, and review reports.',
         children: [
-          { slug: '', label: 'Items & stock', short: 'Items', icon: Package, description: 'Kiosk items — register them and move stock in and out.' },
+          { slug: '', label: 'Sell', short: 'Sell', icon: ShoppingCart, description: 'The kiosk selling screen — tap items into the cart, then approve the sale with your 6-digit code.' },
+          { slug: 'items', label: 'Items & stock', short: 'Items', icon: Package, description: 'Kiosk items — register them and move stock in and out.' },
           { slug: 'register', label: 'Register item', short: 'Register', icon: Plus, description: 'Add an item the kiosk sells — category, name, price and picture.' },
-          { slug: 'reports', label: 'Kiosk reports', short: 'Reports', icon: FileBarChart, description: 'Receipts, sales, stock movements and stock levels.' },
+          { slug: 'reports', label: 'Kiosk reports', short: 'Reports', icon: FileBarChart, description: 'Cash flow, stock flow and item analytics.' },
         ],
       },
       {

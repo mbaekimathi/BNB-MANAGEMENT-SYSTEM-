@@ -28,8 +28,10 @@ export default function KioskItemsPage({ item, t, me, view = 'list' }: { item: N
   const navigate = useNavigate()
   const { pathname } = useLocation()
 
-  /** Register is a dialog over this list — the /register URL opens it, closing returns here. */
-  const listPath = pathname.replace(/\/register$/, '')
+  /** Register is a dialog over this list — the /register URL opens it, closing
+   *  returns to the items list at /kiosk/items. */
+  const kioskBase = pathname.replace(/\/(items|register)$/, '')
+  const listPath = `${kioskBase}/items`
   const editingItem = view === 'register' ? null : editing
 
   const items = useMemo(
@@ -60,7 +62,7 @@ export default function KioskItemsPage({ item, t, me, view = 'list' }: { item: N
               <Button t={t} variant="ghost" onClick={() => setSaleOpen(true)}>
                 <ShoppingCart className="size-3.5" /> Record sale
               </Button>
-              <Button t={t} onClick={() => { setEditing(null); navigate(`${listPath}/register`) }}>
+              <Button t={t} onClick={() => { setEditing(null); navigate(`${kioskBase}/register`) }}>
                 <Plus className="size-3.5" /> Register item
               </Button>
             </div>

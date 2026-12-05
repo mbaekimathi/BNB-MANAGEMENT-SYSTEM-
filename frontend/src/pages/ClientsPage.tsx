@@ -962,27 +962,27 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             live: once the client checks out `current` clears and they fold
             back into the history and transaction rows. */}
         {current && bookingHasNotes(current) && (
-          <div className={`relative mt-5 border-t pt-4 ${t.sidebarDivider}`}>
-            <p className={`mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>
-              <Star className="size-3.5 fill-amber-400 text-amber-400" /> Notes on this stay
+          <div className={`relative mt-5 border border-amber-500/40 bg-amber-500/10 px-4 py-3.5 ring-1 ring-inset ring-amber-500/20 dark:border-amber-400/30 dark:bg-amber-400/[0.07] ${t.radius}`}>
+            <p className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              <Star className="size-4 fill-amber-400 text-amber-400" /> Notes on this stay
             </p>
-            <ul className="space-y-1.5 text-xs">
+            <ul className="space-y-1.5 text-sm">
               {!!current.guest_notes?.trim() && (
                 <li className="flex gap-2">
-                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>Guest</span>
-                  <span className="min-w-0">{current.guest_notes}</span>
+                  <span className="w-24 shrink-0 font-semibold text-amber-700/80 dark:text-amber-300/70">Guest</span>
+                  <span className="min-w-0 font-medium">{current.guest_notes}</span>
                 </li>
               )}
               {(current.payments ?? []).filter((p) => !!p.note?.trim()).map((p) => (
                 <li key={p.id} className="flex gap-2">
-                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>{p.receipt_number || 'Payment'}</span>
-                  <span className="min-w-0">{p.note}</span>
+                  <span className="w-24 shrink-0 font-semibold text-amber-700/80 dark:text-amber-300/70">{p.receipt_number || 'Payment'}</span>
+                  <span className="min-w-0 font-medium">{p.note}</span>
                 </li>
               ))}
               {!!current.referral?.note?.trim() && (
                 <li className="flex gap-2">
-                  <span className={`w-24 shrink-0 font-semibold ${t.muted}`}>Referral</span>
-                  <span className="min-w-0">{current.referral.note}</span>
+                  <span className="w-24 shrink-0 font-semibold text-amber-700/80 dark:text-amber-300/70">Referral</span>
+                  <span className="min-w-0 font-medium">{current.referral.note}</span>
                 </li>
               )}
             </ul>

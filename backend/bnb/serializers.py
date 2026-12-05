@@ -13,7 +13,7 @@ from rest_framework import serializers
 from accounts.models import User, six_digit_code
 
 from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
-from .permissions import TICKET_ASSIGN_ROLES
+from .permissions import BRANCH_ROLES, KIOSK_SELL_ROLES, TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
 PIN_RE = re.compile(r"\d{6}")
@@ -2978,15 +2978,38 @@ class KioskReceiptSerializer(serializers.ModelSerializer):
     total = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     lines = KioskMovementSerializer(many=True, read_only=True)
     sale_lines = serializers.ListField(child=KioskSaleLineSerializer(), write_only=True)
+    # The selling screen asks the staff member serving to key in their 6-digit
+    # code — the receipt is then attributed to them, not whoever holds the
+    # session. Blank keeps the caller as the seller (the dialogs don't ask).
+    staff_code = serializers.CharField(write_only=True, required=False, allow_blank=True, validators=[six_digit_code])
     created_by_name = serializers.CharField(source="created_by.get_full_name", read_only=True, default=None)
 
     class Meta:
         model = KioskReceipt
         fields = [
             "id", "number", "branch", "branch_name", "method", "method_label",
-            "total", "note", "lines", "sale_lines", "created_by_name", "created_at",
+            "total", "note", "lines", "sale_lines", "staff_code", "created_by_name", "created_at",
         ]
         read_only_fields = ["id", "number", "created_at"]
+
+    def validate(self, attrs):
+        code = (attrs.pop("staff_code", "") or "").strip()
+        attrs["approver"] = None
+        if code:
+            approver = User.objects.filter(code=code, status=User.Status.ACTIVE, is_active=True).first()
+            if not approver:
+                raise serializers.ValidationError({"staff_code": "No active staff member has this 6-digit code."})
+            if approver.role not in KIOSK_SELL_ROLES:
+                raise serializers.ValidationError(
+                    {"staff_code": f"{approver.get_full_name() or 'This staff member'} can't approve kiosk sales."}
+                )
+            branch = attrs.get("branch")
+            if approver.role in BRANCH_ROLES and branch and approver.branch_id != branch.id:
+                raise serializers.ValidationError(
+                    {"staff_code": f"{approver.get_full_name() or 'This staff member'} isn't allocated to {branch.name}."}
+                )
+            attrs["approver"] = approver
+        return attrs
 
     def validate_sale_lines(self, value):
         if not value:
@@ -3004,10 +3027,12 @@ class KioskReceiptSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         lines = validated_data.pop("sale_lines")
         request = self.context["request"]
+        # A staff code approving the sale files it under that staff member.
+        seller = validated_data.get("approver") or request.user
         with transaction.atomic():
             receipt = KioskReceipt.objects.create(
                 branch=validated_data["branch"], method=validated_data.get("method", KioskReceipt.Method.CASH),
-                note=validated_data.get("note", ""), created_by=request.user, total=0,
+                note=validated_data.get("note", ""), created_by=seller, total=0,
             )
             # Lock the item rows in a stable order, then check stock inside the
             # lock so two sales can't race past each other's availability check.
@@ -3032,7 +3057,7 @@ class KioskReceiptSerializer(serializers.ModelSerializer):
                 movements.append(KioskMovement(
                     item=item, kind=KioskMovement.Kind.OUT, reason=KioskMovement.Reason.SALE,
                     quantity=qty, unit_price=item.price, amount=amount, receipt=receipt,
-                    balance_after=item.quantity, created_by=request.user,
+                    balance_after=item.quantity, created_by=seller,
                 ))
                 total += amount
             KioskMovement.objects.bulk_create(movements)

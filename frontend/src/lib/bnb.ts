@@ -1714,6 +1714,8 @@ export interface KioskReceipt {
 export interface KioskSaleRegister {
   method: KioskMethod
   note?: string
+  /** The serving staff member's 6-digit code — approves the sale and files it under their name. */
+  staff_code?: string
   sale_lines: { item: number; quantity: number }[]
 }
 
@@ -2069,11 +2071,11 @@ export const bnb = {
   /** A manual stock adjustment — a restock or a non-sale stock out. */
   moveKioskStock: (data: KioskMoveRegister) => api.post<KioskMovement>('/bnb/kiosk-movements/', data).then((r) => r.data),
 
-  kioskReceipts: share((params: RangeQuery = {}) => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/', { params }).then((r) => r.data)),
+  kioskReceipts: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/', { params }).then((r) => r.data)),
   /** Record a kiosk sale — issues a receipt and stocks the lines out atomically. */
   sellKiosk: (data: KioskSaleRegister) => api.post<KioskReceipt>('/bnb/kiosk-receipts/', data).then((r) => r.data),
 
-  kioskPurchases: share((params: RangeQuery = {}) => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/', { params }).then((r) => r.data)),
+  kioskPurchases: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/', { params }).then((r) => r.data)),
   /** Record a supplier stock-in — writes restock ledger lines, lifts stock levels
    *  and remembers the supplier for autocomplete, all atomically. */
   buyKioskStock: (data: KioskPurchaseRegister) => api.post<KioskPurchase>('/bnb/kiosk-purchases/', data).then((r) => r.data),

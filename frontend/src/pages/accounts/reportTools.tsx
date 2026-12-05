@@ -53,8 +53,8 @@ export const SOFT: Record<Hue, string> = {
   slate: 'bg-slate-500/15 text-slate-600 dark:text-slate-300',
 }
 
-/** Channel → colour: cash = amber, M-Pesa = green, Visa = sky, other = violet. */
-export const CH_HUE = { cash: 'amber', mpesa: 'green', visa: 'sky', other: 'violet' } as const
+/** Channel → colour: cash = amber, M-Pesa = green, Visa = sky, bank = indigo, other = violet. */
+export const CH_HUE = { cash: 'amber', mpesa: 'green', visa: 'sky', bank: 'indigo', other: 'violet' } as const
 export const GUEST_HUES: Hue[] = ['emerald', 'sky', 'violet', 'fuchsia', 'teal', 'rose']
 export const STAY_TONE: Record<string, Tone> = { reserved: 'amber', occupied: 'green', completed: 'blue', cancelled: 'slate' }
 export const MATURITY_TONE: Record<string, Tone> = { partial: 'amber', matured: 'blue', void: 'red' }

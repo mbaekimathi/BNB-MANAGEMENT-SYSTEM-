@@ -27,6 +27,7 @@ const ExtraPackagesPage = lazy(() => import('./ExtraPackagesPage'))
 const GuestsInHousePage = lazy(() => import('./GuestsInHousePage'))
 const KioskItemsPage = lazy(() => import('./KioskItemsPage'))
 const KioskReportsPage = lazy(() => import('./KioskReportsPage'))
+const KioskSellPage = lazy(() => import('./KioskSellPage'))
 const AllTransactionsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.AllTransactionsPage })))
 const CheckOutsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.CheckOutsPage })))
 const NotificationsPage = lazy(() => import('./NotificationsPage'))
@@ -974,12 +975,15 @@ export default function RolePage() {
       )
   else if (mgr?.slug === 'extra-packages')
     content = <ExtraPackagesPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+  /** The kiosk lands on the selling screen; items & stock moved under 'items'. */
   else if (mgr?.slug === 'kiosk')
     content =
       active.slug === 'reports' ? (
         <KioskReportsPage item={active} t={workspace.theme} me={user} />
-      ) : (
+      ) : active.slug === 'items' || active.slug === 'register' ? (
         <KioskItemsPage item={active} t={workspace.theme} me={user} view={active.slug === 'register' ? 'register' : 'list'} />
+      ) : (
+        <KioskSellPage item={active} t={workspace.theme} me={user} />
       )
   else if (mgr?.slug === 'branch-settings' || (user.role === 'branch_manager' && active.slug === 'branch-settings'))
     content = <BranchSettingsPage item={active} t={workspace.theme} />
@@ -1050,11 +1054,14 @@ export default function RolePage() {
           : undefined
       }
       hideLinks={
-        !!module && !!subSlug &&
-        (portal ||
-          (module.slug === 'guest-history'
-            ? !module.children!.some((c) => c.slug === subSlug)
-            : module.slug !== 'reports'))
+        /** The kiosk is the guest self-service screen — its sidebar shows
+         *  none of the dashboard nav links. */
+        (user.role === 'branch_receptionist' && top.slug === 'kiosk') ||
+        (!!module && !!subSlug &&
+          (portal ||
+            (module.slug === 'guest-history'
+              ? !module.children!.some((c) => c.slug === subSlug)
+              : module.slug !== 'reports')))
       }
       onLogout={logout}
     >
