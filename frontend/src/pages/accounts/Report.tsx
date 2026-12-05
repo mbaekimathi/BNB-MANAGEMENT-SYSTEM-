@@ -1,11 +1,11 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
 import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
+import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, checkoutRelease, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fmtD, fmtDT, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, esc, fileTime, fmtD, fmtDT, initials, money, moneyIn, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -40,14 +40,25 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   }
 
   const report = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
+    const all = bookings.data ?? []
+    const live = all.filter((b) => b.status !== 'cancelled')
     const stays = live
       .filter((b) => overlaps(b.start, b.end))
       .sort((a, b) => (a.room_name ?? '').localeCompare(b.room_name ?? '', undefined, { numeric: true }) || a.start.localeCompare(b.start))
-    /** Ledger rows — per-stay money split by payment channel, range-filtered. */
-    const rows = stays.map((b) => {
-      const pays = (b.payments ?? []).filter((p) => inRange(payTime(p)))
-      const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
+    /** Bookings outside the stay window whose money still filed into the
+     *  period — a future reservation's prepayment or a cancelled booking's
+     *  receipt landed in the till, so the ledger lists them too. */
+    const stayIds = new Set(stays.map((b) => b.id))
+    const moneyed = all.filter(
+      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p))),
+    )
+    /** Ledger rows — per-booking money split by payment channel. Payments
+     *  bucket on their filing stamp (`created_at`), the same rule the till
+     *  reports on, so the channel columns always agree with a session's
+     *  `*_in` totals. */
+    const rows = [...stays, ...moneyed].map((b) => {
+      const pays = (b.payments ?? []).filter((p) => inRange(fileTime(p)))
+      const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => moneyIn(p) && ms.includes(p.method)).map((p) => Number(p.amount)))
       const cash = by('cash')
       const mpesa = by('mpesa')
       const visa = by('visa')
@@ -70,15 +81,21 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         used: advanceUsed(b, from, to, listed),
         /** Advance still held — settled money ahead of the nights slept. */
         advance: checkoutRelease(b, +to),
-        receipts: pays.map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
+        receipts: pays.filter((p) => !p.voided_at).map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
-    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(payTime(p)))
+    /** Money received in the period — the same legs the till counts (any
+     *  booking status, live payments only, filed inside the window). */
+    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)))
+    /** Refunds handed back in the period — negative legs, money out of the
+     *  till like a drawing. */
+    const refunds = all.flatMap((b) => (b.payments ?? [])).filter((p) => refundLeg(p) && inRange(fileTime(p)))
     const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
     const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at))
-    /** Till sessions overlapping the period — the "shifts" on the paper form. */
+    /** Till sessions overlapping the period — the "shifts" on the paper form.
+     *  A still-open session's window runs to now, so it always overlaps. */
     const sessions = (tills.data ?? [])
-      .filter((s) => new Date(s.opened_at) <= to && new Date(s.closed_at ?? s.opened_at) >= from)
+      .filter((s) => new Date(s.opened_at) <= to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= from)
       .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
     const first = sessions[0]
     /** Extra packages sold in range — the "Mini shop" line on the form. */
@@ -93,6 +110,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       stays,
       rows,
       payments,
+      /** Cash refunds handed back in the period — positive figure, counted
+       *  out of the drawer like the till's `refunds_cash`. */
+      refundCash: sum(refunds.filter((p) => p.method === 'cash').map((p) => -Number(p.amount))),
       cashIn: byMethod('cash'),
       mpesaIn: byMethod('mpesa'),
       visaIn: byMethod('visa'),
@@ -122,8 +142,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookings.data, expenses.data, purchases.data, referrals.data, tills.data, fromD, toD])
 
-  /** Paid out of the drawer — the form's "PCV (total amount paid for)". */
-  const paidOut = report.drawCash + report.expPaid + report.purPaid
+  /** Paid out of the drawer — the form's "PCV (total amount paid for)",
+   *  plus cash refunds handed back. */
+  const paidOut = report.drawCash + report.expPaid + report.purPaid + report.refundCash
   const netCash = report.cashIn - paidOut
   const mpesaNow = report.prevMpesa + report.mpesaIn - report.drawMpesa
   const mpesaDiff = mpesaNow - report.prevMpesa
@@ -187,6 +208,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       lines.push(`Total cash collected,${report.cashIn.toFixed(2)}`)
       lines.push(`Gift vouchers redeemed (commission),${report.gifts.length},${report.giftTotal.toFixed(2)}`)
       lines.push(`Commission payouts paid,${report.commPaid.toFixed(2)}`)
+      lines.push(`Cash refunds handed back,${report.refundCash.toFixed(2)}`)
       lines.push(`PCV (total amount paid for),${paidOut.toFixed(2)}`)
       lines.push(`Cash - commission - PCV,${netCash.toFixed(2)}`)
       lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
@@ -229,7 +251,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             {chans.map((c, i) => (
               <Stat key={c.key} t={t} i={i} icon={c.icon} label={`${c.label} collected`} value={formatMoney(c.in)} hint={c.hint || undefined} />
             ))}
-            <Stat t={t} i={chans.length} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses & stock" />
+            <Stat t={t} i={chans.length} icon={ArrowDownToLine} label="Paid out" value={formatMoney(paidOut)} hint="drawings, expenses, stock & refunds" />
             <Stat t={t} i={chans.length + 1} icon={HandCoins} label="Commissions paid" value={formatMoney(report.commPaid)} hint="referral payouts · within paid out" />
             <Stat t={t} i={chans.length + 2} icon={Wallet} label="Net cash" value={formatMoney(netCash)} hint={report.counted ? `banked ${formatMoney(report.counted)}` : 'cash in − paid out'} />
           </StatGroup>
@@ -279,6 +301,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                               <span>
                                 <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className="block text-xs font-medium">{r.b.guest_name}</CellLink>
                                 <span className={t.muted}>{r.b.guest_phone || '—'}</span>
+                                {r.b.status === 'cancelled' && <Pill tone="slate">Cancelled</Pill>}
                                 {r.receipts ? <span className={`block font-mono text-[10px] ${t.muted}`}>{r.receipts}</span> : null}
                               </span>
                             </span>

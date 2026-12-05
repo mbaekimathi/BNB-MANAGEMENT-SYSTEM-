@@ -159,11 +159,12 @@ def _package_dict(p):
 
 def _correction_dict(c):
     """One payment correction — the audit row reports show beside the money.
-    A correction rewrites the payment's record, so its money files under the
-    corrected `paid_at` — the day it actually moved — while the row itself
-    lands on the report covering the edit day. The payment fields read as
-    they stand *after* the edit; `changes` holds {field: [old, new]} display
-    strings."""
+    A correction rewrites the payment's record; the money still files under
+    `created_at` — the till stamp deciding which session holds it — while
+    `paid_at` reads as the corrected "time the money moved" for display.
+    The row itself lands on the report covering the edit day. The payment
+    fields read as they stand *after* the edit; `changes` holds
+    {field: [old, new]} display strings."""
     p = c.payment
     b = p.booking
     return {
@@ -2548,6 +2549,10 @@ class TillSessionSerializer(serializers.ModelSerializer):
     mpesa_in_count = serializers.SerializerMethodField()
     card_in = serializers.SerializerMethodField()
     card_in_count = serializers.SerializerMethodField()
+    refunds_total = serializers.SerializerMethodField()
+    refunds_cash = serializers.SerializerMethodField()
+    refunds_mpesa = serializers.SerializerMethodField()
+    refunds_card = serializers.SerializerMethodField()
     advance_in = serializers.SerializerMethodField()
     credit_due = serializers.SerializerMethodField()
     credit_paid = serializers.SerializerMethodField()
@@ -2569,6 +2574,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
             "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
+            "refunds_total", "refunds_cash", "refunds_mpesa", "refunds_card",
             "advance_in", "credit_due", "credit_paid", "kiosk_in",
             "expected", "expected_mpesa", "expected_card",
             "over_short", "over_short_mpesa", "over_short_card",
@@ -2580,13 +2586,27 @@ class TillSessionSerializer(serializers.ModelSerializer):
         each channel's balance only sees its own payments (bank/other don't
         flow through the till). Nulled payments count as no money. Refunds
         file as negative payment rows — money handed back, not received —
-        so they stay out of the till report."""
+        so they count on the out side (`refunds_*`), never in `*_in`."""
         end = obj.closed_at or timezone.now()
         return BookingPayment.objects.filter(
             booking__branch=obj.branch,
             method=method,
             voided_at__isnull=True,
             amount__gte=0,
+            created_at__gte=obj.opened_at,
+            created_at__lt=end,
+        )
+
+    def _refunds_qs(self, obj, method):
+        """Refunds handed back through one channel inside the session —
+        negative payment rows. The money left the drawer like a drawing, so
+        the expected total counts it out."""
+        end = obj.closed_at or timezone.now()
+        return BookingPayment.objects.filter(
+            booking__branch=obj.branch,
+            method=method,
+            voided_at__isnull=True,
+            amount__lt=0,
             created_at__gte=obj.opened_at,
             created_at__lt=end,
         )
@@ -2681,6 +2701,15 @@ class TillSessionSerializer(serializers.ModelSerializer):
             return int(getattr(obj, attr))
         return self._payments(obj, method).count()
 
+    def _refund_total(self, obj, channel, method):
+        """One channel's refunds handed back in the window, as a positive
+        figure — the list queryset annotates the `_cash_refunded` subquery
+        the same way it does the `_*_in` totals."""
+        attr = f"_{channel}_refunded"
+        if hasattr(obj, attr):
+            return Decimal(getattr(obj, attr))
+        return -(self._refunds_qs(obj, method).aggregate(s=Sum("amount"))["s"] or Decimal(0))
+
     def get_cash_in(self, obj):
         return str(self._channel_total(obj, "cash", BookingPayment.Method.CASH))
 
@@ -2698,6 +2727,22 @@ class TillSessionSerializer(serializers.ModelSerializer):
 
     def get_card_in_count(self, obj):
         return self._channel_count(obj, "card", BookingPayment.Method.VISA)
+
+    def get_refunds_cash(self, obj):
+        return str(self._refund_total(obj, "cash", BookingPayment.Method.CASH))
+
+    def get_refunds_mpesa(self, obj):
+        return str(self._refund_total(obj, "mpesa", BookingPayment.Method.MPESA))
+
+    def get_refunds_card(self, obj):
+        return str(self._refund_total(obj, "card", BookingPayment.Method.VISA))
+
+    def get_refunds_total(self, obj):
+        return str(
+            self._refund_total(obj, "cash", BookingPayment.Method.CASH)
+            + self._refund_total(obj, "mpesa", BookingPayment.Method.MPESA)
+            + self._refund_total(obj, "card", BookingPayment.Method.VISA)
+        )
 
     def get_advance_in(self, obj):
         """Advance money collected inside the session — prepayment-flagged
@@ -2773,18 +2818,22 @@ class TillSessionSerializer(serializers.ModelSerializer):
 
     def _expected(self, obj):
         """The drawer only holds cash — M-Pesa/card spending doesn't touch it.
-        Channel-less expenses and paid stock buys all drew from the drawer."""
+        Channel-less expenses and paid stock buys all drew from the drawer,
+        and cash refunds left it the same way."""
         return (obj.opening_float + self._channel_total(obj, "cash", BookingPayment.Method.CASH)
                 - Decimal(self.get_drawings_cash(obj))
-                - Decimal(self.get_expenses_cash(obj)) - Decimal(self.get_stock_out(obj)))
+                - Decimal(self.get_expenses_cash(obj)) - Decimal(self.get_stock_out(obj))
+                - self._refund_total(obj, "cash", BookingPayment.Method.CASH))
 
     def _expected_mpesa(self, obj):
         return (obj.opening_mpesa + self._channel_total(obj, "mpesa", BookingPayment.Method.MPESA)
-                - Decimal(self.get_drawings_mpesa(obj)) - Decimal(self.get_expenses_mpesa(obj)))
+                - Decimal(self.get_drawings_mpesa(obj)) - Decimal(self.get_expenses_mpesa(obj))
+                - self._refund_total(obj, "mpesa", BookingPayment.Method.MPESA))
 
     def _expected_card(self, obj):
         return (obj.opening_card + self._channel_total(obj, "card", BookingPayment.Method.VISA)
-                - Decimal(self.get_drawings_card(obj)) - Decimal(self.get_expenses_card(obj)))
+                - Decimal(self.get_drawings_card(obj)) - Decimal(self.get_expenses_card(obj))
+                - self._refund_total(obj, "card", BookingPayment.Method.VISA))
 
     def get_expected(self, obj):
         return str(self._expected(obj))
@@ -2856,6 +2905,10 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "mpesa_in_count": self.get_mpesa_in_count(obj),
             "card_in": self.get_card_in(obj),
             "card_in_count": self.get_card_in_count(obj),
+            "refunds_total": self.get_refunds_total(obj),
+            "refunds_cash": self.get_refunds_cash(obj),
+            "refunds_mpesa": self.get_refunds_mpesa(obj),
+            "refunds_card": self.get_refunds_card(obj),
             "advance_in": self.get_advance_in(obj),
             "credit_due": self.get_credit_due(obj),
             "credit_paid": self.get_credit_paid(obj),

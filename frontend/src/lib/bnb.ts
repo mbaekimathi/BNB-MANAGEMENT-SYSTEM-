@@ -1487,9 +1487,10 @@ export interface TillSpend {
 
 /** One till session — opened with cash, M-Pesa and card floats, closed with
  *  each channel's counted total. `*_in` is that channel's booking payments
- *  received in the window (refunds file as negative payments and stay out
- *  of the report); `expected*` = float + in − channel drawings − channel
- *  spending; `over_short*` = counted − expected. */
+ *  received in the window (refunds file as negative payments and count on
+ *  the out side as `refunds_*`); `expected*` = float + in − channel
+ *  drawings − channel spending − channel refunds; `over_short*` = counted
+ *  − expected. */
 export interface TillSession {
   id: number
   branch: number
@@ -1537,6 +1538,13 @@ export interface TillSession {
   mpesa_in_count: number
   card_in: string
   card_in_count: number
+  /** Refunds handed back during the session — negative payment legs on each
+   *  channel, reported as positive figures; they leave the till like a
+   *  drawing, so `expected*` counts them out. */
+  refunds_total: string
+  refunds_cash: string
+  refunds_mpesa: string
+  refunds_card: string
   /** Advance money collected inside the session — prepayment-flagged payments
    *  plus legacy deposits recorded in the window. A memo: it already sits
    *  inside the channel totals. */
@@ -1551,7 +1559,8 @@ export interface TillSession {
   /** Kiosk sales taken inside the session — real money, but held at the
    *  kiosk: it never passes through the till channels. */
   kiosk_in: string
-  /** What each channel should hold: opening + payments in − channel drawings. */
+  /** What each channel should hold: opening + payments in − channel drawings
+   *  − channel spending − channel refunds. */
   expected: string
   expected_mpesa: string
   expected_card: string

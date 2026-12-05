@@ -5,7 +5,7 @@ import { bnb, checkoutRelease, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fmtD, initials, payTime, referralDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, esc, fileTime, fmtD, initials, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -69,7 +69,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const packs = c.bookings.flatMap((b) => (b.packages ?? []).filter((p) => inRange(p.created_at)))
         const earned = earnedBy(c)
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) +
-          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => inRange(payTime(p))).map((p) => Number(p.amount))))
+          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p))).map((p) => Number(p.amount))))
         const billed = sum(stays.map((b) => Number(b.bill)))
         /** Referrals attached to this client's stays — who sent them. */
         const referredBy = stays.map((b) => b.referral).filter((r): r is NonNullable<typeof r> => r != null)

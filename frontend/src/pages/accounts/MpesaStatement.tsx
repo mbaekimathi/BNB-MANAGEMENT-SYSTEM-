@@ -5,7 +5,7 @@ import { bnb, clientKey, methodOn, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange,
+  clientDest, downloadCsv, esc, fileTime, fmtDT, initials, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -51,9 +51,9 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
   const rows: Row[] = []
   for (const b of bookings)
     for (const p of b.payments ?? []) {
-      if (p.method !== 'mpesa' || !inRange(payTime(p))) continue
+      if (p.method !== 'mpesa' || p.voided_at || !inRange(fileTime(p))) continue
       rows.push({
-        key: p.id, booking: b.id, ckey: clientKey(b), when: payTime(p), guest: b.guest_name, payer: p.payer,
+        key: p.id, booking: b.id, ckey: clientKey(b), when: fileTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', roomId: b.room, receipt: p.receipt_number || '—', reference: p.reference || '—',
         statusLabel: b.status_label, amount: Number(p.amount),
       })

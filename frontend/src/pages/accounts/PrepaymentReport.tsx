@@ -5,7 +5,7 @@ import { bnb, checkoutRelease, clientKey, methodOn, type Booking } from '../../l
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, initials, payTime, roomDest, sum, useReportRange, type Hue,
+  clientDest, downloadCsv, esc, fileTime, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -71,9 +71,9 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
       })
     }
     for (const p of b.payments ?? []) {
-      if (!p.prepayment || !inRange(payTime(p))) continue
+      if (!p.prepayment || p.voided_at || !inRange(fileTime(p))) continue
       rows.push({
-        key: `pay-${p.id}`, booking: b.id, ckey: clientKey(b), when: payTime(p), guest: b.guest_name, payer: p.payer,
+        key: `pay-${p.id}`, booking: b.id, ckey: clientKey(b), when: fileTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', roomId: b.room, method: p.method_label, methodKey: p.method,
         receipt: p.receipt_number || '—', reference: p.reference, status: b.status, statusLabel: b.status_label,
         balance: Number(b.due), inSession: b.status === 'occupied', amount: Number(p.amount),

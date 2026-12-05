@@ -7,7 +7,7 @@ import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, earnedAt, esc, money, payTime, referralDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, earnedAt, esc, fileTime, money, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -102,12 +102,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       (e) => e.category !== 'commission' && e.payment_status === 'paid' && inRange(e.created_at),
     )
     const rows: StayRow[] = live.map((b) => {
-      /** Money filed inside the period — nulled payments count as no money. */
-      const pays = (b.payments ?? []).filter((p) => !p.voided_at && inRange(payTime(p)))
+      /** Money filed inside the period — nulled payments count as no money.
+       *  Buckets on the filing stamp (`created_at`), the till's own rule. */
+      const pays = (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p)))
       /** Settled before the period — earlier payments plus the deposit when the
        *  booking itself predates the window. */
       const payBefore =
-        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(payTime(p)) < from).map((p) => Number(p.amount))) +
+        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from).map((p) => Number(p.amount))) +
         (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
       /** Deposit received inside the period — money in though it has no channel. */
       const depositIn = Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0

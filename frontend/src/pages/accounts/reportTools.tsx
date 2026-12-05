@@ -70,6 +70,21 @@ export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day:
  *  edited payment files under its corrected date, as though registered then. */
 export const payTime = (p: { paid_at: string | null; created_at: string }) =>
   p.paid_at ?? p.created_at
+/** A payment's filing time — the till stamp. `created_at` is what the till
+ *  report buckets on: a `till` pick or a re-file correction rewrites it into
+ *  the picked session's window, so money always lands in the session that
+ *  held it. Reports must bucket money the same way or their channel totals
+ *  drift from the till's — `paid_at` is only for display ("time paid"). */
+export const fileTime = (p: { created_at: string }) => p.created_at
+/** Money the till counts as received — a live payment leg of 0+. A voided
+ *  row is no money at all; a negative leg is a refund handed back (it shows
+ *  on the out side, not in a channel's "received"). */
+export const moneyIn = (p: { voided_at: string | null; amount: string | number }) =>
+  !p.voided_at && Number(p.amount) >= 0
+/** A refund leg — money handed back through the till, a negative live
+ *  payment row. Reports count it as money-out, like the till does. */
+export const refundLeg = (p: { voided_at: string | null; amount: string | number }) =>
+  !p.voided_at && Number(p.amount) < 0
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
 
 // `earnedAt` lives in lib/bnb — the bill repriced to a moment in time,
@@ -89,7 +104,7 @@ export function advanceUsed(
   listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
 ) {
   const paidBefore =
-    sum((b.payments ?? []).filter((p) => new Date(payTime(p)) < from).map((p) => Number(p.amount))) +
+    sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from).map((p) => Number(p.amount))) +
     (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
   const heldStart = Math.max(0, paidBefore - earnedAt(b, from, listed))
   const earnedIn = earnedAt(b, to, listed) - earnedAt(b, from, listed)
@@ -242,8 +257,10 @@ export function useReportRange(me: Employee, branch?: number) {
    *  it's theirs — so their report defaults to their own figures rather than
    *  every session's. Other users follow the desk's open till. Picking any
    *  option — 'All sessions' included — ends the follow. */
+  /** Sessions overlapping the period — a still-open session's window runs to
+   *  now, so it overlaps whatever its open time. */
   const sessions = (tills.data ?? [])
-    .filter((s) => new Date(s.opened_at) <= r.to && new Date(s.closed_at ?? new Date().toISOString()) >= r.from)
+    .filter((s) => new Date(s.opened_at) <= r.to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= r.from)
     .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
   const pickKey = sessionPickKey(me.id)
   const [sessionId, setSessionId] = useState<number | null | undefined>(() => {

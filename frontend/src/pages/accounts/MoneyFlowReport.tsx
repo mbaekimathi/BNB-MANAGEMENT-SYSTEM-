@@ -6,12 +6,12 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { isBranchRole } from '../../lib/roles'
 import {
   BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
-  advanceUsed, downloadCsv, esc, fmtDT, money, payTime, sum, useReportRange, type Hue,
+  advanceUsed, downloadCsv, esc, fileTime, fmtDT, money, moneyIn, refundLeg, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
 const PAY_TONE: Record<string, Tone> = { paid: 'green', pending: 'amber' }
-const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Commission: 'fuchsia', Stock: 'violet', Drawing: 'slate', Kiosk: 'indigo' }
+const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Commission: 'fuchsia', Stock: 'violet', Drawing: 'slate', Kiosk: 'indigo', Refund: 'teal' }
 /** Kiosk deliveries can be part-paid — green once settled, amber part, red unpaid. */
 const KIOSK_PAY_TONE: Record<string, Tone> = { paid: 'green', partial: 'amber', unpaid: 'red' }
 
@@ -48,11 +48,19 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const kioskBuys = useApi(() => (kioskOk ? bnb.kioskPurchases({ branch, from: fromISO, to: toISO }) : Promise.resolve([])), [kioskOk, branch, fromISO, toISO])
 
   const report = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
+    const all = bookings.data ?? []
+    const live = all.filter((b) => b.status !== 'cancelled')
     const stays = live.filter((b) => overlaps(b.start, b.end))
-    /** Guest receipts inside the period — the actual money coming in. */
-    const payments = live.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => inRange(payTime(p)))
-      .sort((a, b) => payTime(a.p).localeCompare(payTime(b.p)))
+    /** Guest receipts inside the period — the actual money coming in. The
+     *  same legs the till counts: any booking status (a cancelled booking's
+     *  receipt really entered the drawer), live payments only, bucketed on
+     *  their filing stamp (`created_at`) so the channel totals always agree
+     *  with a session's `*_in` figures. */
+    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)))
+      .sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p)))
+    /** Refunds handed back in the period — negative legs, money out of the
+     *  till like a drawing. */
+    const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inRange(fileTime(p)))
     const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     /** Branch spending inside the period. */
     const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
@@ -61,9 +69,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at))
     /** Kiosk stock deliveries — `amount_paid` is what actually left the branch. */
     const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at))
-    /** Money pulled out of the till mid-session, per channel. */
+    /** Money pulled out of the till mid-session, per channel. A still-open
+     *  session's window runs to now, so it always overlaps the period. */
     const sessions = (tills.data ?? [])
-      .filter((s) => new Date(s.opened_at) <= to && new Date(s.closed_at ?? s.opened_at) >= from)
+      .filter((s) => new Date(s.opened_at) <= to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= from)
       .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
     const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d }))).filter(({ d }) => inRange(d.created_at))
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest first. */
@@ -93,6 +102,12 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         status: p.payment_status_label, tone: KIOSK_PAY_TONE[p.payment_status] ?? 'slate' as Tone,
         amount: Number(p.total), counted: p.payment_status === 'paid',
       })),
+      ...refunds.map(({ b, p }) => ({
+        id: `r${p.id}`, at: fileTime(p), kind: 'Refund', branch: b.branch_name,
+        detail: p.reference || 'Guest refund', payee: b.guest_name || '—',
+        status: p.method_label, tone: 'teal' as Tone,
+        amount: -Number(p.amount), counted: true,
+      })),
     ].sort((a, b) => a.at.localeCompare(b.at))
     return {
       stays,
@@ -100,11 +115,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** Advance money taken on reservations — the prepaid slice of `payments`. */
       prepaid: sum(payments.filter(({ p }) => p.prepayment).map(({ p }) => Number(p.amount))),
       /** Legacy deposits recorded inside the period — the other half of advances in. */
-      depIn: sum(live.filter((b) => Number(b.deposit) > 0 && inRange(b.created_at)).map((b) => Number(b.deposit))),
+      depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inRange(b.created_at)).map((b) => Number(b.deposit))),
       /** Advance money still held at period end — everything collected on
        *  reservations yet to arrive, plus overpayments owed back to guests. */
       advHeld: sum(live.map((b) => {
-        const money = Number(b.deposit ?? 0) + sum((b.payments ?? []).map((p) => Number(p.amount)))
+        const money = Number(b.deposit ?? 0) + sum((b.payments ?? []).filter((p) => !p.voided_at).map((p) => Number(p.amount)))
         return b.status === 'reserved' ? money : Math.max(0, -Number(b.balance))
       })),
       /** Advance utilised — earlier collections earned by this period's
@@ -133,6 +148,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       drawCash: sum(drawings.filter(({ d }) => d.method === 'cash').map(({ d }) => Number(d.amount))),
       drawMpesa: sum(drawings.filter(({ d }) => d.method === 'mpesa').map(({ d }) => Number(d.amount))),
       drawCard: sum(drawings.filter(({ d }) => d.method === 'visa').map(({ d }) => Number(d.amount))),
+      refunds,
+      /** Refunds handed back per channel — positive figures, money-out. */
+      refundCash: sum(refunds.filter(({ p }) => p.method === 'cash').map(({ p }) => -Number(p.amount))),
+      refundMpesa: sum(refunds.filter(({ p }) => p.method === 'mpesa').map(({ p }) => -Number(p.amount))),
+      refundCard: sum(refunds.filter(({ p }) => p.method === 'visa').map(({ p }) => -Number(p.amount))),
       out,
       kiosk,
       kioskIn: sum(kiosk.map((r) => Number(r.total))),
@@ -193,6 +213,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, bank: report.bankIn, credits: null, advances: advIn, kiosk: report.kioskIn },
     { label: 'Advance utilised', cash: null, mpesa: null, visa: null, bank: null, credits: null, advances: -report.advUsed, kiosk: null },
     { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, bank: null, credits: null, advances: null, kiosk: null },
+    { label: 'Refunds', cash: report.refundCash, mpesa: report.refundMpesa, visa: report.refundCard, bank: null, credits: null, advances: null, kiosk: null },
     { label: 'Expenses & stock', cash: report.purPaid + expCash + report.kPurPaid, mpesa: expMpesa, visa: expVisa, bank: expBank, credits: creditOut + expOther, advances: null, kiosk: null },
     { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, bank: commBank, credits: report.commPending + commOther, advances: null, kiosk: null },
     { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, bank: null, credits: creditBal, advances: report.advHeld, kiosk: null },
@@ -214,7 +235,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
   const totalIn = report.payments.reduce((s, { p }) => s + Number(p.amount), 0) + report.deposits + report.kioskIn
-  const totalOut = spending + report.drawCash + report.drawMpesa + report.drawCard + report.kPurPaid
+  const totalOut = spending + report.drawCash + report.drawMpesa + report.drawCard + report.refundCash + report.refundMpesa + report.refundCard + report.kPurPaid
   const net = totalIn - totalOut
   const committed = report.expPending + report.purPending + report.kPurOwed + report.owed
   const branchName = scope ?? report.stays[0]?.branch_name ?? report.sessions[0]?.branch_name ?? report.exp[0]?.branch_name ?? 'Branch'
@@ -236,7 +257,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push('')
     lines.push('SALES')
     lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
-    report.payments.forEach(({ b, p }) => lines.push([payTime(p), b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
+    report.payments.forEach(({ b, p }) => lines.push([fileTime(p), b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
     lines.push(`Booking deposits (unallocated),${report.deposits.toFixed(2)}`)
     lines.push('')
     lines.push('KIOSK SALES')
@@ -350,10 +371,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
             </p>
 
             {/* ---- Expenses ledger ---- */}
-            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Expenses — spending, commissions, stock &amp; drawings</p>
+            <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — spending, commissions, stock, drawings &amp; refunds</p>
             {!report.out.length ? (
               <div className="p-5">
-                <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases, kiosk stock and till drawings in the selected dates appear here." />
+                <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases, kiosk stock, till drawings and refunds in the selected dates appear here." />
               </div>
             ) : (
               <ListTable>

@@ -8,7 +8,7 @@ import { Button, Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from 
 import { bnb, clientKey, DRAWING_LABEL } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
-import { CellLink, clientDest, downloadCsv, esc, fmtDT, payTime, RangePanel, useReportRange } from './reportTools'
+import { CellLink, clientDest, downloadCsv, esc, fmtDT, RangePanel, useReportRange } from './reportTools'
 import type { AccountPageProps } from './types'
 
 /** The transaction kinds the history merges — payments and deposits coming
@@ -38,6 +38,8 @@ interface Txn {
   amount: number | null
   /** Recorded but unpaid — listed, but excluded from the money-out total. */
   pending?: boolean
+  /** Nulled by the manager — listed for the record, excluded from the totals. */
+  voided?: boolean
   link: string | null
 }
 
@@ -60,17 +62,20 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
     for (const b of bookings.data ?? []) {
       const portal = clientDest(me, clientKey(b))
       for (const p of b.payments ?? []) {
-        const at = payTime(p)
+        /** Payments file under their till stamp (`created_at`) — the same
+         *  window the holding session's report buckets them in. */
+        const at = p.created_at
         if (!inRange(at)) continue
         rows.push({
           key: `pay-${p.id}`,
           at,
           kind: 'payment',
           title: p.payer || b.guest_name,
-          sub: `${b.guest_name} · ${b.room_name ?? 'Room not allocated'} · receipt ${p.receipt_number || '—'}${p.note ? ` · ${p.note}` : ''}`,
+          sub: `${b.guest_name} · ${b.room_name ?? 'Room not allocated'} · receipt ${p.receipt_number || '—'}${p.paid_at ? ` · paid ${fmtDT(p.paid_at)}` : ''}${p.note ? ` · ${p.note}` : ''}`,
           channel: p.method_label,
           by: null,
           amount: Number(p.amount),
+          voided: !!p.voided_at,
           link: portal,
         })
       }
@@ -158,8 +163,8 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
 
   const totals = useMemo(
     () => ({
-      inn: txns.filter((x) => (x.amount ?? 0) > 0).reduce((s, x) => s + (x.amount ?? 0), 0),
-      out: txns.filter((x) => (x.amount ?? 0) < 0 && !x.pending).reduce((s, x) => s - (x.amount ?? 0), 0),
+      inn: txns.filter((x) => (x.amount ?? 0) > 0 && !x.voided).reduce((s, x) => s + (x.amount ?? 0), 0),
+      out: txns.filter((x) => (x.amount ?? 0) < 0 && !x.pending && !x.voided).reduce((s, x) => s - (x.amount ?? 0), 0),
     }),
     [txns],
   )
@@ -301,6 +306,7 @@ function TxnRow({ t, x }: { t: WorkspaceTheme; x: Txn }) {
           <meta.icon className="mr-1 size-3" /> {meta.label}
         </Pill>
         {x.pending && <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">Pending</span>}
+        {x.voided && <span className="mt-1 block text-[10px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">Voided</span>}
       </td>
       <td className="max-w-0 px-3 py-3 align-top">
         <CellLink to={x.link} title="Open client portal" className="block truncate text-sm font-medium">{x.title}</CellLink>
