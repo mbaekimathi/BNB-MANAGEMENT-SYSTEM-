@@ -1,7 +1,7 @@
 import { Banknote, BedDouble, CalendarCheck, CreditCard, DoorOpen, HandCoins, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup, StatPair } from '../../components/hr/ui'
-import { bnb, clientKey, methodOn, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, nightsAt, stayLength, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
@@ -30,6 +30,8 @@ interface StayRow {
   /** Owed carried into the period — earned before it minus settled before it;
    *  negative means the guest was ahead (advance held). */
   opening: number
+  /** Nights of the stay slept inside the period — the count behind `earnedIn`. */
+  nights: number
   /** Bill accrued by the period's nights — the stay's invoiced slice. */
   earnedIn: number
   /** Opening plus what the period billed — due before the period's money. */
@@ -117,6 +119,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         room: b.room != null ? roomById.get(b.room) : undefined,
         ckey: clientKey(b),
         opening: eBefore - payBefore,
+        nights: nightsAt(b, to) - nightsAt(b, from),
         earnedIn: eTo - eBefore,
         beforePay: eTo - payBefore,
         chans: { cash: chanSum('cash'), mpesa: chanSum('mpesa'), visa: chanSum('visa'), bank: chanSum('bank') },
@@ -199,7 +202,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const lines: string[] = []
     lines.push(`Room stay report,${esc(fromD)} to ${esc(toD)}`)
     lines.push([
-      'No', 'Room', 'Client', 'Market source', 'Check-in', 'Check-out',
+      'No', 'Room', 'Client', 'Market source', 'Check-in', 'Check-out', 'Stay', 'Nights in period',
       'Rate', 'Invoice ref', 'Amount invoiced', 'Opening balance', ...chans.map((c) => c.label), 'Total received',
       'Commission', 'Commission due', 'Balance before payment', 'Closing balance',
       'Advance in', 'Credit paid', 'Advance used', 'Credit owed',
@@ -219,6 +222,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         i + 1, [r.room?.name ?? b.room_name ?? '', r.room?.type_label, b.status_label].filter(Boolean).join(' · '),
         [b.guest_name, b.guest_phone || b.guest_email].filter(Boolean).join(' · '),
         b.referral?.referrer_name ?? 'Direct', formatDate(b.start), formatDate(b.actual_end ?? b.end),
+        [stayLength(b), b.kind !== 'stay' ? b.kind_label : ''].filter(Boolean).join(' · '), r.nights,
         Number(b.nightly).toFixed(2), b.tax_reference, Number(b.bill).toFixed(2), r.opening.toFixed(2),
         ...chans.map((c) => r.chans[c.key].toFixed(2)), r.received.toFixed(2),
         b.referral ? Number(b.referral.commission).toFixed(2) : '', b.referral ? Math.max(0, Number(b.referral.matured) - Number(b.referral.paid_out)).toFixed(2) : '',
@@ -228,13 +232,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const num = (pick: (r: StayRow) => number) => viewTotal(pick).toFixed(2)
     const avg = (pick: (r: StayRow) => number) => viewAvg(pick).toFixed(2)
     lines.push([
-      'Total', '', '', '', '', '', '', '', num((r) => Number(r.b.bill)), num((r) => r.opening),
+      'Total', '', '', '', '', '', '', viewTotal((r) => r.nights), '', '', num((r) => Number(r.b.bill)), num((r) => r.opening),
       ...chans.map((c) => num((r) => r.chans[c.key])), num((r) => r.received),
       num((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)), '', num((r) => r.beforePay), num((r) => r.closing),
       num((r) => r.advIn), num((r) => r.creditPaid), num((r) => r.used), num((r) => r.credit),
     ].map(esc).join(','))
     lines.push([
-      'Average', '', '', '', '', '', avg((r) => Number(r.b.nightly)), '', avg((r) => Number(r.b.bill)), avg((r) => r.opening),
+      'Average', '', '', '', '', '', '', avg((r) => r.nights), avg((r) => Number(r.b.nightly)), '', avg((r) => Number(r.b.bill)), avg((r) => r.opening),
       ...chans.map((c) => avg((r) => r.chans[c.key])), avg((r) => r.received),
       avg((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)), '', avg((r) => r.beforePay), avg((r) => r.closing),
       avg((r) => r.advIn), avg((r) => r.creditPaid), avg((r) => r.used), avg((r) => r.credit),
@@ -280,7 +284,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               </div>
             ) : (
               <ListTable>
-                <table className="w-full min-w-[115rem] border-collapse text-left text-[11px]">
+                <table className="w-full min-w-[123rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th rowSpan={2} className={`${TH} w-8 text-center ${t.muted}`}>#</th>
@@ -289,6 +293,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th rowSpan={2} className={`${TH} ${t.muted}`}>Source</th>
                       <th rowSpan={2} className={`${TH} ${t.muted}`}>In</th>
                       <th rowSpan={2} className={`${TH} ${t.muted}`}>Out</th>
+                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Stay</th>
+                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Nights</th>
                       <th rowSpan={2} className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th rowSpan={2} className={`${TH} text-right ${TXT.teal}`}>Invoiced</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Opening</th>
@@ -337,7 +343,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                                 </span>
                               ) : dash}
                             </td>
-                            {Array.from({ length: 14 + chans.length }, (_, k) => (
+                            {Array.from({ length: 16 + chans.length }, (_, k) => (
                               <td key={k} className={`${TD} ${k >= 3 ? 'text-right' : ''}`}>{dash}</td>
                             ))}
                           </tr>
@@ -380,6 +386,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </td>
                           <td className={`${TD} whitespace-nowrap`}>{formatDate(b.start)}</td>
                           <td className={`${TD} whitespace-nowrap`}>{formatDate(b.actual_end ?? b.end)}</td>
+                          <td className={`${TD} whitespace-nowrap`}>
+                            <span className="block font-medium">{stayLength(b)}</span>
+                            {b.kind !== 'stay' && <span className={`block text-[10px] font-normal ${t.muted}`}>{b.kind_label}</span>}
+                          </td>
+                          <td className={`${TD} text-right`}>{r.nights || dash}</td>
                           <td className={`${TD} text-right font-semibold ${TXT.slate}`}>{formatMoney(Number(b.nightly))}</td>
                           <td className={`${TD} text-right`}>
                             <span className={`font-semibold ${TXT.teal}`}>{formatMoney(Number(b.bill))}</span>
@@ -415,6 +426,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
                       <td className={`border-r ${GRID} ${PIN} bg-slate-800 px-2 py-2.5 dark:bg-slate-900`} colSpan={6}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}></td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{viewTotal((r) => r.nights)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}></td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(viewTotal((r) => Number(r.b.bill)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{bal(viewTotal((r) => r.opening))}</td>
@@ -432,6 +445,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                     <tr className="bg-slate-600/90 text-xs font-bold text-white dark:bg-slate-800">
                       <td className={`border-r ${GRID} ${PIN} bg-slate-600 px-2 py-2 dark:bg-slate-800`} colSpan={6}>Average</td>
+                      <td className={`border-r ${GRID} px-2 py-2 text-right`}></td>
+                      <td className={`border-r ${GRID} px-2 py-2 text-right`}>{viewAvg((r) => r.nights).toFixed(1)}</td>
                       <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.slate}`}>{formatMoney(viewAvg((r) => Number(r.b.nightly)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.teal}`}>{formatMoney(viewAvg((r) => Number(r.b.bill)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2 text-right`}>{bal(viewAvg((r) => r.opening))}</td>

@@ -506,6 +506,33 @@ export function earnedAt(
   return earned
 }
 
+/** The nights the stay had slept by `t` — the night-count counterpart of
+ *  `earnedAt`'s room spans: a night accrues per day boundary, capped at the
+ *  booked span; a day rest counts its single flat stay; a reservation or
+ *  cancellation counts none. Reports diff two moments for the period's
+ *  nights, matching the slice `earnedAt` bills over the same window. */
+export function nightsAt(b: Booking, t: Date) {
+  if (b.status === 'cancelled' || b.status === 'reserved') return 0
+  const ref = Math.min(+t, Date.now())
+  const dayRest = b.kind === 'day_rest'
+  const live = b.status === 'occupied'
+  const span = (start: string, end: string, floor: boolean) => {
+    const s = +new Date(start)
+    if (ref <= s) return 0
+    if (dayRest) return 1
+    const booked = Math.max(1, Math.ceil((+new Date(end) - s) / DAY_MS))
+    const elapsed = Math.max(live && floor ? 1 : 0, Math.ceil((ref - s) / DAY_MS))
+    return Math.min(elapsed, booked)
+  }
+  let nights = 0
+  if (b.room != null) nights += span(b.start, b.end, true)
+  for (const c of b.companions ?? []) {
+    if (c.room == null) continue
+    nights += span(c.start ?? b.start, c.end ?? b.end, false)
+  }
+  return nights
+}
+
 /** The advance a checkout releases — settled money past the bill as it
  *  stands once the stay closes now: the booked bill, repriced to the nights
  *  slept on an early departure. The server's `settle_at` computes the same
