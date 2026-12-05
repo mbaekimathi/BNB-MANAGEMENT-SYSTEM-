@@ -3,9 +3,11 @@ import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup, StatPair } from '../../components/hr/ui'
 import { bnb, clientKey, methodOn, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import { rolePath } from '../../lib/roles'
+import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, earnedAt, esc, initials, money, payTime, referralDest, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, earnedAt, esc, initials, money, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -47,6 +49,21 @@ interface StayRow {
   /** Credit still owed — the closing balance when it's against the guest. */
   credit: number
 }
+
+/** A table line — either a stay's ledger row, or a room with nothing to
+ *  report in the period (kept so every room shows, like the sheet's list). */
+type Line =
+  | { kind: 'stay'; s: StayRow }
+  | { kind: 'room'; room: Room; occ?: Booking }
+
+/** Where a free room's cell lands — the receptionist checks a client in, the
+ *  manager opens a new booking; company roles have no desk flow to jump to. */
+const checkinDest = (me: Employee) =>
+  me.role === 'branch_receptionist'
+    ? `${rolePath(me.role)}/register-client/check-in`
+    : me.role === 'branch_manager'
+      ? `${rolePath(me.role)}/branch-transactions/new`
+      : null
 
 export default function RoomReport(props: AccountPageProps) {
   return (
@@ -112,15 +129,39 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         credit: Math.max(0, closing),
       }
     })
-    /** Room first so a house's stays read together; unallocated reservations last. */
-    rows.sort(
-      (a, b) =>
-        (a.room?.name ?? '~').localeCompare(b.room?.name ?? '~', undefined, { numeric: true }) ||
-        +new Date(a.b.start) - +new Date(b.b.start),
+    /** Who holds each room right now — an occupied room's cell opens that
+     *  client's portal; a free one routes to check-in. */
+    const occByRoom = new Map(
+      (bookings.data ?? [])
+        .filter((b) => b.status === 'occupied' && b.room != null)
+        .map((b) => [b.room as number, b]),
     )
+    /** Stays grouped under their room; unallocated reservations list last. */
+    const byRoom = new Map<number, StayRow[]>()
+    const loose: StayRow[] = []
+    for (const r of rows) {
+      if (r.room == null) { loose.push(r); continue }
+      const list = byRoom.get(r.room.id)
+      if (list) list.push(r)
+      else byRoom.set(r.room.id, [r])
+    }
+    for (const rs of byRoom.values()) rs.sort((a, b) => +new Date(a.b.start) - +new Date(b.b.start))
+    /** Every room appears — its stay rows, or a single empty line when the
+     *  period held none. */
+    const lines: Line[] = (rooms.data ?? [])
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+      .flatMap((room): Line[] => {
+        const rs = byRoom.get(room.id)
+        return rs?.length ? rs.map((s) => ({ kind: 'stay' as const, s })) : [{ kind: 'room' as const, room, occ: occByRoom.get(room.id) }]
+      })
+      .concat(loose.map((s) => ({ kind: 'stay' as const, s })))
     const withComm = live.filter((b) => b.referral)
     return {
       rows,
+      lines,
+      occByRoom,
+      occupied: occByRoom.size,
       nights: sum(live.map((b) => b.nights)),
       expected: sum(live.map((b) => b.nights * Number(b.nightly))),
       billed: sum(live.map((b) => Number(b.bill))),
@@ -163,7 +204,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       'Commission', 'Commission due', 'Balance before payment', 'Closing balance',
       'Advance in', 'Credit paid', 'Advance used', 'Credit owed',
     ].map(esc).join(','))
-    report.rows.forEach((r, i) => {
+    report.lines.forEach((line, i) => {
+      if (line.kind === 'room') {
+        const occ = line.occ
+        lines.push([
+          i + 1, [line.room.name, line.room.type_label, occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'].filter(Boolean).join(' · '),
+          occ ? [occ.guest_name, occ.guest_phone || occ.guest_email].filter(Boolean).join(' · ') : '',
+        ].map(esc).join(','))
+        return
+      }
+      const r = line.s
       const b = r.b
       lines.push([
         i + 1, [r.room?.name ?? b.room_name ?? '', r.room?.type_label, b.status_label].filter(Boolean).join(' · '),
@@ -208,7 +258,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-5">
             <StatPair
               t={t} i={0}
-              a={{ icon: BedDouble, label: 'Stays', value: report.rows.length, hint: `${rooms.data?.length ?? 0} rooms` }}
+              a={{ icon: BedDouble, label: 'Stays', value: report.rows.length, hint: `${report.occupied} occupied · ${rooms.data?.length ?? 0} rooms` }}
               b={{ icon: CalendarCheck, label: 'Nights sold', value: report.nights, hint: `${occupancy}% occupancy` }}
             />
             <Stat t={t} i={1} icon={TrendingUp} label="Sales without commission" value={`${100 - commPct}%`} hint={formatMoney(report.billed - report.billedComm)} />
@@ -224,9 +274,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
-            {!report.rows.length ? (
+            {!report.lines.length ? (
               <div className="p-5">
-                <Empty t={t} icon={DoorOpen} title="No stays in this period" text="Bookings overlapping the selected dates appear here, one row per stay." />
+                <Empty t={t} icon={DoorOpen} title="No rooms or stays" text="Every room lists here — its stays in the period, or an empty line while it holds none." />
               </div>
             ) : (
               <ListTable>
@@ -259,15 +309,53 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.rows.map((r, i) => {
+                    {report.lines.map((line, i) => {
+                      const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
+                      /** A room holding no stay in the period — its cell still
+                       *  answers the room's live state: occupied opens the
+                       *  client's portal, free routes to check-in. */
+                      if (line.kind === 'room') {
+                        const occ = line.occ
+                        const status = occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'
+                        return (
+                          <tr key={`room-${line.room.id}`} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
+                            <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                            <td className={`${TD} ${PIN_BODY} text-xs font-semibold`}>
+                              <CellLink to={occ ? clientDest(me, clientKey(occ)) : checkinDest(me)} title={occ ? 'Open client portal' : 'Check in a client'} className="block text-xs font-semibold">{line.room.name}</CellLink>
+                              <span className={`block text-[10px] font-normal ${t.muted}`}>{[line.room.type_label, status].filter(Boolean).join(' · ')}</span>
+                            </td>
+                            <td className={TD}>
+                              {occ ? (
+                                <span className="flex items-center gap-2">
+                                  <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
+                                    {initials(occ.guest_name)}
+                                  </span>
+                                  <span>
+                                    <CellLink to={clientDest(me, clientKey(occ))} title="Open client portal" className="block text-xs font-medium">{occ.guest_name}</CellLink>
+                                    <span className={t.muted}>{occ.guest_phone || occ.guest_email || '—'}</span>
+                                  </span>
+                                </span>
+                              ) : dash}
+                            </td>
+                            {Array.from({ length: 14 + chans.length }, (_, k) => (
+                              <td key={k} className={`${TD} ${k >= 3 ? 'text-right' : ''}`}>{dash}</td>
+                            ))}
+                          </tr>
+                        )
+                      }
+                      const r = line.s
                       const b = r.b
                       const v = b.referral
                       const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
+                      /** The room cell follows the room's live state — the
+                       *  occupant's portal while someone is in, check-in
+                       *  while it stands free. */
+                      const liveOcc = r.room ? report.occByRoom.get(r.room.id) : undefined
                       return (
                         <tr key={b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
                           <td className={`${TD} ${PIN_BODY} text-xs font-semibold`}>
-                            <CellLink to={roomDest(me, b.room)} title="Open room" className="block text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
+                            <CellLink to={liveOcc ? clientDest(me, clientKey(liveOcc)) : checkinDest(me)} title={liveOcc ? 'Open client portal' : 'Check in a client'} className="block text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
                             <span className={`block text-[10px] font-normal ${t.muted}`}>
                               {[r.room?.type_label, b.status_label].filter(Boolean).join(' · ') || '—'}
                             </span>

@@ -480,6 +480,8 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
   const loading = (rooms.loading || bookings.loading) && !rooms.data
   const error = rooms.error || bookings.error
 
+  const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
+
   return (
     <section>
       <div className="mb-3 flex items-end justify-between gap-2">
@@ -571,11 +573,24 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
                 ))}
               </div>
             ) : view === 'list' ? (
-              <ul className="grid gap-2">
-                {g.rows.map((row, i) => (
-                  <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
-                ))}
-              </ul>
+              <div className={`overflow-x-auto ${t.radius} ${t.card}`}>
+                <table className="w-full min-w-[62rem] table-fixed border-collapse">
+                  <thead>
+                    <tr className={`border-b ${t.sidebarDivider}`}>
+                      <th className={`w-64 ${th}`}>Room</th>
+                      <th className={`w-56 ${th}`}>Client</th>
+                      <th className={th}>Stay</th>
+                      <th className={`w-44 ${th}`}>Balance</th>
+                      <th className={`w-40 ${th} text-right`}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.rows.map((row, i) => (
+                      <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
                 {g.rows.map((row, i) => (
@@ -713,8 +728,9 @@ function RoomBalance({ bal }: { bal: number }) {
   )
 }
 
-/** One room in list view — the same live state as a tile, packed into a row
- *  so more rooms fit on screen. */
+/** One room in list view — the same live state as a tile, laid out as a
+ *  table row so the room, its client, stay detail, balance and status line
+ *  up in columns. The whole row still jumps where the tile would. */
 function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }: {
   t: WorkspaceTheme
   me: Employee
@@ -727,6 +743,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
   now: Date
   i: number
 }) {
+  const nav = useNavigate()
   const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
   const dayRest = occ?.kind === 'day_rest'
   const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
@@ -734,38 +751,72 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
   const to = guest
     ? guestDest(me, basePath, guest)
     : vacantDest(me, basePath, state === 'free')
+  const linkState = isBranchRole(me.role)
+    ? state === 'free' ? { room: room.id } : undefined
+    : { branch: room.branch }
+  const open = () => nav(to, { state: linkState })
   return (
-    <motion.li initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}>
-      <Link
-        to={to}
-        state={
-          isBranchRole(me.role)
-            ? state === 'free' ? { room: room.id } : undefined
-            : { branch: room.branch }
-        }
-        className={`group flex items-center gap-3 bg-gradient-to-r p-3 transition ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
-      >
-        <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${look.chip}`}>
-          <look.icon className="size-5" />
+    <motion.tr
+      initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}
+      role="link" tabIndex={0}
+      onClick={open}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }}
+      title={guest ? `Open ${guest.guest_name}` : `Open ${room.name}`}
+      className={`cursor-pointer border-b bg-gradient-to-r transition-colors last:border-b-0 ${t.sidebarDivider} hover:bg-black/[0.03] dark:hover:bg-white/[0.04] ${
+        occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : st.wash
+      } to-transparent`}
+    >
+      <td className="max-w-0 px-3 py-2.5">
+        <span className="flex min-w-0 items-center gap-3">
+          <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${look.chip}`}>
+            <look.icon className="size-4" />
+          </span>
+          <span className="min-w-0">
+            <p className={`truncate text-sm ${t.heading}`}>{room.name}</p>
+            <p className={`truncate text-[11px] ${t.muted}`}>
+              {room.type_label}
+              {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
+            </p>
+          </span>
         </span>
-        <div className="min-w-0 sm:w-40 sm:shrink-0">
-          <p className={`truncate text-sm ${t.heading}`}>{room.name}</p>
-          <p className={`truncate text-[11px] ${t.muted}`}>
-            {room.type_label}
-            {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
+      </td>
+      <td className="max-w-0 px-3 py-2.5">
+        {guest ? (
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <span className="min-w-0 truncate">{guest.guest_name}</span>
+            {bookingHasNotes(guest) && (
+              <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
+            )}
           </p>
-        </div>
-        <p className={`hidden min-w-0 flex-1 items-center gap-1.5 truncate text-xs sm:flex ${guest ? '' : t.muted}`}>
-          {occ ? <>{dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}{occ.guest_name} · out {outAt(occ.end)}</>
-            : next ? <><Bookmark className="size-3 shrink-0 text-amber-500" />{next.guest_name}</>
-            : room.status !== 'active' ? <><Wrench className="size-3 shrink-0" />{room.status_reason || room.status_label}</>
-            : 'Ready for the next guest'}
-          {guest && bookingHasNotes(guest) && (
-            <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
-          )}
-        </p>
-        {guest && <RoomBalance bal={clientBal ?? Number(guest.balance)} />}
-        <div className="ml-auto flex shrink-0 flex-col items-end gap-1 sm:ml-0">
+        ) : (
+          <span className={t.muted}>—</span>
+        )}
+      </td>
+      <td className={`max-w-0 px-3 py-2.5 text-xs ${guest ? '' : t.muted}`}>
+        {occ ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            {dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}
+            <span className="truncate">out {outAt(occ.end)}</span>
+          </span>
+        ) : next ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Bookmark className="size-3 shrink-0 text-amber-500" />
+            <span className="truncate">in {outAt(next.start)}</span>
+          </span>
+        ) : room.status !== 'active' ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <Wrench className="size-3 shrink-0" />
+            <span className="truncate">{room.status_reason || room.status_label}</span>
+          </span>
+        ) : (
+          'Ready for the next guest'
+        )}
+      </td>
+      <td className="px-3 py-2.5">
+        {guest ? <RoomBalance bal={clientBal ?? Number(guest.balance)} /> : <span className={t.muted}>—</span>}
+      </td>
+      <td className="px-3 py-2.5">
+        <div className="flex flex-col items-end gap-1">
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
             <span className="relative flex size-1.5">
               <span className={`absolute inline-flex size-full animate-ping rounded-full opacity-75 ${st.dot}`} />
@@ -776,8 +827,8 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
           </span>
           <RoomTimer occ={occ} next={next} now={now} />
         </div>
-      </Link>
-    </motion.li>
+      </td>
+    </motion.tr>
   )
 }
 
