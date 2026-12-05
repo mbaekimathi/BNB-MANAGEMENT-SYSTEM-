@@ -1,21 +1,25 @@
+import { AnimatePresence } from 'framer-motion'
 import { Building2, Calculator, RefreshCw, Search } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Empty, ErrorNote, Loading, Panel, Pill } from '../components/hr/ui'
+import { Button, Empty, ErrorNote, Flash, Loading, Panel, Pill } from '../components/hr/ui'
 import type { Employee } from '../lib/api'
-import { bnb } from '../lib/bnb'
+import { bnb, type TillSession } from '../lib/bnb'
 import { useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
-import { HistoryRow } from './accounts/Counter'
+import { EditTillDialog, HistoryRow } from './accounts/Counter'
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** The branch's whole till history — every cashier's sessions, each expanding
- *  into the same per-channel report the counter shows. Read-only oversight:
- *  the receptionist holding the till opens and closes it themselves. */
+ *  into the same per-channel report the counter shows. Oversight with a fix
+ *  path: the manager can correct a session's entered figures (opening floats,
+ *  closing counts, notes) — the computed report re-derives from them. */
 export default function BranchTillPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const { data, error, loading, reload } = useApi(() => bnb.tills({ limit: 500 }))
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<Set<number>>(new Set())
+  const [editing, setEditing] = useState<TillSession | null>(null)
+  const [flash, setFlash] = useState({ text: '', bad: false })
 
   const sessions = data ?? []
   const live = sessions.find((s) => s.status === 'open')
@@ -82,6 +86,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
               <Button t={t} variant="ghost" onClick={reload}>
                 <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
               </Button>
+              <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
             </div>
           </div>
 
@@ -103,12 +108,27 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
           ) : (
             <ul className="space-y-2">
               {list.map((s, i) => (
-                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner />
+                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner onEdit={setEditing} />
               ))}
             </ul>
           )}
         </Panel>
       )}
+
+      <AnimatePresence>
+        {editing && (
+          <EditTillDialog
+            t={t}
+            session={editing}
+            onClose={() => setEditing(null)}
+            onSaved={(msg) => {
+              setEditing(null)
+              setFlash({ text: msg, bad: false })
+              reload()
+            }}
+          />
+        )}
+      </AnimatePresence>
     </div>
   )
 }

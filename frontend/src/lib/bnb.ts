@@ -1512,6 +1512,20 @@ export interface TillClose {
   closing_note?: string
 }
 
+/** A session's typed-in fields — everything the report doesn't compute.
+ *  The holder can fix the opening set on their own open till; the branch
+ *  manager may also correct the closing counts on a closed session. */
+export interface TillEdit {
+  opening_float?: number
+  opening_mpesa?: number
+  opening_card?: number
+  note?: string
+  closing_count?: number | null
+  closing_mpesa?: number | null
+  closing_card?: number | null
+  closing_note?: string
+}
+
 export interface TillDrawingRegister {
   method: DrawingMethod
   amount: number
@@ -2006,6 +2020,9 @@ export const bnb = {
   openTill: (data: TillOpen) => signalTill(api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data)),
   /** Close the till with each channel's counted total. */
   closeTill: (id: number, data: TillClose) => signalTill(api.post<TillSession>(`/bnb/tills/${id}/close/`, data).then((r) => r.data)),
+  /** Correct a session's input figures — opening balances/note for the
+   *  holder, closing counts too for the branch manager. */
+  editTill: (id: number, data: TillEdit) => signalTill(api.patch<TillSession>(`/bnb/tills/${id}/`, data).then((r) => r.data)),
   /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
   currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */

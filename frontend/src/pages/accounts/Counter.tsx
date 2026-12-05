@@ -2,7 +2,7 @@ import axios from 'axios'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDownToLine, ArrowUpFromLine, Calculator, ChevronDown,
-  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Scale, Smartphone, Wallet,
+  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Pencil, Scale, Smartphone, Wallet,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -331,7 +331,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
 
 /* ---------------- Past sessions — expandable rows, each with its report ---------------- */
 
-export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean }) {
+export function HistoryRow({ t, s, i, open, onToggle, showOwner = false, onEdit }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean; onEdit?: (s: TillSession) => void }) {
   const profile = useBranchProfile().data
   /** The summary line names only the channels still switched on. */
   const chanBits = ([
@@ -378,6 +378,13 @@ export function HistoryRow({ t, s, i, open, onToggle, showOwner = false }: { t: 
             transition={{ duration: 0.22 }}
           >
             <div className="border-t border-slate-900/10 pb-3 dark:border-white/10">
+              {onEdit && (
+                <div className="flex justify-end px-3 pt-3">
+                  <Button t={t} variant="ghost" onClick={() => onEdit(s)}>
+                    <Pencil className="size-3.5" /> Edit details
+                  </Button>
+                </div>
+              )}
               <TillReport t={t} s={s} />
             </div>
           </motion.div>
@@ -629,6 +636,116 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
         )}
         <Textarea t={t} label="Closing note (optional)" placeholder="Handover notes for the next shift."
           value={note} onChange={(e) => setNote(e.target.value)} error={errors.closing_note} />
+      </div>
+    </Dialog>
+  )
+}
+
+/** Correct a session's typed-in figures — opening balances and note on any
+ *  session, closing counts and note once it's closed. The computed report
+ *  (received, expected, over/short) re-derives from these, so it isn't
+ *  editable here. */
+export function EditTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; session: TillSession; onClose: () => void; onSaved: (msg: string) => void }) {
+  const profile = useBranchProfile().data
+  const closed = session.closed_at !== null
+  const [cash, setCash] = useState(session.opening_float)
+  const [mpesa, setMpesa] = useState(session.opening_mpesa)
+  const [card, setCard] = useState(session.opening_card)
+  const [note, setNote] = useState(session.note)
+  const [cCash, setCCash] = useState(session.closing_count ?? '')
+  const [cMpesa, setCMpesa] = useState(session.closing_mpesa ?? '')
+  const [cCard, setCCard] = useState(session.closing_card ?? '')
+  const [cNote, setCNote] = useState(session.closing_note)
+  const [errors, setErrors] = useState<FieldErrors>({})
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setErrors({})
+    setMessage('')
+    try {
+      await bnb.editTill(session.id, {
+        opening_float: Number(cash) || 0,
+        opening_mpesa: Number(mpesa) || 0,
+        opening_card: Number(card) || 0,
+        note: note.trim(),
+        ...(closed && {
+          closing_count: cCash === '' ? null : Number(cCash),
+          closing_mpesa: cMpesa === '' ? null : Number(cMpesa),
+          closing_card: cCard === '' ? null : Number(cCard),
+          closing_note: cNote.trim(),
+        }),
+      })
+      onSaved(`Session of ${fmtDT(session.opened_at)} updated — the report recomputes from the new figures.`)
+    } catch (err) {
+      const p = parseApiError(err)
+      setErrors(p.fields)
+      setMessage(p.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog t={t} title="Edit till session" text={`Opened ${fmtDT(session.opened_at)}${session.opened_by_name ? ` by ${session.opened_by_name}` : ''} — correct the entered figures.`} icon={Pencil} onClose={onClose} onSubmit={submit}
+      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Save changes" />}>
+      <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
+        <p className={`text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Opening balances</p>
+        {methodOn(profile, 'cash') && (
+          <Input t={t} label="Cash" type="number" min="0" step="0.01" required autoFocus
+            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.opening_float} />
+        )}
+        {methodOn(profile, 'mpesa') && (
+          <Input t={t} label="M-Pesa" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.opening_mpesa} />
+        )}
+        {methodOn(profile, 'visa') && (
+          <Input t={t} label="Credit card" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+            value={card} onChange={(e) => setCard(e.target.value)} error={errors.opening_card} />
+        )}
+        <Textarea t={t} label="Opening note (optional)"
+          value={note} onChange={(e) => setNote(e.target.value)} error={errors.note} />
+        {closed && (
+          <>
+            <p className={`mt-1 text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Counted at close</p>
+            <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
+              {methodOn(profile, 'cash') && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className={t.muted}>Expected — cash</span>
+                  <span className="font-semibold">{formatMoney(session.expected)}</span>
+                </div>
+              )}
+              {methodOn(profile, 'mpesa') && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className={t.muted}>Expected — M-Pesa</span>
+                  <span className="font-semibold">{formatMoney(session.expected_mpesa)}</span>
+                </div>
+              )}
+              {methodOn(profile, 'visa') && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className={t.muted}>Expected — Visa card</span>
+                  <span className="font-semibold">{formatMoney(session.expected_card)}</span>
+                </div>
+              )}
+            </div>
+            {methodOn(profile, 'cash') && (
+              <Input t={t} label="Cash counted" type="number" min="0" step="0.01"
+                value={cCash} onChange={(e) => setCCash(e.target.value)} error={errors.closing_count} />
+            )}
+            {methodOn(profile, 'mpesa') && (
+              <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01"
+                value={cMpesa} onChange={(e) => setCMpesa(e.target.value)} error={errors.closing_mpesa} />
+            )}
+            {methodOn(profile, 'visa') && (
+              <Input t={t} label="Visa card counted" type="number" min="0" step="0.01"
+                value={cCard} onChange={(e) => setCCard(e.target.value)} error={errors.closing_card} />
+            )}
+            <Textarea t={t} label="Closing note (optional)"
+              value={cNote} onChange={(e) => setCNote(e.target.value)} error={errors.closing_note} />
+          </>
+        )}
       </div>
     </Dialog>
   )
