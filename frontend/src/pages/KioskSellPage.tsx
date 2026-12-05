@@ -531,6 +531,7 @@ async function printKioskReceipt(receipt: KioskReceipt, me: Employee) {
       .amt { text-align: right; white-space: nowrap; }
       .total td { font-size: 14px; font-weight: 700; padding-top: 8px; }
       h1 { font-size: 13px; letter-spacing: .08em; margin-top: 4px; }
+      .ref { font-size: 15px; font-weight: 800; letter-spacing: .08em; margin-top: 2px; }
       .foot { margin-top: 12px; }
     </style>
   </head>
@@ -541,6 +542,7 @@ async function printKioskReceipt(receipt: KioskReceipt, me: Employee) {
         <p class="company">${escHtml(c.name)}</p>
         ${c.contact ? `<p class="muted">${escHtml(c.contact)}</p>` : ''}
         <h1>KIOSK RECEIPT</h1>
+        <p class="ref">${escHtml(receipt.number)}</p>
       </div>
       <div class="rule"></div>
       <table>

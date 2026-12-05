@@ -259,7 +259,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} landscape />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>

@@ -300,7 +300,7 @@ const monthEnd = (m: string) => {
 
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, sessionFilter }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, sessionFilter, landscape }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -321,6 +321,8 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   /** Till sessions in the period — the open session is the default; picking
    *  one narrows the report to that session's window. */
   sessionFilter?: SessionFilter
+  /** Wide ledgers download their PDF in landscape so the columns fit. */
+  landscape?: boolean
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [mode, setMode] = useState<RangeMode>('day')
@@ -333,7 +335,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
     () => Array.from({ length: allowFuture ? 14 : 12 }, (_, i) => Number(todayISO().slice(0, 4)) + (allowFuture ? 2 : 0) - i),
     [allowFuture],
   )
-  const doc = { title, fromD, toD, me }
+  const doc = { title, fromD, toD, me, landscape }
   const pdf = () => {
     setPdfBusy(true)
     downloadReportPdf(doc)

@@ -8,6 +8,8 @@ export interface ReportDocMeta {
   fromD: string
   toD: string
   me?: Employee
+  /** Wide ledgers print sideways so their columns fit the page. */
+  landscape?: boolean
 }
 
 export const escHtml = (s: string) =>
@@ -178,7 +180,7 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
   const root = reportRoot()
   if (!root) return
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
+  const pdf = new jsPDF({ orientation: doc.landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
   const W = pdf.internal.pageSize.getWidth()
   const H = pdf.internal.pageSize.getHeight()
   const MX = 34
@@ -289,7 +291,7 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
       margin: { left: MX, right: MX, top: TOP, bottom: BOTTOM },
       theme: 'grid',
       styles: {
-        font: 'helvetica', fontSize: 7, cellPadding: 3, lineColor: LINE, lineWidth: 0.5,
+        font: 'helvetica', fontStyle: 'bold', fontSize: 7, cellPadding: 3, lineColor: LINE, lineWidth: 0.5,
         textColor: INK, overflow: 'linebreak', valign: 'top',
       },
       headStyles: { fillColor: HEAD_FILL, textColor: HEAD_TEXT, fontStyle: 'bold', fontSize: 6.6 },
@@ -347,7 +349,7 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
       startY: y,
       margin: { left: MX, right: MX, top: TOP, bottom: BOTTOM },
       theme: 'grid',
-      styles: { font: 'helvetica', fontSize: 7, cellPadding: { top: 2.5, bottom: 2.5, left: 5, right: 5 }, lineColor: LINE, lineWidth: 0.4, textColor: INK },
+      styles: { font: 'helvetica', fontStyle: 'bold', fontSize: 7, cellPadding: { top: 2.5, bottom: 2.5, left: 5, right: 5 }, lineColor: LINE, lineWidth: 0.4, textColor: INK },
       didDrawPage: onPage,
     })
     y = lastY() + 14

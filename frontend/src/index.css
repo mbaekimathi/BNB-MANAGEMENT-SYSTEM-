@@ -266,6 +266,9 @@ input:-webkit-autofill:focus {
   letter-spacing: 0.24em; text-transform: uppercase;
 }
 #report-print .rc-meta { margin-top: 1px; text-align: center; font-size: 8.5px; color: #555; }
+/* The slip's key number — the receipt or booking reference — bold under the
+   title so it reads first on the paper. */
+#report-print .rc-ref { margin-top: 3px; text-align: center; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; }
 /* Section captions print as black bands — CHARGES, PAYMENTS RECEIVED, … */
 #report-print .rc-sec {
   margin: 2px 0 5px; padding: 3px 0; text-align: center;

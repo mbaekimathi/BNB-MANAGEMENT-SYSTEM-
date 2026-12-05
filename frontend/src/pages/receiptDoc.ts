@@ -202,9 +202,10 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
       ${brand(c)}
       ${dash}
       ${docTitle('Guest receipt', [
-        `Booking #${b.id} · ${escHtml(b.kind_label)}`,
+        escHtml(b.kind_label),
         `Printed ${escHtml(generated)}`,
       ])}
+      <p class="rc-ref">Booking #${b.id}</p>
       ${dash}
       ${row('Client', b.guest_name)}
       ${roomRow(rooms)}
@@ -245,9 +246,10 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
       ${brand(c)}
       ${dash}
       ${docTitle('Payment receipt', [
-        `${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)} · ` : ''}Booking #${b.id}`,
+        `Booking #${b.id}`,
         `${opts.reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}`,
       ])}
+      <p class="rc-ref">${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)}` : `Booking #${b.id}`}</p>
       ${dash}
       <div class="rc-amount"><span>Amount received</span><strong>${escHtml(formatMoney(p.amount))}</strong></div>
       ${dash}
