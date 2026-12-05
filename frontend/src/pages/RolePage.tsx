@@ -575,10 +575,11 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
               </div>
             ) : view === 'list' ? (
               <div className={`overflow-x-auto ${t.radius} ${t.card}`}>
-                <table className="w-full min-w-[62rem] table-fixed border-collapse">
+                <table className="w-full min-w-[70rem] table-fixed border-collapse">
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={`w-64 ${th}`}>Room</th>
+                      <th className={`w-40 ${th}`}>Rate</th>
                       <th className={`w-56 ${th}`}>Client</th>
                       <th className={th}>Stay</th>
                       <th className={`w-44 ${th}`}>Balance</th>
@@ -678,6 +679,10 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
           <p className={`break-words text-[10px] leading-snug sm:truncate sm:text-xs lg:text-sm ${t.muted}`}>
             {room.type_label}
             {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
+          </p>
+          <p className={`break-words text-[10px] font-semibold leading-snug sm:truncate sm:text-xs ${t.accentText}`}>
+            {formatMoney(room.price)}/night
+            {room.day_rest_price ? ` · ${formatMoney(room.day_rest_price)} day rest` : ''}
           </p>
         </div>
         <div className={`mt-auto space-y-0.5 text-[10px] leading-snug sm:text-xs ${guest ? '' : t.muted}`}>
@@ -780,6 +785,14 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
             </p>
           </span>
         </span>
+      </td>
+      <td className="max-w-0 px-3 py-2.5">
+        <p className="truncate text-xs font-medium">
+          {formatMoney(room.price)}<span className={`font-normal ${t.muted}`}>/night</span>
+        </p>
+        {room.day_rest_price ? (
+          <p className={`truncate text-[10px] ${t.muted}`}>{formatMoney(room.day_rest_price)} day rest</p>
+        ) : null}
       </td>
       <td className="max-w-0 px-3 py-2.5">
         {guest ? (
