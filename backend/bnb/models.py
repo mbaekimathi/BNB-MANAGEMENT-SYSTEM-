@@ -1192,9 +1192,9 @@ class ClientSuspension(models.Model):
 
 
 class ClientClearRequest(models.Model):
-    """A desk request to reset a client — the branch manager's (or the
-    admin's) approval erases every
-    booking and transaction under their rollup key at the branch. The guest's
+    """A desk request to reset a client — the branch manager's approval erases
+    every booking and transaction under their rollup key at the branch; the
+    admin's approval can wipe the checked branches at once. The guest's
     details live on here as a snapshot, so a cleared client still lists in
     the directory with an empty history instead of vanishing."""
 
@@ -1227,6 +1227,9 @@ class ClientClearRequest(models.Model):
     )
     decided_at = models.DateTimeField(null=True, blank=True)
     cleared_at = models.DateTimeField("when the wipe actually ran", null=True, blank=True)
+    # Names of the branches the wipe erased bookings at — the admin can check
+    # several houses; a manager's approval only ever holds the request's own.
+    cleared_branches = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

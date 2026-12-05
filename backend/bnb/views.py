@@ -1873,6 +1873,11 @@ class BookingViewSet(
             if cr.key in have or cr.key in pending_keys:
                 continue
             susp_reason = susp_by_pair.get((cr.branch_id, cr.key))
+            # The houses the wipe ran at — a branch user only ever sees their
+            # own house's tally, matching `stay_counts` above.
+            wiped_names = sorted(cr.cleared_branches or [cr.branch.name])
+            if request.user.role not in BNB_ROLES:
+                wiped_names = [n for n in wiped_names if n == cr.branch.name] or [cr.branch.name]
             rows.append({
                 "key": cr.key, "name": cr.guest_name, "phone": cr.guest_phone,
                 "email": cr.guest_email, "id_type": cr.guest_id_type,
@@ -1883,8 +1888,8 @@ class BookingViewSet(
                 "has_reservation": 0, "has_day_rest": 0,
                 "in_range": 0 if (frm and to) else 1, "visits": 0,
                 "suspended": susp_reason is not None, "suspend_reason": susp_reason,
-                "credit": Decimal(0), "branches": [cr.branch.name], "in_house_at": None,
-                "stays_at": [{"branch": cr.branch.name, "stays": 0}],
+                "credit": Decimal(0), "branches": wiped_names, "in_house_at": None,
+                "stays_at": [{"branch": n, "stays": 0} for n in wiped_names],
                 "cleared": True, "cleared_at": cr.cleared_at, "clear_pending": False,
             })
         # Min/Max avoid CONVERT_TZ, which returns NULL on MySQL installs whose
@@ -2006,6 +2011,19 @@ def _clear_request_dict(r):
         "decided_by_name": r.decided_by.get_full_name() if r.decided_by_id else None,
         "decided_at": r.decided_at,
         "cleared_at": r.cleared_at,
+        "cleared_branches": r.cleared_branches,
+        # The houses still holding the client's bookings — the admin checks
+        # off which of them an approval should wipe.
+        "stay_branches": [
+            {"id": bid, "name": bname, "bookings": n}
+            for bid, bname, n in (
+                Booking.objects.filter(client_key=r.key)
+                .values("branch_id", "branch__name")
+                .annotate(n=Count("id"))
+                .order_by("branch__name")
+                .values_list("branch_id", "branch__name", "n")
+            )
+        ],
         "created_at": r.created_at,
     }
 
@@ -2079,9 +2097,10 @@ class ClientClearView(APIView):
 class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     """History-clear requests — the desk files them with a reason; the branch
     manager (or the admin) reads pending ones and approves or declines.
-    Approving erases every
-    booking and transaction under the key at the branch; the guest's details
-    survive on the request itself, so the client keeps a bare profile."""
+    Approving erases every booking and transaction under the key at the
+    branch — the admin may widen the wipe to the branches they check; the
+    guest's details survive on the request itself, so the client keeps a
+    bare profile."""
 
     permission_classes = [CanManageBookings]
     http_method_names = ["get", "post", "head", "options"]
@@ -2099,11 +2118,19 @@ class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         return Response([_clear_request_dict(r) for r in self.get_queryset()])
 
     def _decide(self, request, pk, approve):
-        """Decide a pending request — the admin decides anywhere; the branch
-        manager decides for their own house. Approving erases the client's
-        bookings at the branch; their details live on the request."""
+        """Decide a pending request — the admin decides anywhere and checks
+        the branches to wipe (`branches` names them; the request's own branch
+        is wiped when the list is absent); the branch manager decides for
+        their own house only. Approving erases the client's bookings at the
+        wiped branches; their details live on the request."""
         if request.user.role not in (User.Role.ADMIN, User.Role.BRANCH_MANAGER):
             raise PermissionDenied("Only the admin or the branch manager approves client clears.")
+        wipe_names = None
+        if approve and request.user.role == User.Role.ADMIN and "branches" in request.data:
+            raw = request.data.get("branches")
+            if not isinstance(raw, list) or not raw or any(not isinstance(x, str) or not x.strip() for x in raw):
+                raise serializers.ValidationError({"branches": "Check at least one branch to wipe."})
+            wipe_names = {x.strip() for x in raw}
         with transaction.atomic():
             req = get_object_or_404(
                 ClientClearRequest.objects.select_for_update().select_related("branch"), pk=pk
@@ -2116,12 +2143,27 @@ class ClientClearRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             if approve:
                 # Companions, packages, payments, corrections, vouchers and
                 # the referral cascade off the bookings; tickets lose their link.
-                deleted, _ = Booking.objects.filter(branch_id=req.branch_id, client_key=req.key).delete()
-                req.cleared_at = timezone.now()
+                qs = Booking.objects.filter(client_key=req.key)
+                qs = qs.filter(branch__name__in=wipe_names) if wipe_names is not None else qs.filter(branch_id=req.branch_id)
+                wiped = set(qs.values_list("branch_id", "branch__name").distinct())
+                deleted, _ = qs.delete()
+                now = timezone.now()
+                req.cleared_at = now
+                req.cleared_branches = sorted(n for _, n in wiped) or [req.branch.name]
+                # Requests other branches had pending on the same client go
+                # moot where the wipe already ran.
+                if wiped:
+                    ClientClearRequest.objects.filter(
+                        key=req.key, status=ClientClearRequest.Status.PENDING,
+                        branch_id__in={b for b, _ in wiped},
+                    ).exclude(pk=req.pk).update(
+                        status=ClientClearRequest.Status.CANCELLED,
+                        decided_by=request.user, decided_at=now,
+                    )
             req.status = ClientClearRequest.Status.APPROVED if approve else ClientClearRequest.Status.DECLINED
             req.decided_by = request.user
             req.decided_at = timezone.now()
-            req.save(update_fields=["status", "decided_by", "decided_at", "cleared_at"])
+            req.save(update_fields=["status", "decided_by", "decided_at", "cleared_at", "cleared_branches"])
         return Response({"request": _clear_request_dict(req), "deleted": deleted})
 
     @action(detail=True, methods=["post"])

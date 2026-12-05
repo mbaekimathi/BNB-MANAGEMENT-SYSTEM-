@@ -1095,7 +1095,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <HeaderClock className={t.muted} />
             <RefreshButton t={t} />
             {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} />}
-            {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} />}
+            {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} admin={user.role === 'admin'} />}
             <ThemeToggle className={t.iconButton} />
             <UserMenu workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
           </div>

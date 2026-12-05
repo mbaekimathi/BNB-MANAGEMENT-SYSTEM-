@@ -19,13 +19,26 @@ const RESULT_MS = 4_000
 type DoneRec = { id: number; name: string; text: string }
 
 /** One pending request — the client, their branch, the desk's reason, and
- *  the approve/decline decision. */
-function ReqRow({ t, r, busy, onDecide }: {
+ *  the approve/decline decision. The admin additionally checks which of the
+ *  houses still holding the client's bookings the wipe should run at; a
+ *  branch manager's approval only ever covers the requesting house. */
+function ReqRow({ t, r, busy, admin, onDecide }: {
   t: WorkspaceTheme
   r: ClientClearRequest
   busy: boolean
-  onDecide: (r: ClientClearRequest, approve: boolean) => void
+  admin: boolean
+  onDecide: (r: ClientClearRequest, approve: boolean, branches?: string[]) => void
 }) {
+  /** Branches the wipe runs at — all of the client's houses start checked. */
+  const [checked, setChecked] = useState<Set<string>>(
+    () => new Set((r.stay_branches ?? []).map((b) => b.name)),
+  )
+  const toggle = (name: string) => setChecked((s) => {
+    const next = new Set(s)
+    if (next.has(name)) next.delete(name)
+    else next.add(name)
+    return next
+  })
   return (
     <li className="px-1 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -38,11 +51,39 @@ function ReqRow({ t, r, busy, onDecide }: {
         <Pill tone="amber">Pending</Pill>
       </div>
       <p className={`mt-1.5 rounded-lg px-2.5 py-2 text-xs italic ${t.chip}`}>“{r.reason}”</p>
+      {admin && (r.stay_branches?.length ?? 0) > 0 && (
+        <fieldset className="mt-2">
+          <legend className={`mb-1 text-[11px] font-semibold ${t.muted}`}>Branches to wipe</legend>
+          <ul className={`divide-y divide-slate-900/10 dark:divide-white/10 ${t.chip}`}>
+            {r.stay_branches.map((b) => (
+              <li key={b.id}>
+                <label className="flex cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={checked.has(b.name)}
+                    onChange={() => toggle(b.name)}
+                    disabled={busy}
+                    className="size-3.5 shrink-0 accent-sky-600"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">{b.name}</span>
+                  <span className={`shrink-0 text-[10px] ${t.muted}`}>
+                    {b.bookings} {b.bookings === 1 ? 'booking' : 'bookings'}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
       <div className="mt-2 flex justify-end gap-2">
         <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={busy} onClick={() => onDecide(r, false)}>
           Decline
         </Button>
-        <Button t={t} variant="danger" className="h-8 px-2.5" busy={busy} onClick={() => onDecide(r, true)}>
+        <Button
+          t={t} variant="danger" className="h-8 px-2.5" busy={busy}
+          disabled={busy || (admin && checked.size === 0)}
+          onClick={() => onDecide(r, true, admin ? [...checked] : undefined)}
+        >
           <Eraser className="size-3.5" /> Approve &amp; erase
         </Button>
       </div>
@@ -57,7 +98,7 @@ function ReqRow({ t, r, busy, onDecide }: {
  *  erases the client's bookings and transactions and keeps only their
  *  details. Dismissing snoozes the pop-up 30 minutes (the bell still badges
  *  and reopens it on tap); it re-pops until every request is decided. */
-export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
+export function ClearRequestNags({ t, admin }: { t: WorkspaceTheme; admin: boolean }) {
   const reqs = useApi(() => bnb.clientClearRequests({ status: 'pending' }))
   const now = useNow(30_000).getTime()
   const [snoozed, setSnoozed] = useState(0)
@@ -118,16 +159,17 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showing, hold])
 
-  async function decide(r: ClientClearRequest, approve: boolean) {
+  async function decide(r: ClientClearRequest, approve: boolean, branches?: string[]) {
     setBusy(r.id)
     setFlash('')
     try {
-      const res = await bnb.decideClearRequest(r.id, approve ? 'approve' : 'decline')
+      const res = await bnb.decideClearRequest(r.id, approve ? 'approve' : 'decline', branches)
       reqs.setData((l) => l?.filter((x) => x.id !== r.id) ?? null)
+      const wiped = res.request.cleared_branches ?? []
       setDone((d) => [...d, {
         id: r.id, name: r.name,
         text: approve
-          ? `History cleared — ${res.deleted} ${res.deleted === 1 ? 'booking' : 'bookings'} erased; details kept`
+          ? `History cleared${wiped.length > 1 ? ` at ${wiped.join(' · ')}` : ''} — ${res.deleted} ${res.deleted === 1 ? 'booking' : 'bookings'} erased; details kept`
           : 'Declined — the client keeps their history',
       }])
     } catch (err) {
@@ -211,7 +253,7 @@ export function ClearRequestNags({ t }: { t: WorkspaceTheme }) {
               <li className={`px-1 py-6 text-center text-xs ${t.muted}`}>No reset requests waiting.</li>
             )}
             {pending.map((r) => (
-              <ReqRow key={r.id} t={t} r={r} busy={busy !== 0} onDecide={(x, ok) => void decide(x, ok)} />
+              <ReqRow key={r.id} t={t} r={r} busy={busy !== 0} admin={admin} onDecide={(x, ok, branches) => void decide(x, ok, branches)} />
             ))}
             {done.map((d) => (
               <li key={`done-${d.id}`} className="flex items-center gap-x-3 px-1 py-2.5">

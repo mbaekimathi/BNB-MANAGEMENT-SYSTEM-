@@ -1728,8 +1728,9 @@ function SuspendClient({ t, c, onClose, onDone }: {
 
 /** Reset a client — the desk writes why and the request waits for the branch
  *  manager's approval; a manager (or the admin) running it approves right in
- *  the popup. On approval every stay and transaction under the client is
- *  erased and only their details remain. */
+ *  the popup, and the admin ticks the branches to wipe. On approval every
+ *  stay and transaction under the client at the wiped branches is erased and
+ *  only their details remain. */
 function ClearClient({ t, c, me, onClose, onDone }: {
   t: WorkspaceTheme
   c: ClientRow
@@ -1743,6 +1744,11 @@ function ClearClient({ t, c, me, onClose, onDone }: {
   const [busy, setBusy] = useState(false)
   /** Managers approve their own branch's requests — theirs can erase at once. */
   const canDecide = me.role === 'admin' || me.role === 'branch_manager'
+  /** The admin picks the houses to wipe — every branch the client has
+   *  bookings at starts checked. */
+  const isAdmin = me.role === 'admin'
+  const [checked, setChecked] = useState<Set<string>>(() => new Set(c.branches))
+  const staysAt = new Map(c.stays_at.map((s) => [s.branch, s.stays]))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -1750,13 +1756,23 @@ function ClearClient({ t, c, me, onClose, onDone }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
 
+  function toggleBranch(name: string) {
+    setChecked((s) => {
+      const next = new Set(s)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
+
   async function confirm() {
     if (!reason.trim()) { setErr('Say why the history should be cleared.'); return }
+    if (isAdmin && checked.size === 0) { setErr('Check at least one branch to wipe.'); return }
     setBusy(true)
     setErr('')
     try {
       const req = await bnb.clearClient(c.key, reason.trim())
-      if (canDecide) await bnb.decideClearRequest(req.id, 'approve')
+      if (canDecide) await bnb.decideClearRequest(req.id, 'approve', isAdmin ? [...checked] : undefined)
       onDone(canDecide)
     } catch (e) {
       setErr(parseApiError(e).message)
@@ -1793,11 +1809,36 @@ function ClearClient({ t, c, me, onClose, onDone }: {
 
         <div className="space-y-4 px-5 py-5">
           <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
-            {canDecide
-              ? `Approve the reset — every stay, payment, package and voucher under ${c.name} is erased and only their details remain. This can't be undone.`
-              : `Sends ${c.name}'s history for clearing — once the branch manager approves, every stay, payment, package and voucher under them is erased and only their details remain. This can't be undone.`}
+            {isAdmin
+              ? `Approve the reset — every stay, payment, package and voucher under ${c.name} at the checked branches is erased and only their details remain. This can't be undone.`
+              : canDecide
+                ? `Approve the reset — every stay, payment, package and voucher under ${c.name} at this branch is erased and only their details remain. This can't be undone.`
+                : `Sends ${c.name}'s history for clearing — once the branch manager approves, every stay, payment, package and voucher under them at this branch is erased and only their details remain. This can't be undone.`}
           </p>
           <Textarea t={t} label="Reason" required value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder="e.g. duplicate client record, guest requested a data reset" />
+          {isAdmin && c.branches.length > 0 && (
+            <fieldset>
+              <legend className={`mb-1.5 text-xs font-semibold ${t.muted}`}>Branches to wipe</legend>
+              <ul className={`divide-y divide-slate-900/10 dark:divide-white/10 ${t.radius} ${t.chip}`}>
+                {c.branches.map((name) => (
+                  <li key={name}>
+                    <label className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={checked.has(name)}
+                        onChange={() => toggleBranch(name)}
+                        className="size-4 shrink-0 accent-sky-600"
+                      />
+                      <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+                      <span className={`shrink-0 text-[11px] ${t.muted}`}>
+                        {staysAt.get(name) ?? 0} {staysAt.get(name) === 1 ? 'stay' : 'stays'}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </fieldset>
+          )}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
         </div>
 

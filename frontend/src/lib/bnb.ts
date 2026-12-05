@@ -1244,6 +1244,11 @@ export interface ClientClearRequest {
   decided_by_name: string | null
   decided_at: string | null
   cleared_at: string | null
+  /** Branch names the wipe erased bookings at — the admin can wipe several. */
+  cleared_branches: string[]
+  /** Houses still holding the client's bookings — the admin checks off which
+   *  of them an approval should wipe. */
+  stay_branches: { id: number; name: string; bookings: number }[]
   created_at: string
 }
 
@@ -1953,8 +1958,13 @@ export const bnb = {
     api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data),
   ),
   /** The manager's (or admin's) decision on a clear request — approving runs the wipe. */
-  decideClearRequest: (id: number, decision: 'approve' | 'decline') =>
-    api.post<{ request: ClientClearRequest; deleted: number }>(`/bnb/client-clear-requests/${id}/${decision}/`).then((r) => r.data),
+  /** `branches` — admin only: the branch names the approval should wipe;
+   *  omitted means the request's own branch. */
+  decideClearRequest: (id: number, decision: 'approve' | 'decline', branches?: string[]) =>
+    api.post<{ request: ClientClearRequest; deleted: number }>(
+      `/bnb/client-clear-requests/${id}/${decision}/`,
+      branches ? { branches } : {},
+    ).then((r) => r.data),
   /** Advance-credit offers — `to`/`from` filter by client rollup key. */
   creditTransfers: share((params: { status?: string; to?: string; from?: string } = {}) =>
     api.get<CreditTransfer[]>('/bnb/credit-transfers/', { params }).then((r) => r.data),
