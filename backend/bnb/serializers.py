@@ -2571,12 +2571,15 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def _payments(self, obj, method):
         """Booking payments of one method received inside the session window —
         each channel's balance only sees its own payments (bank/other don't
-        flow through the till). Nulled payments count as no money."""
+        flow through the till). Nulled payments count as no money. Refunds
+        file as negative payment rows — money handed back, not received —
+        so they stay out of the till report."""
         end = obj.closed_at or timezone.now()
         return BookingPayment.objects.filter(
             booking__branch=obj.branch,
             method=method,
             voided_at__isnull=True,
+            amount__gte=0,
             created_at__gte=obj.opened_at,
             created_at__lt=end,
         )
@@ -2742,7 +2745,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
                     booking__actual_end__isnull=False,
                     created_at__gte=obj.opened_at, created_at__lt=end,
                 ).values_list("amount", "paid_at", "created_at", "booking__actual_end")
-                if (paid_at or created) > actual_end
+                if amount >= 0 and (paid_at or created) > actual_end
             ),
             Decimal(0),
         )
@@ -2846,6 +2849,10 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "mpesa_in_count": self.get_mpesa_in_count(obj),
             "card_in": self.get_card_in(obj),
             "card_in_count": self.get_card_in_count(obj),
+            "advance_in": self.get_advance_in(obj),
+            "credit_due": self.get_credit_due(obj),
+            "credit_paid": self.get_credit_paid(obj),
+            "kiosk_in": self.get_kiosk_in(obj),
             "expected": self.get_expected(obj),
             "expected_mpesa": self.get_expected_mpesa(obj),
             "expected_card": self.get_expected_card(obj),

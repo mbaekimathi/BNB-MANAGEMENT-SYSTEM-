@@ -2588,7 +2588,9 @@ class TillViewSet(
                 end = s.closed_at or now
                 window = pays[bisect_left(times, s.opened_at):bisect_left(times, end)]
                 for method, name in self._CHANNELS:
-                    sel = [p for p in window if p[0] == method]
+                    # Refunds file as negative payment rows — money handed
+                    # back, not received — so they stay out of the till.
+                    sel = [p for p in window if p[0] == method and p[2] >= 0]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
                 dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
@@ -2601,7 +2603,7 @@ class TillViewSet(
                 # Credit settled in the window — payments stamped after the
                 # stay's checkout (a completed stay takes no payments).
                 s._credit_paid = sum(
-                    (p[2] for p in window if p[5] is not None and (p[4] or p[1]) > p[5]),
+                    (p[2] for p in window if p[2] >= 0 and p[5] is not None and (p[4] or p[1]) > p[5]),
                     Decimal(0),
                 )
                 ks_slice = ksales[bisect_left(ks_times, s.opened_at):bisect_left(ks_times, end)]

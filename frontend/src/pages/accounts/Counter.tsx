@@ -272,8 +272,8 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, sign?: TillRow['sign']) => {
     if (v === null) return dash
-    if (sign === 'in') return <span className="text-emerald-600 dark:text-emerald-300">+{formatMoney(v)}</span>
-    if (sign === 'out') return <span className="text-rose-600 dark:text-rose-300">−{formatMoney(v)}</span>
+    if (sign === 'in') return <span className="text-emerald-600 dark:text-emerald-300">+{formatMoney(Math.abs(v))}</span>
+    if (sign === 'out') return <span className="text-rose-600 dark:text-rose-300">−{formatMoney(Math.abs(v))}</span>
     if (sign === 'diff')
       return (
         <span className={v === 0 ? t.muted : v > 0 ? 'text-sky-600 dark:text-sky-300' : 'text-rose-600 dark:text-rose-300'}>

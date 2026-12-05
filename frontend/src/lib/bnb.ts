@@ -1480,8 +1480,9 @@ export interface TillSpend {
 
 /** One till session — opened with cash, M-Pesa and card floats, closed with
  *  each channel's counted total. `*_in` is that channel's booking payments
- *  received in the window; `expected*` = float + in − channel drawings −
- *  channel spending; `over_short*` = counted − expected. */
+ *  received in the window (refunds file as negative payments and stay out
+ *  of the report); `expected*` = float + in − channel drawings − channel
+ *  spending; `over_short*` = counted − expected. */
 export interface TillSession {
   id: number
   branch: number
