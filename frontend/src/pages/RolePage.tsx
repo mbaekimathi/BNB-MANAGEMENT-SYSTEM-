@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Presentation, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading, Select } from '../components/hr/ui'
@@ -216,6 +216,7 @@ const ROOM_TYPE_LOOKS: Record<RoomType, { wash: string; chip: string; icon: Luci
   executive: { wash: 'from-rose-500/15',    chip: 'bg-rose-500/12 text-rose-600 dark:text-rose-300',          icon: Briefcase },
   suite:     { wash: 'from-fuchsia-500/15', chip: 'bg-fuchsia-500/12 text-fuchsia-600 dark:text-fuchsia-300', icon: Sofa },
   family:    { wash: 'from-teal-500/15',    chip: 'bg-teal-500/12 text-teal-600 dark:text-teal-300',          icon: UsersRound },
+  conference_hall: { wash: 'from-orange-500/15', chip: 'bg-orange-500/12 text-orange-600 dark:text-orange-300', icon: Presentation },
 }
 
 /** Occupation status — a colour, icon and live pulsing dot per state. The
@@ -296,8 +297,8 @@ const ROOM_GROUPINGS: { id: RoomGrouping; label: string; icon: LucideIcon; title
 
 const ROOM_GROUPING_KEY = 'frontdesk-room-grouping'
 
-/** Sections on the board follow this type order — singles first, family last. */
-const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family']
+/** Sections on the board follow this type order — singles first, halls last. */
+const ROOM_TYPE_ORDER: RoomType[] = ['single', 'double', 'twin', 'queen', 'king', 'deluxe', 'executive', 'suite', 'family', 'conference_hall']
 
 /** Where a guest-free tile lands — the receptionist jumps to check-in or the
  *  availability board; the manager to a new reservation or the room list;

@@ -117,7 +117,7 @@ export interface SheetSyncStatus {
 }
 
 export type RoomStatus = 'active' | 'maintenance' | 'suspended'
-export type RoomType = 'single' | 'double' | 'twin' | 'queen' | 'king' | 'deluxe' | 'executive' | 'suite' | 'family'
+export type RoomType = 'single' | 'double' | 'twin' | 'queen' | 'king' | 'deluxe' | 'executive' | 'suite' | 'family' | 'conference_hall'
 
 export interface RoomPhoto {
   id: number
@@ -1627,6 +1627,7 @@ export const ROOM_TYPES: { value: RoomType; label: string }[] = [
   { value: 'executive', label: 'Executive' },
   { value: 'suite', label: 'Suite' },
   { value: 'family', label: 'Family' },
+  { value: 'conference_hall', label: 'Conference Hall' },
 ]
 
 export type ActivityCategory = 'cleaning' | 'maintenance' | 'renovation' | 'pest_control' | 'inspection' | 'setup' | 'other'

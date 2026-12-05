@@ -191,6 +191,7 @@ class Room(models.Model):
         EXECUTIVE = "executive", "Executive"
         SUITE = "suite", "Suite"
         FAMILY = "family", "Family"
+        CONFERENCE_HALL = "conference_hall", "Conference Hall"
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="rooms")
     name = models.CharField("room name or number", max_length=60)
