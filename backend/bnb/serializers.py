@@ -1010,9 +1010,10 @@ class BookingGuestSerializer(serializers.ModelSerializer):
 # check-in leaves behind, not somewhere cash in or out can flow. Compared
 # against the raw value, not Method.LATER, so a partially-synced deploy with
 # an older models.py still boots.
-# Real money channels — 'later' marks a pay-later row and 'voucher' redeems
-# house-held credit; neither is a channel money moves through.
-MONEY_METHODS = [m for m in BookingPayment.Method.values if m not in ("later", "voucher")]
+# Real money channels — 'later' marks a pay-later row, 'voucher' redeems
+# house-held credit and 'balance' marks a charge settled from the balance
+# already held on the booking; none is a channel money moves through.
+MONEY_METHODS = [m for m in BookingPayment.Method.values if m not in ("later", "voucher", "balance")]
 
 
 class BookingPaymentSerializer(serializers.ModelSerializer):
@@ -1024,7 +1025,10 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     # backdated payment lands in the till of the receptionist who held the money.
     till = serializers.IntegerField(min_value=1, required=False, write_only=True)
     payer = serializers.SerializerMethodField()
-    method = serializers.ChoiceField(choices=BookingPayment.Method.choices)
+    # A 'balance' marker is written by the pay action only — the desk can't
+    # hand-write one through a booking's payments list.
+    method = serializers.ChoiceField(
+        choices=[m for m in BookingPayment.Method.choices if m[0] != "balance"])
     method_label = serializers.CharField(source="get_method_display", read_only=True)
     package_name = serializers.CharField(source="package.name", read_only=True, default=None)
     voided_by_name = serializers.SerializerMethodField()
@@ -1861,7 +1865,8 @@ class PayBookingSerializer(serializers.Serializer):
     """A top-up on a live booking — one new payment row, or two through
     `payments` when the guest splits across channels. `extend_nights` also
     buys extra nights on the same room when it's free past checkout. A `later`
-    method writes a zero marker instead — the charge stays on the bill."""
+    method writes a zero marker instead — the charge stays on the bill; a
+    `balance` method does the same but says the held balance settled it."""
 
     amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
     # 'voucher' rows are written by the redeem-credit action only — the desk
@@ -1906,9 +1911,9 @@ class PayBookingSerializer(serializers.Serializer):
             raise serializers.ValidationError({"method": "Pick how the payment comes in."})
         if attrs.get("amount") is None:
             raise serializers.ValidationError({"amount": "Enter the amount collected."})
-        if attrs["method"] == "later":
+        if attrs["method"] in ("later", "balance"):
             if attrs["amount"] != Decimal(0):
-                raise serializers.ValidationError({"amount": "A pay-later marker carries no amount."})
+                raise serializers.ValidationError({"amount": "A marker payment carries no amount."})
         elif attrs["amount"] <= 0:
             raise serializers.ValidationError({"amount": "The amount must be more than zero."})
         return attrs
@@ -1924,7 +1929,7 @@ class PaymentEditSerializer(serializers.Serializer):
     # A corrected row stays a real money channel — markers and house credit
     # aren't desk money, so they can't be re-written by hand.
     method = serializers.ChoiceField(
-        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("later", "voucher")],
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("later", "voucher", "balance")],
         required=False,
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
@@ -1975,7 +1980,8 @@ class ConvertStaySerializer(serializers.Serializer):
     rate = serializers.DecimalField(required=False, allow_null=True, max_digits=10, decimal_places=2, min_value=Decimal("0"))
     amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
     method = serializers.ChoiceField(
-        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("voucher", "balance")],
+        required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
     # A split top-up — two legs, each its own channel, amount and code.
@@ -2014,7 +2020,8 @@ class CheckinBookingSerializer(serializers.Serializer):
 
     amount = serializers.DecimalField(required=False, max_digits=10, decimal_places=2, min_value=Decimal("0"))
     method = serializers.ChoiceField(
-        choices=[m for m in BookingPayment.Method.choices if m[0] != "voucher"], required=False
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("voucher", "balance")],
+        required=False
     )
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
     # A split payment — two legs, each its own channel, amount and code.

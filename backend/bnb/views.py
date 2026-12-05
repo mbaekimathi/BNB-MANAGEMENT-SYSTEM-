@@ -1189,18 +1189,29 @@ class BookingViewSet(
                     {"detail": f"This booking is {booking.get_status_display().lower()} — only live stays take payments."}
                 )
             # A split (`payments`) hands over two ready-made legs; otherwise
-            # the single method/amount pair is the one leg — 'later' a marker.
+            # the single method/amount pair is the one leg — 'later' and
+            # 'balance' are markers.
             legs = vd.get("payments")
-            marker = legs is None and vd.get("method") == "later"
+            marker = legs is None and vd.get("method") in ("later", "balance")
             # A `till` pick files the money into a named session — that's how a
             # backdated payment lands in the till of the receptionist who held
             # it, even after that session closed.
             till = self._till_session(booking.branch, vd.get("till"))
-            # A pay-later marker moves no money — it doesn't need the drawer.
+            # A marker moves no money — it doesn't need the drawer.
             if not marker and till is None and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
                 )
+            # A `balance` marker settles the charge from money the booking
+            # already holds — an overpayment or just-redeemed credit — so some
+            # balance has to be there before the charge lands. The read caches
+            # the pre-charge totals on the instance — drop them at once.
+            if marker and vd.get("method") == "balance":
+                if booking.paid_total - booking.bill_total <= 0:
+                    raise serializers.ValidationError(
+                        {"method": "There's no held balance on this booking to settle from."}
+                    )
+                _clear_prefetch(booking)
 
             extra = vd.get("extend_nights") or 0
             new_end = booking.end
@@ -1259,7 +1270,9 @@ class BookingViewSet(
                 "reference": vd.get("reference"),
             }]
             fallback = (
-                "Pays later" if marker else "Stay extension" if extra
+                "Pays later" if vd.get("method") == "later"
+                else "Held balance" if vd.get("method") == "balance"
+                else "Stay extension" if extra
                 else "Late check-out" if late_hours
                 else "Balance settlement" if booking.status == Booking.Status.CREDIT
                 else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
@@ -1336,9 +1349,9 @@ class BookingViewSet(
             )
             # Markers and house-credit rows aren't desk money — they're written
             # by their own flows, never re-written by hand.
-            if payment.method in (BookingPayment.Method.LATER, BookingPayment.Method.VOUCHER):
+            if payment.method in (BookingPayment.Method.LATER, BookingPayment.Method.VOUCHER, BookingPayment.Method.BALANCE):
                 raise serializers.ValidationError(
-                    {"payment": "A pay-later marker or house-credit row can't be corrected."}
+                    {"payment": "A marker or house-credit row can't be corrected."}
                 )
             # A nulled row counts as no money — there's nothing left to correct.
             if payment.voided_at:

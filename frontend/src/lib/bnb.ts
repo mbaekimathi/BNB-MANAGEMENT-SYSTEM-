@@ -209,8 +209,9 @@ export interface BookingGuest {
 }
 
 /** `later` is not a money channel — a zero-amount marker meaning the guest
- *  pays the balance progressively after check-in. */
-export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other' | 'later' | 'voucher'
+ *  pays the balance progressively after check-in. `balance` is a marker too —
+ *  the charge was settled from the excess the booking already holds. */
+export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other' | 'later' | 'voucher' | 'balance'
 
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'mpesa', label: 'M-Pesa' },

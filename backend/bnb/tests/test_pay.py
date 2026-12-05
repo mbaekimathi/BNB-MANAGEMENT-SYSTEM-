@@ -260,6 +260,56 @@ class PayTests(APITestCase):
         pay = BookingPayment.objects.get(booking=b)
         self.assertEqual((pay.amount, pay.method), (Decimal("0"), "later"))
 
+    def test_extend_from_held_balance(self):
+        """An overpayment held on the booking covers extra nights — a
+        'balance' marker records the stretch without money moving."""
+        b = self.book()
+        r = self.pay(b, amount="20000", method="cash")   # bill 15000 → holds 5000
+        self.assertEqual(r.status_code, 200, r.content)
+        end = b.end
+        r = self.pay(b, amount="0", method="balance", extend_nights=1)
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        self.assertEqual(b.end, end + timedelta(days=1))
+        pay = BookingPayment.objects.get(booking=b, method="balance")
+        self.assertEqual((pay.amount, pay.extended_nights, pay.reference), (Decimal("0"), 1, "Held balance"))
+        # The bill grew into the held balance — paid didn't move.
+        self.assertEqual(Decimal(r.json()["booking"]["paid"]), Decimal("20000"))
+        self.assertEqual(Decimal(r.json()["booking"]["balance"]), Decimal("0"))
+
+    def test_balance_partial_leaves_rest_due(self):
+        """Held balance covering only part of the stretch leaves the rest
+        owing on the bill."""
+        b = self.book()                                   # bill 15000
+        self.pay(b, amount="16000", method="cash")        # holds 1000
+        r = self.pay(b, amount="0", method="balance", extend_nights=1)   # +5000
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.json()["booking"]["balance"]), Decimal("4000"))
+
+    def test_balance_marker_needs_no_till(self):
+        """Settling from the held balance moves no money — it works while
+        the counter is shut."""
+        b = self.book()
+        r = self.pay(b, amount="20000", method="cash")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.till.closed_at = timezone.now()
+        self.till.save(update_fields=["closed_at"])
+        r = self.pay(b, amount="0", method="balance", extend_nights=1)
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_balance_needs_held(self):
+        """No overpayment on the booking — nothing to settle from."""
+        b = self.book()
+        r = self.pay(b, amount="0", method="balance", extend_nights=1)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("method", r.json())
+        b.refresh_from_db()
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
+        # And the marker never carries an amount — the money was already counted.
+        self.pay(b, amount="20000", method="cash")
+        r = self.pay(b, amount="100", method="balance")
+        self.assertEqual(r.status_code, 400)
+
     def test_late_checkout_guards(self):
         b = self.book()
         # The charge and its hours travel together — one without the other is a mistake.

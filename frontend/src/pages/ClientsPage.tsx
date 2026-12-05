@@ -1117,7 +1117,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {paying && (
           <PayStay
-            t={t} b={paying.b} extend={paying.extend} late={paying.late} me={me}
+            t={t} b={paying.b} extend={paying.extend} late={paying.late} me={me} credit={Number(c.credit)}
             onClose={() => setPaying(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -1418,7 +1418,7 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
               <td className={`whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold ${x.voided ? 'line-through' : ''}`}>{formatMoney(x.amount)}</td>
               <td className="px-1 py-2 text-right">
                 <span className="flex justify-end gap-1">
-                  {onEdit && x.pay && !x.voided && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
+                  {onEdit && x.pay && !x.voided && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && x.pay.p.method !== 'balance' && !foreign?.(x.pay.b) && (
                     <button
                       type="button" onClick={() => onEdit(x)}
                       title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
@@ -3477,6 +3477,12 @@ const payText = (b: Booking, a: PayResult['applied'], next: Booking) => {
       : a.late_hours
         ? `${b.guest_name} pays later — a ${a.late_hours}h late check-out charge of ${formatMoney(a.late_charge ?? 0)} sits on the bill.`
         : `${b.guest_name} pays later — the amount stays on the bill.`
+    : a.method === 'balance'
+    ? a.extra_nights
+      ? `The held balance covered it — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
+      : a.late_hours
+        ? `The held balance covered ${b.guest_name}'s ${a.late_hours}h late check-out charge of ${formatMoney(a.late_charge ?? 0)}.`
+        : `The held balance settled ${b.guest_name}'s bill.`
     : a.late_hours
       ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name} billed ${formatMoney(a.late_charge ?? 0)} for ${a.late_hours}h past checkout.`
       : a.extra_nights
@@ -3501,7 +3507,7 @@ const voidText = (a: PaymentVoidResult['applied']) => {
  *  for a receptionist, it must be their own session. `extend` opens the same
  *  sheet pre-set on one extra night — the "Extend stay" menu action; `late`
  *  pre-set on the hours overstayed past checkout — the "Late check out" one. */
-function PayStay({ t, b, extend, late, me, onClose, onDone }: {
+function PayStay({ t, b, extend, late, me, credit, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   extend?: boolean
@@ -3509,6 +3515,8 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
    *  this payment settles it; the desk edits the amount. */
   late?: boolean
   me: Employee
+  /** The client's outstanding house-held credit — offered to settle the charge. */
+  credit?: number
   onClose: () => void
   onDone: (next: Booking, applied: PayResult['applied']) => void
 }) {
@@ -3531,6 +3539,9 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
   const [note, setNote] = useState('')
   const [paidAt, setPaidAt] = useState('')
   const [till, setTill] = useState<string | undefined>(undefined)
+  /** Spend the client's house-held advance credit on this charge — the
+   *  vouchers redeem onto the bill first, then the held balance settles it. */
+  const [useCredit, setUseCredit] = useState(true)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const now = useNow(30_000).getTime()
@@ -3545,22 +3556,19 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
 
   /** Collect channels the branch accepts — a method switched off in branch
    *  settings drops out of the picker; a stale pick clears so nothing
-   *  disabled is submitted. */
+   *  disabled is submitted. The clearing effect sits below `methods`. */
   const profile = useBranchProfile().data
   const collectMethods = useMemo(() => enabledMethods(profile, COLLECT_METHODS), [profile])
-  useEffect(() => {
-    if (method && !collectMethods.some((m) => m.value === method)) setMethod('')
-    if (method2 && !collectMethods.some((m) => m.value === method2)) setMethod2('')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectMethods])
 
+  // 'later' and 'balance' move no money — both are marker rows.
+  const marker = method === 'later' || method === 'balance'
   const open = (tills.data ?? []).find((s) => s.status === 'open')
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   // Money paid earlier files into the receptionist's till that held it — the
   // pick appears when the paid time falls outside the open till's window, and
   // stands in for an open till entirely while the counter is shut.
-  const tillPicks = useTillPicks(method === 'later' ? null : shownPaidAt)
-  const tillNeeded = !!method && method !== 'later' && backdated(open ?? null, shownPaidAt)
+  const tillPicks = useTillPicks(marker ? null : shownPaidAt)
+  const tillNeeded = !!method && !marker && backdated(open ?? null, shownPaidAt)
   const tillSug = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!tillNeeded) {
@@ -3595,6 +3603,10 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
   const lateCost = Math.round(lateHrs * hourly * 100) / 100
   const diff = Number(b.bill) - Number(b.paid)
   const due = Math.max(0, diff)
+  // Money already held on the booking — an overpayment the new charge spends
+  // first. The client's advance credit joins it when the desk opts it in.
+  const held = Math.max(0, -diff)
+  const spendable = held + (useCredit ? Number(credit ?? 0) : 0)
   const extCost = extra * rate
   const newEndMs = endMs + extra * DAY
   // Another live booking on the same room blocks the extension window.
@@ -3604,8 +3616,26 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
   const extShort = extra > 0 && newEndMs <= now
 
   // Prefills — the late-checkout charge or extension cost, else the balance
-  // still due — until typed over.
-  const shown = dirty ? amount : (late ? String(lateCost) : extra ? String(extCost) : due > 0 ? String(due) : '')
+  // still due — until typed over. The held balance soaks the charge first,
+  // so the default collect drops to just the shortfall.
+  const target = late ? (dirty ? Number(amount) || 0 : lateCost) : extra > 0 ? extCost : due
+  const restDue = Math.max(0, target - spendable)
+  const shown = dirty ? amount : (late ? String(lateCost) : restDue > 0 ? String(restDue) : target > 0 ? '0' : '')
+  // For a late check-out `shown` is the charge, not the collection — the
+  // balance still soaks it, so what the desk actually collects nets out.
+  const collectAmt = late ? restDue : Number(shown) || 0
+  // "Held balance" settles the charge without collecting — only offered when
+  // the balance covers the whole target; a shortfall takes a money channel.
+  const balOk = target > 0 && spendable >= target
+  const methods = useMemo(
+    () => (balOk ? [...collectMethods, { value: 'balance' as PaymentMethod, label: `Held balance (${formatMoney(spendable)})` }] : collectMethods),
+    [collectMethods, balOk, spendable],
+  )
+  useEffect(() => {
+    if (method && !methods.some((m) => m.value === method)) setMethod('')
+    if (method2 && !collectMethods.some((m) => m.value === method2)) setMethod2('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectMethods, methods])
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
   const legLabel = (m: PaymentMethod | '') => COLLECT_METHODS.find((o) => o.value === m)?.label ?? 'Amount'
   // Split legs — a leg the desk hasn't typed into auto-fills to the rest of
@@ -3623,20 +3653,25 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
 
   const n1 = Number(leg1) || 0, n2 = Number(leg2) || 0
   const splitTotal = n1 + n2
-  // A pay-later marker moves no money — no amount needed and the till can stay
-  // shut. A picked session stands in for an open till when collecting late money.
-  const tillOk = method === 'later' || !!open || !!till
+  // A marker moves no money — no amount needed and the till can stay shut. A
+  // picked session stands in for an open till when collecting late money.
+  const tillOk = marker || !!open || !!till
   const ok = split
     ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock && tillOk
       && (!needsRef(method) || !!ref.trim()) && (!needsRef(method2) || !!ref2.trim())
       && !extClash && !extShort && (!extend || extra > 0) && (!late || Number(shown) > 0)
-    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0) && (!late || Number(shown) > 0)
+    : !!method && (marker || (collectAmt > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0) && (!late || Number(shown) > 0)
 
   async function confirm() {
     if (!ok || !method) return
     setBusy(true)
     setErr('')
     try {
+      // Credit the desk opted in lands first — its voucher row grows the held
+      // balance the marker (or a smaller money leg) settles the charge with.
+      if (useCredit && Number(credit ?? 0) > 0) {
+        await bnb.redeemCredit(b.id)
+      }
       const r = await bnb.payBooking(b.id, split ? {
         payments: [
           { amount: n1, method, reference: ref.trim() || undefined },
@@ -3649,23 +3684,23 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
         late_hours: late ? lateHrs : undefined,
         late_charge: late ? Number(shown) : undefined,
       } : {
-        amount: method === 'later' ? 0 : Number(shown),
+        amount: marker ? 0 : collectAmt,
         method,
-        reference: method === 'cash' || method === 'later' ? undefined : ref.trim() || undefined,
+        reference: method === 'cash' || marker ? undefined : ref.trim() || undefined,
         note: note.trim() || undefined,
-        paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
-        till: method === 'later' ? undefined : (till ? Number(till) : undefined),
+        paid_at: marker ? undefined : new Date(shownPaidAt).toISOString(),
+        till: marker ? undefined : (till ? Number(till) : undefined),
         extend_nights: extra > 0 ? extra : undefined,
         late_hours: late ? lateHrs : undefined,
         late_charge: late ? Number(shown) : undefined,
       })
       // The paid receipts print straight away — the same copies the
-      // transactions list can reprint later. A pay-later marker prints nothing.
+      // transactions list can reprint later. A marker prints nothing.
       try {
         const receipts = r.applied.payments?.map((x) => x.receipt) ?? [r.applied.receipt]
         for (const rn of receipts) {
           const p = (r.booking.payments ?? []).find((x) => x.receipt_number === rn)
-          if (p && method !== 'later') await printPaymentReceipt(r.booking, receiptPayment(p))
+          if (p && !marker) await printPaymentReceipt(r.booking, receiptPayment(p))
         }
       } catch { /* Printing is best-effort — the payment is already recorded. */ }
       onDone(r.booking, r.applied)
@@ -3757,21 +3792,48 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
             </section>
           )}
 
+          {(held > 0 || Number(credit ?? 0) > 0) && target > 0 && (
+            <section className={`grid gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              {held > 0 && (
+                <p className={t.muted}>
+                  This booking holds <b className="text-emerald-600 dark:text-emerald-400">{formatMoney(held)}</b> — it settles the charge first.
+                </p>
+              )}
+              {Number(credit ?? 0) > 0 && (
+                <label className="flex cursor-pointer items-center gap-2.5 font-semibold">
+                  <input
+                    type="checkbox" checked={useCredit}
+                    onChange={(e) => setUseCredit(e.target.checked)}
+                    className="size-4 shrink-0 accent-sky-600"
+                  />
+                  Apply {formatMoney(credit ?? 0)} advance credit on {b.guest_name.split(' ')[0]}'s account
+                </label>
+              )}
+              {spendable > 0 && (
+                <p className={t.muted}>
+                  {restDue > 0
+                    ? `${formatMoney(Math.min(spendable, target))} comes from the balance — collect ${formatMoney(restDue)}.`
+                    : 'The balance covers it — settle with "Held balance", nothing to collect.'}
+                </p>
+              )}
+            </section>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <Select
               t={t} label={split ? 'Method 1' : 'Method'} value={method} required
               onChange={(e) => {
                 const m = e.target.value as PaymentMethod | ''
                 setMethod(m)
-                if (m === 'cash' || m === 'later') setRef('')
-                if (m === 'later') {
+                if (m === 'cash' || m === 'later' || m === 'balance') setRef('')
+                if (m === 'later' || m === 'balance') {
                   setSplit(false)
                   setMethod2(''); setRef2(''); setLeg2('')
                 }
               }}
             >
               <option value="" disabled>Pick a method</option>
-              {collectMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
             {split ? (
               <Input
@@ -3786,19 +3848,19 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
             ) : (
               <Input
                 t={t} label={late ? 'Late check-out charge' : 'Amount received'} type="number" min={0} step="0.01" required
-                disabled={method === 'later' && !late}
-                value={method === 'later' && !late ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
+                disabled={marker && !late}
+                value={marker && !late ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
               />
             )}
           </div>
-          {method !== '' && method !== 'cash' && method !== 'later' && (
+          {method !== '' && method !== 'cash' && !marker && (
             <Input
               t={t} label={needsRef(method) ? (split ? 'Reference 1' : 'Reference') : (split ? 'Reference 1 (optional)' : 'Reference (optional)')} required={needsRef(method)}
               value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
               placeholder="Transaction / M-Pesa code" autoComplete="off"
             />
           )}
-          {method !== '' && method !== 'later' && (
+          {method !== '' && !marker && (
             <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold ${t.radius} ${t.chip}`}>
               <input
                 type="checkbox" checked={split}
@@ -3861,7 +3923,7 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
             </>
           )}
           <Input
-            t={t} label="Time paid" type="datetime-local" disabled={method === 'later'}
+            t={t} label="Time paid" type="datetime-local" disabled={marker}
             value={shownPaidAt} onChange={(e) => setPaidAt(e.target.value)}
           />
           {tillNeeded && (
@@ -3876,14 +3938,14 @@ function PayStay({ t, b, extend, late, me, onClose, onDone }: {
             placeholder="e.g. paid through a relative" autoComplete="off" maxLength={200}
           />
 
-          {tillBlock && method !== 'later' && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
+          {tillBlock && !marker && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
           {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            {late ? <Hourglass className="size-4" /> : extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : method === 'later' ? 'Mark pay later' : late ? 'Bill late check-out' : 'Record payment'}
+            {late ? <Hourglass className="size-4" /> : extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : method === 'later' ? 'Mark pay later' : method === 'balance' ? 'Settle from balance' : late ? 'Bill late check-out' : 'Record payment'}
           </Button>
         </footer>
       </motion.div>

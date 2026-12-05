@@ -826,6 +826,9 @@ class BookingPayment(models.Model):
         # Not a money channel either — house-held client credit redeeming onto
         # the bill (a voucher the guest carried from an earlier stay).
         VOUCHER = "voucher", "Advance credit"
+        # A zero-amount marker too — a charge settled from the balance the
+        # booking already holds (an overpayment, or credit just redeemed on it).
+        BALANCE = "balance", "Held balance"
 
     booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="payments")
     companion = models.ForeignKey(
@@ -934,7 +937,7 @@ class Referral(models.Model):
     # check-in, cash by default. Every money channel but the pay-later marker.
     payout_method = models.CharField(
         "commission payout channel", max_length=10, default="cash",
-        choices=[m for m in BookingPayment.Method.choices if m[0] != BookingPayment.Method.LATER],
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in (BookingPayment.Method.LATER, BookingPayment.Method.BALANCE)],
     )
     # New payments on the client's booking settle the matured commission still
     # owed — a payout expenses the open till through `payout_method`.

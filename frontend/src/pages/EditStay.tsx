@@ -104,7 +104,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
    *  not money anymore. */
   const notePay = useMemo(() => {
     const pays = [...(b.payments ?? [])].reverse().filter((p) => !p.voided_at)
-    return pays.find((p) => p.note?.trim()) ?? pays.find((p) => p.method !== 'later' && p.method !== 'voucher')
+    return pays.find((p) => p.note?.trim()) ?? pays.find((p) => p.method !== 'later' && p.method !== 'voucher' && p.method !== 'balance')
   }, [b.payments])
   /** Nulling a payment is the branch manager's call (and the company roles'). */
   const canVoid = me.role === 'branch_manager' || me.role === 'admin' || me.role === 'it_support'
