@@ -200,6 +200,16 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     mpesa: sum(report.sessions.map((s) => Number(s.closing_mpesa ?? s.expected_mpesa))),
     visa: sum(report.sessions.map((s) => Number(s.closing_card ?? s.expected_card))),
   }
+  /** A still-open till hasn't been counted — its row reads "Expected closing
+   *  balance" and no variance exists for it yet. */
+  const tillOpen = report.sessions.some((s) => s.status === 'open')
+  /** Variance — counted minus expected per channel. Only closed sessions carry
+   *  a count, so a channel with no closed sessions shows a dash. */
+  const chVar = (key: 'over_short' | 'over_short_mpesa' | 'over_short_card') => {
+    const vs = report.sessions.map((s) => s[key]).filter((v): v is string => v != null)
+    return vs.length ? sum(vs.map(Number)) : null
+  }
+  const variance = { cash: chVar('over_short'), mpesa: chVar('over_short_mpesa'), visa: chVar('over_short_card') }
   /** Credits column — unpaid supplier bills (commissions ride their own row), and
    *  guest balances + vouchers still owed. */
   const creditOut = report.expPending - report.commPending + report.purPending + report.kPurOwed
@@ -216,7 +226,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     { label: 'Refunds', cash: report.refundCash, mpesa: report.refundMpesa, visa: report.refundCard, bank: null, credits: null, advances: null, kiosk: null },
     { label: 'Expenses & stock', cash: report.purPaid + expCash + report.kPurPaid, mpesa: expMpesa, visa: expVisa, bank: expBank, credits: creditOut + expOther, advances: null, kiosk: null },
     { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, bank: commBank, credits: report.commPending + commOther, advances: null, kiosk: null },
-    { label: 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, bank: null, credits: creditBal, advances: report.advHeld, kiosk: null },
+    { label: tillOpen ? 'Expected closing balance' : 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, bank: null, credits: creditBal, advances: report.advHeld, kiosk: null },
+    ...(variance.cash != null || variance.mpesa != null || variance.visa != null
+      ? [{ label: 'Variance', cash: variance.cash, mpesa: variance.mpesa, visa: variance.visa, bank: null, credits: null, advances: null, kiosk: null }]
+      : []),
   ]
   /** Net change per channel — the till holds no bank float, so bank has no
    *  opening/closing to diff. */
@@ -361,7 +374,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               </table>
             </ListTable>
             <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
-              Opening &amp; closing come from the till sessions in this period — an open till shows its expected balance.
+              Opening &amp; closing come from the till sessions in this period — a still-open till reads "Expected closing balance", and the variance row appears once its counted close is entered.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
               Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
               Advance utilised = earlier collections earned by this period's nights — not a new sale.
