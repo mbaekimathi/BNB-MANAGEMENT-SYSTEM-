@@ -6,8 +6,8 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
-  CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, earnedAt, esc, initials, money, payTime, referralDest, sum, useReportRange,
+  CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
+  advanceUsed, clientDest, downloadCsv, earnedAt, esc, money, payTime, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -38,9 +38,10 @@ interface StayRow {
   /** All money received inside the period — channel payments plus a deposit
    *  the booking was created with. */
   received: number
-  /** Receipt numbers the period's payments issued — the paper trail behind
-   *  `received` (a deposit carries none). */
-  receipts: string
+  /** The period's payments, each paired with the slip it issued — a channel
+   *  cell lists its own money lines so a receipt rides under its amount
+   *  (a deposit carries none). Zero-amount markers print nothing. */
+  payList: { method: PaymentMethod; label: string; amount: number; receipt: string }[]
   /** Owed at period end — negative means advance still held for the guest. */
   closing: number
   /** Advances received in the period — prepayments plus a new deposit. */
@@ -126,12 +127,17 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         beforePay: eTo - payBefore,
         chans: { cash: chanSum('cash'), mpesa: chanSum('mpesa'), visa: chanSum('visa'), bank: chanSum('bank') },
         received,
-        /** One slip per payment row — number plus its reference when noted.
+        /** Each payment keeps its slip — number plus reference when noted —
+         *  so the table pairs money with its receipt instead of a loose list.
          *  Zero-amount markers (pay-later) print nothing, so they list none. */
-        receipts: pays
-          .filter((p) => p.receipt_number && Number(p.amount) > 0)
-          .map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number))
-          .join(', '),
+        payList: pays
+          .filter((p) => Number(p.amount) > 0)
+          .map((p) => ({
+            method: p.method,
+            label: p.method_label,
+            amount: Number(p.amount),
+            receipt: p.receipt_number ? (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number) : '',
+          })),
         closing,
         advIn:
           sum(pays.filter((p) => p.prepayment).map((p) => Number(p.amount))) + depositIn,
@@ -196,7 +202,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const loading = (bookings.loading || rooms.loading || expenses.loading) && !ready
 
   const viewTotal = (pick: (r: StayRow) => number) => sum(report.rows.map(pick))
-  const viewAvg = (pick: (r: StayRow) => number) => (report.rows.length ? viewTotal(pick) / report.rows.length : 0)
   /** Channel columns — a money channel switched off in branch settings drops
    *  out of the table; 'other' and 'later' money still lands inside Total. */
   const chans = ([
@@ -210,49 +215,53 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const lines: string[] = []
     lines.push(`Room stay report,${esc(fromD)} to ${esc(toD)}`)
     lines.push([
-      'No', 'Room', 'Client', 'Market source', 'Check-in', 'Check-out', 'Stays in period', 'Nights',
+      'No', 'Room · Client', 'Source · Commission', 'In / Out', 'Stays in period', 'Nights',
       'Rate', 'Invoice ref', 'Amount invoiced', 'Opening balance', ...chans.map((c) => c.label), 'Total received',
-      'Receipts', 'Commission', 'Commission due', 'Balance before payment', 'Closing balance',
+      'Balance before payment', 'Closing balance',
       'Advance in', 'Credit paid', 'Advance used', 'Credit owed',
     ].map(esc).join(','))
     report.lines.forEach((line, i) => {
       if (line.kind === 'room') {
         const occ = line.occ
         lines.push([
-          i + 1, [line.room.name, line.room.type_label, occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'].filter(Boolean).join(' · '),
-          occ ? [occ.guest_name, occ.guest_phone || occ.guest_email].filter(Boolean).join(' · ') : '',
+          i + 1,
+          [
+            [line.room.name, line.room.type_label, occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'].filter(Boolean).join(' · '),
+            occ ? [occ.guest_name, occ.guest_phone || occ.guest_email].filter(Boolean).join(' · ') : '',
+          ].filter(Boolean).join(' — '),
         ].map(esc).join(','))
         return
       }
       const r = line.s
       const b = r.b
+      const v = b.referral
+      const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
       lines.push([
-        i + 1, [r.room?.name ?? b.room_name ?? '', r.room?.type_label, b.status_label].filter(Boolean).join(' · '),
-        [b.guest_name, b.guest_phone || b.guest_email].filter(Boolean).join(' · '),
-        b.referral?.referrer_name ?? 'Direct', formatDate(b.start), formatDate(b.actual_end ?? b.end),
+        i + 1,
+        [
+          [r.room?.name ?? b.room_name ?? '', r.room?.type_label, b.status_label].filter(Boolean).join(' · '),
+          [b.guest_name, b.guest_phone || b.guest_email].filter(Boolean).join(' · '),
+        ].filter(Boolean).join(' — '),
+        v ? `${v.referrer_name} · comm ${Number(v.commission).toFixed(2)} · ${commDue > 0 ? `due ${commDue.toFixed(2)}` : `paid ${Number(v.paid_out).toFixed(2)}`}` : 'Direct',
+        `In ${formatDate(b.start)} · Out ${formatDate(b.actual_end ?? b.end)}`,
         line.stays, b.nights,
         Number(b.nightly).toFixed(2), b.tax_reference, Number(b.bill).toFixed(2), r.opening.toFixed(2),
-        ...chans.map((c) => r.chans[c.key].toFixed(2)), r.received.toFixed(2), r.receipts,
-        b.referral ? Number(b.referral.commission).toFixed(2) : '', b.referral ? Math.max(0, Number(b.referral.matured) - Number(b.referral.paid_out)).toFixed(2) : '',
+        ...chans.map((c) => r.payList.filter((p) => p.method === c.key).map((p) => `${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join('; ')),
+        r.received.toFixed(2) + r.payList.filter((p) => !chans.some((c) => c.key === p.method)).map((p) => ` · ${p.label} ${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join(''),
         r.beforePay.toFixed(2), r.closing.toFixed(2), r.advIn.toFixed(2), r.creditPaid.toFixed(2), r.used.toFixed(2), r.credit.toFixed(2),
       ].map(esc).join(','))
     })
     const num = (pick: (r: StayRow) => number) => viewTotal(pick).toFixed(2)
-    const avg = (pick: (r: StayRow) => number) => viewAvg(pick).toFixed(2)
     lines.push([
-      'Total', '', '', '', '', '', report.rows.length, viewTotal((r) => r.b.nights), '', '', num((r) => Number(r.b.bill)), num((r) => r.opening),
-      ...chans.map((c) => num((r) => r.chans[c.key])), num((r) => r.received), '',
-      num((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)), '', num((r) => r.beforePay), num((r) => r.closing),
+      'Total', '', '', '', report.rows.length, viewTotal((r) => r.b.nights), num((r) => Number(r.b.nightly)), '', num((r) => Number(r.b.bill)), num((r) => r.opening),
+      ...chans.map((c) => num((r) => r.chans[c.key])), num((r) => r.received),
+      num((r) => r.beforePay), num((r) => r.closing),
       num((r) => r.advIn), num((r) => r.creditPaid), num((r) => r.used), num((r) => r.credit),
-    ].map(esc).join(','))
-    lines.push([
-      'Average', '', '', '', '', '', '', avg((r) => r.b.nights), avg((r) => Number(r.b.nightly)), '', avg((r) => Number(r.b.bill)), avg((r) => r.opening),
-      ...chans.map((c) => avg((r) => r.chans[c.key])), avg((r) => r.received), '',
-      avg((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)), '', avg((r) => r.beforePay), avg((r) => r.closing),
-      avg((r) => r.advIn), avg((r) => r.creditPaid), avg((r) => r.used), avg((r) => r.credit),
     ].map(esc).join(','))
     lines.push('')
     lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
+    lines.push(`Charged in period (invoiced slice of nights),${viewTotal((r) => r.earnedIn).toFixed(2)}`)
+    lines.push(`Commissions on referred stays,${viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)).toFixed(2)}`)
     lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
     downloadCsv(`room-report-${fromD}-to-${toD}.csv`, lines)
   }
@@ -292,22 +301,19 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               </div>
             ) : (
               <ListTable>
-                <table className="w-full min-w-[129rem] border-collapse text-left text-[11px]">
+                <table className="w-full min-w-[112rem] border-collapse text-left text-[11px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th rowSpan={2} className={`${TH} w-8 text-center ${t.muted}`}>#</th>
-                      <th rowSpan={2} className={`${TH} ${PIN_BAND} ${t.muted}`}>Room</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Client</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Source</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>In</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Out</th>
+                      <th rowSpan={2} className={`${TH} ${PIN_BAND} ${t.muted}`}>Room · Client</th>
+                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Source · Comm.</th>
+                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Dates</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Stays</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Nights</th>
                       <th rowSpan={2} className={`${TH} text-right ${TXT.slate}`}>Rate</th>
                       <th rowSpan={2} className={`${TH} text-right ${TXT.teal}`}>Invoiced</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Opening</th>
-                      <th colSpan={chans.length + 2} className={`${TH} text-center ${t.muted}`}>Payments</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.fuchsia}`}>Comm.</th>
+                      <th colSpan={chans.length + 1} className={`${TH} text-center ${t.muted}`}>Payments</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Before pay</th>
                       <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Closing</th>
                       <th rowSpan={2} className={`${TH} text-right ${TXT.emerald}`}>Adv. in</th>
@@ -320,7 +326,6 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
                       ))}
                       <th className={`${TH} text-right ${TXT.emerald}`}>Total</th>
-                      <th className={`${TH} ${t.muted}`}>Receipt</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -335,25 +340,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         return (
                           <tr key={`room-${line.room.id}`} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                             <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                            <td className={`${TD} ${PIN_BODY} text-xs font-semibold`}>
-                              <CellLink to={occ ? clientDest(me, clientKey(occ)) : checkinDest(me)} title={occ ? 'Open client portal' : 'Check in a client'} className="block text-xs font-semibold">{line.room.name}</CellLink>
-                              <span className={`block text-[10px] font-normal ${t.muted}`}>{[line.room.type_label, status].filter(Boolean).join(' · ')}</span>
+                            <td className={`${TD} ${PIN_BODY}`}>
+                              <CellLink to={occ ? clientDest(me, clientKey(occ)) : checkinDest(me)} title={occ ? 'Open client portal' : 'Check in a client'} className="text-xs font-semibold">{line.room.name}</CellLink>
+                              {occ && (
+                                <>
+                                  <span className={`text-xs ${t.muted}`}> — </span>
+                                  <CellLink to={clientDest(me, clientKey(occ))} title="Open client portal" className="text-xs font-medium">{occ.guest_name}</CellLink>
+                                </>
+                              )}
+                              <span className={`block text-[10px] ${t.muted}`}>
+                                {[line.room.type_label, status, occ && (occ.guest_phone || occ.guest_email)].filter(Boolean).join(' · ')}
+                              </span>
                             </td>
-                            <td className={TD}>
-                              {occ ? (
-                                <span className="flex items-center gap-2">
-                                  <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
-                                    {initials(occ.guest_name)}
-                                  </span>
-                                  <span>
-                                    <CellLink to={clientDest(me, clientKey(occ))} title="Open client portal" className="block text-xs font-medium">{occ.guest_name}</CellLink>
-                                    <span className={t.muted}>{occ.guest_phone || occ.guest_email || '—'}</span>
-                                  </span>
-                                </span>
-                              ) : dash}
-                            </td>
-                            {Array.from({ length: 17 + chans.length }, (_, k) => (
-                              <td key={k} className={`${TD} ${k >= 3 ? 'text-right' : ''}`}>{dash}</td>
+                            {Array.from({ length: 14 + chans.length }, (_, k) => (
+                              <td key={k} className={`${TD} ${k >= 2 ? 'text-right' : ''}`}>{dash}</td>
                             ))}
                           </tr>
                         )
@@ -369,32 +369,31 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       return (
                         <tr key={b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                          <td className={`${TD} ${PIN_BODY} text-xs font-semibold`}>
-                            <CellLink to={liveOcc ? clientDest(me, clientKey(liveOcc)) : checkinDest(me)} title={liveOcc ? 'Open client portal' : 'Check in a client'} className="block text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
-                            <span className={`block text-[10px] font-normal ${t.muted}`}>
-                              {[r.room?.type_label, b.status_label].filter(Boolean).join(' · ') || '—'}
-                            </span>
-                          </td>
-                          <td className={TD}>
-                            <span className="flex items-center gap-2">
-                              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
-                                {initials(b.guest_name)}
-                              </span>
-                              <span>
-                                <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="block text-xs font-medium">{b.guest_name}</CellLink>
-                                <span className={t.muted}>{b.guest_phone || b.guest_email || '—'}</span>
-                              </span>
+                          <td className={`${TD} ${PIN_BODY}`}>
+                            <CellLink to={liveOcc ? clientDest(me, clientKey(liveOcc)) : checkinDest(me)} title={liveOcc ? 'Open client portal' : 'Check in a client'} className="text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
+                            <span className={`text-xs ${t.muted}`}> — </span>
+                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
+                            <span className={`block text-[10px] ${t.muted}`}>
+                              {[r.room?.type_label, b.status_label, b.guest_phone || b.guest_email].filter(Boolean).join(' · ') || '—'}
                             </span>
                           </td>
                           <td className={TD}>
                             {v ? (
-                              <CellLink to={referralDest(me, v.id)} title={`Open voucher ${v.voucher_code}`} className="text-xs font-medium">{v.referrer_name}</CellLink>
+                              <>
+                                <CellLink to={referralDest(me, v.id)} title={`Open voucher ${v.voucher_code}`} className="text-xs font-medium">{v.referrer_name}</CellLink>
+                                <span className="block text-[10px]">
+                                  <span className={`font-semibold ${TXT.fuchsia}`}>{formatMoney(Number(v.commission))}</span>
+                                  <span className={t.muted}> · {commDue > 0 ? `due ${formatMoney(commDue)}` : `paid ${formatMoney(Number(v.paid_out))}`}</span>
+                                </span>
+                              </>
                             ) : (
                               'Direct'
                             )}
                           </td>
-                          <td className={`${TD} whitespace-nowrap`}>{formatDate(b.start)}</td>
-                          <td className={`${TD} whitespace-nowrap`}>{formatDate(b.actual_end ?? b.end)}</td>
+                          <td className={`${TD} whitespace-nowrap`}>
+                            <span className="block"><span className={`inline-block w-7 font-semibold ${TXT.emerald}`}>In</span>{formatDate(b.start)}</span>
+                            <span className="block"><span className={`inline-block w-7 font-semibold ${TXT.rose}`}>Out</span>{formatDate(b.actual_end ?? b.end)}</span>
+                          </td>
                           <td className={`${TD} text-right`}>
                             <span className="block font-medium">{line.stays}</span>
                             {b.kind !== 'stay' && <span className={`block text-[10px] font-normal ${t.muted}`}>{b.kind_label}</span>}
@@ -406,24 +405,29 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             <span className={`block text-[10px] font-normal ${t.muted}`}>{b.tax_reference || 'not invoiced'}</span>
                           </td>
                           <td className={`${TD} text-right`}>{bal(r.opening)}</td>
-                          {chans.map((c) => (
-                            <td key={c.key} className={`${TD} text-right`}>{money(r.chans[c.key], c.hue)}</td>
-                          ))}
-                          <td className={`${TD} text-right`}>{money(r.received, 'emerald')}</td>
-                          <td className={TD}>
-                            {r.receipts ? <span className={`font-mono text-[10px] ${t.muted}`}>{r.receipts}</span> : dash}
-                          </td>
+                          {chans.map((c) => {
+                            const slips = r.payList.filter((p) => p.method === c.key)
+                            return (
+                              <td key={c.key} className={`${TD} text-right`}>
+                                {slips.length
+                                  ? slips.map((p, k) => (
+                                      <span key={k} className="block">
+                                        <span className={`font-semibold ${TXT[c.hue]}`}>{formatMoney(p.amount)}</span>
+                                        {p.receipt && <span className={`block font-mono text-[10px] font-normal ${t.muted}`}>{p.receipt}</span>}
+                                      </span>
+                                    ))
+                                  : dash}
+                              </td>
+                            )
+                          })}
                           <td className={`${TD} text-right`}>
-                            {v ? (
-                              <>
-                                <span className={`font-semibold ${TXT.fuchsia}`}>{formatMoney(Number(v.commission))}</span>
-                                <span className={`block text-[10px] font-normal ${t.muted}`}>
-                                  {commDue > 0 ? `due ${formatMoney(commDue)}` : `paid ${formatMoney(Number(v.paid_out))}`}
-                                </span>
-                              </>
-                            ) : (
-                              <span className="text-slate-300 dark:text-slate-600">—</span>
-                            )}
+                            {money(r.received, 'emerald')}
+                            {r.payList.filter((p) => !chans.some((c) => c.key === p.method)).map((p, k) => (
+                              <span key={k} className="block text-[10px]">
+                                <span className={`font-semibold ${TXT.violet}`}>{formatMoney(p.amount)}</span>
+                                <span className={`block font-mono font-normal ${t.muted}`}>{[p.label, p.receipt].filter(Boolean).join(' · ')}</span>
+                              </span>
+                            ))}
                           </td>
                           <td className={`${TD} text-right`}>{bal(r.beforePay)}</td>
                           <td className={`${TD} text-right`}>{bal(r.closing)}</td>
@@ -437,44 +441,28 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                      <td className={`border-r ${GRID} ${PIN} bg-slate-800 px-2 py-2.5 dark:bg-slate-900`} colSpan={6}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
+                      <td className={`border-r ${GRID} ${PIN} bg-slate-800 px-2 py-2.5 dark:bg-slate-900`} colSpan={4}>
+                        Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}
+                        <span className="block text-[10px] font-normal text-fuchsia-300">comm. {formatMoney(viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)))}</span>
+                      </td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{viewTotal((r) => r.b.nights)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}></td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(viewTotal((r) => Number(r.b.bill)))}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}>{formatMoney(viewTotal((r) => Number(r.b.nightly)))}</td>
+                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>
+                        {formatMoney(viewTotal((r) => Number(r.b.bill)))}
+                        <span className="block text-[10px] font-normal text-teal-300">charged {formatMoney(viewTotal((r) => r.earnedIn))}</span>
+                      </td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{bal(viewTotal((r) => r.opening))}</td>
                       {chans.map((c) => (
                         <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{formatMoney(viewTotal((r) => r.chans[c.key]))}</td>
                       ))}
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(viewTotal((r) => r.received))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5`}></td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{bal(viewTotal((r) => r.beforePay))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{bal(viewTotal((r) => r.closing))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(viewTotal((r) => r.advIn))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(viewTotal((r) => r.creditPaid))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(viewTotal((r) => r.used))}</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(viewTotal((r) => r.credit))}</td>
-                    </tr>
-                    <tr className="bg-slate-600/90 text-xs font-bold text-white dark:bg-slate-800">
-                      <td className={`border-r ${GRID} ${PIN} bg-slate-600 px-2 py-2 dark:bg-slate-800`} colSpan={6}>Average</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right`}></td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right`}>{viewAvg((r) => r.b.nights).toFixed(1)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.slate}`}>{formatMoney(viewAvg((r) => Number(r.b.nightly)))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.teal}`}>{formatMoney(viewAvg((r) => Number(r.b.bill)))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right`}>{bal(viewAvg((r) => r.opening))}</td>
-                      {chans.map((c) => (
-                        <td key={c.key} className={`border-r ${GRID} px-2 py-2 text-right ${TXT[c.hue]}`}>{formatMoney(viewAvg((r) => r.chans[c.key]))}</td>
-                      ))}
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.emerald}`}>{formatMoney(viewAvg((r) => r.received))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2`}></td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.fuchsia}`}>{formatMoney(viewAvg((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right`}>{bal(viewAvg((r) => r.beforePay))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right`}>{bal(viewAvg((r) => r.closing))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.emerald}`}>{formatMoney(viewAvg((r) => r.advIn))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.emerald}`}>{formatMoney(viewAvg((r) => r.creditPaid))}</td>
-                      <td className={`border-r ${GRID} px-2 py-2 text-right ${TXT.violet}`}>{formatMoney(viewAvg((r) => r.used))}</td>
-                      <td className={`px-2 py-2 text-right ${TXT.rose}`}>{formatMoney(viewAvg((r) => r.credit))}</td>
                     </tr>
                   </tfoot>
                 </table>
