@@ -218,3 +218,56 @@ class PayTests(APITestCase):
         r = self.pay(b, amount="10000", method="cash", extend_nights=1)
         self.assertEqual(r.status_code, 400)
         self.assertIn("extend_nights", r.json())
+
+    def test_late_checkout(self):
+        """Hours overstayed bill as a 'Late check-out' charge row on the bill,
+        settled by the same payment — which carries the charge on its first
+        leg so voiding it pulls the charge back off."""
+        b = self.book()
+        bill_before = Decimal(self.client.get(f"/api/bnb/bookings/{b.pk}/").json()["bill"])
+        r = self.pay(b, amount="500", method="cash", late_hours=2, late_charge="500")
+        self.assertEqual(r.status_code, 200, r.content)
+        applied = r.json()["applied"]
+        self.assertEqual((applied["late_hours"], applied["late_charge"]), (2, "500.00"))
+        pkg = b.extra_packages.get()
+        self.assertEqual((pkg.name, pkg.amount), ("Late check-out (2h)", Decimal("500")))
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual((pay.package_id, pay.reference), (pkg.pk, "Late check-out"))
+        self.assertEqual(Decimal(r.json()["booking"]["bill"]), bill_before + Decimal("500"))
+
+    def test_late_checkout_split(self):
+        """A split still links the charge to its first leg."""
+        b = self.book()
+        r = self.pay(b, late_hours=3, late_charge="600", payments=[
+            {"amount": "400", "method": "mpesa", "reference": "MPX9"},
+            {"amount": "200", "method": "cash"},
+        ])
+        self.assertEqual(r.status_code, 200, r.content)
+        pkg = b.extra_packages.get()
+        pays = list(BookingPayment.objects.filter(booking=b).order_by("created_at", "id"))
+        self.assertEqual(pays[0].package_id, pkg.pk)
+        self.assertIsNone(pays[1].package_id)
+
+    def test_late_checkout_pay_later(self):
+        """A pay-later marker bills the charge without moving money — the
+        balance sits on the bill until it's settled."""
+        b = self.book()
+        bill_before = Decimal(self.client.get(f"/api/bnb/bookings/{b.pk}/").json()["bill"])
+        r = self.pay(b, amount="0", method="later", late_hours=3, late_charge="300")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.json()["booking"]["bill"]), bill_before + Decimal("300"))
+        self.assertEqual(b.extra_packages.get().amount, Decimal("300"))
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual((pay.amount, pay.method), (Decimal("0"), "later"))
+
+    def test_late_checkout_guards(self):
+        b = self.book()
+        # The charge and its hours travel together — one without the other is a mistake.
+        self.assertEqual(self.pay(b, amount="100", method="cash", late_charge="100").status_code, 400)
+        self.assertEqual(self.pay(b, amount="100", method="cash", late_hours=2).status_code, 400)
+        self.assertFalse(b.extra_packages.exists())
+        # Only an in-house stay runs late — a checked-out one can't.
+        self.assertEqual(self.checkout(b).json()["status"], "credit")
+        r = self.pay(b, amount="100", method="cash", late_hours=2, late_charge="100")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("late_hours", r.json())

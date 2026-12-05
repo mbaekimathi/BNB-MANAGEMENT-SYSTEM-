@@ -702,6 +702,11 @@ export interface PayRequest {
   till?: number
   /** Push checkout out by this many nights — the room must stay free past checkout. */
   extend_nights?: number
+  /** Hours overstayed past checkout — bills a "Late check-out" charge of
+   *  `late_charge` on the stay, settled by this payment. */
+  late_hours?: number
+  /** The billed late check-out charge — rides the bill as a charge row. */
+  late_charge?: number
 }
 
 export interface PayResult {
@@ -717,6 +722,10 @@ export interface PayResult {
     extra_nights?: number
     /** The extra nights' total at the room's nightly rate. */
     cost?: string
+    /** Hours overstayed billed as a "Late check-out" charge on the bill. */
+    late_hours?: number
+    /** What the late check-out charge came to. */
+    late_charge?: string
   }
 }
 

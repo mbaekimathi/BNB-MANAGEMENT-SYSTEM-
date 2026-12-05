@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
-  CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, IdCard,
+  CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, Hourglass, IdCard,
   Lock, LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
   RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, Users, Wallet, X,
   type LucideIcon,
@@ -441,7 +441,7 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
  *  The row comes from the rollup; the booking ledger loads only for this client.
  *  This is the only place a guest can be checked out — the boards link here. */
 function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; /** Read the client's chain-wide stay history — other branches' stays render read-only. */ system?: boolean; onChanged?: () => void }) {
-  const { data: bookings, loading, setData } = useApi(
+  const { data: bookings, loading, setData, reload: reloadBookings } = useApi(
     () => bnb.bookings({ client: c.key, limit: 500, ...(system ? { scope: 'all' as const } : {}) }),
     [c.key, system],
   )
@@ -478,7 +478,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   /** The stay open in the full edit sheet — dates, billing, payments, packages, referral. */
   const [editingStay, setEditingStay] = useState<Booking | null>(null)
   const [moving, setMoving] = useState<{ b: Booking; dir?: 'up' | 'down' | 'same' } | null>(null)
-  const [paying, setPaying] = useState<{ b: Booking; extend?: boolean } | null>(null)
+  const [paying, setPaying] = useState<{ b: Booking; extend?: boolean; late?: boolean } | null>(null)
   const [editingPay, setEditingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
   const [voidingPay, setVoidingPay] = useState<{ b: Booking; p: BookingPayment } | null>(null)
   /** Nulling money is a manager call — receptionists only correct records. */
@@ -498,6 +498,16 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
    *  default view is just the identity head and the current stay. */
   const [profileOpen, setProfileOpen] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
+  /** Every desk action funnels here — the flash says how it went, and the
+   *  portal re-reads its own data (stays, house occupancy, pending transfers)
+   *  plus the directory rollup, so the page shows the change without a
+   *  browser refresh. */
+  const refresh = () => {
+    reloadBookings()
+    houseStays.reload()
+    transfers.reload()
+    onChanged?.()
+  }
   const nav = useNavigate()
   const location = useLocation()
   /** The sidebar's #cp-* links scroll to the matching section on the page. */
@@ -578,7 +588,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
           bad: false,
         })
       }
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -595,7 +605,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       const r = await bnb.redeemCredit(b.id)
       setData((l) => l?.map((x) => (x.id === b.id ? r.booking : x)) ?? null)
       setFlash({ text: `${formatMoney(r.applied.amount)} advance credit applied to ${b.guest_name}'s bill.`, bad: false })
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -634,7 +644,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       const next = await bnb.recheckinBooking(b.id)
       setData((l) => l?.map((x) => (x.id === b.id ? next : x)) ?? null)
       setFlash({ text: `${b.guest_name} is checked back into ${b.room_name}.`, bad: false })
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -667,7 +677,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     try {
       await bnb.updateClient(c.key, { status: 'active' })
       setFlash({ text: `${c.name} reinstated — they can make bookings again.`, bad: false })
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     } finally {
@@ -682,7 +692,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     try {
       await bnb.cancelClientClear(c.key)
       setFlash({ text: `Reset request withdrawn — ${c.name} keeps their history.`, bad: false })
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
     }
@@ -706,7 +716,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         setFlash({ text: `Declined — ${x.from_name}'s ${formatMoney(x.amount)} stays with them and their stay keeps running.`, bad: false })
       }
       transfers.reload()
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
       transfers.reload()
@@ -724,7 +734,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       await bnb.cancelTransfer(x.id)
       setFlash({ text: `Offer to ${x.to_name} withdrawn — ${x.from_name}'s checkout can settle otherwise.`, bad: false })
       transfers.reload()
-      onChanged?.()
+      refresh()
     } catch (err) {
       setFlash({ text: parseApiError(err).message, bad: true })
       transfers.reload()
@@ -748,6 +758,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onAdd={setAdding}
             onPay={(b) => setPaying({ b })}
             onExtend={(b) => setPaying({ b, extend: true })}
+            onLate={(b) => setPaying({ b, late: true })}
             onRedeem={redeem}
             onCheckout={checkout}
             onRecheckin={(b) => void recheckin(b)}
@@ -1025,7 +1036,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setCheckingIn(null)
               setFlash({ text: `${next.guest_name} checked into ${next.room_name}.`, bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1040,7 +1051,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                 text: `${next.guest_name}'s day rest became a ${next.nights}-night stay in ${next.room_name} — out ${fmtDT(next.end)}${applied.topup ? ` · collected ${formatMoney(applied.topup)}` : ''}.`,
                 bad: false,
               })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1052,7 +1063,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
               setAllocating(null)
               setFlash({ text: `${saved.guest_name} allocated ${saved.room_name} — they're ready to check in.`, bad: false })
-              onChanged?.()
+              refresh()
             }}
             onCheckin={(saved) => {
               setData((l) => l?.map((x) => (x.id === saved.id ? saved : x)) ?? null)
@@ -1070,7 +1081,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setMoving(null)
               setFlash({ text: moveText(next, applied), bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1100,19 +1111,19 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setCancelling(null)
               setFlash({ text: cancelText(cancelling, settle, amount, next), bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
         {paying && (
           <PayStay
-            t={t} b={paying.b} extend={paying.extend} me={me}
+            t={t} b={paying.b} extend={paying.extend} late={paying.late} me={me}
             onClose={() => setPaying(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setPaying(null)
               setFlash({ text: payText(paying.b, applied, next), bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1124,7 +1135,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setEditingStay(next)
               if (message) setFlash({ text: message, bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1136,7 +1147,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setEditingPay(null)
               setFlash({ text: `Payment ${editingPay.p.receipt_number} corrected — ${applied.reason}.`, bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1148,7 +1159,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setVoidingPay(null)
               setFlash({ text: voidText(applied), bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1160,7 +1171,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setBilling(null)
               setFlash({ text: `${next.guest_name}'s bill updated — now ${formatMoney(next.bill)}.`, bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1172,7 +1183,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
               setAdding(null)
               setFlash({ text: pkgText(adding, applied), bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1183,7 +1194,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onDone={(r) => {
               setEditing(false)
               setFlash({ text: `${c.name}'s profile updated.`, bad: false })
-              onChanged?.()
+              refresh()
               // Profile edits can move the client to a different rollup key.
               if (r.key !== c.key) nav(`${base}/${encodeURIComponent(r.key)}`)
             }}
@@ -1196,7 +1207,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             onDone={() => {
               setSuspending(false)
               setFlash({ text: `${c.name} suspended — new bookings are blocked.`, bad: false })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -1213,7 +1224,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                   : `Reset request sent — ${c.name}'s history wipes once the branch manager approves.`,
                 bad: false,
               })
-              onChanged?.()
+              refresh()
             }}
           />
         )}
@@ -2087,7 +2098,7 @@ const pkgText = (b: Booking, a: AddPackageResult['applied']) =>
  *  items — it wipes everything once the branch manager approves; while that
  *  request waits the menu locks to a single cancel item.
  *  `position: fixed` so the menu isn't clipped by the card's overflow. */
-function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onRedeem, onCheckout, onRecheckin, recheckinLocked, onCancel, onReset, onCancelReset }: {
+function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onCheckin, onConvert, onAllocate, onMove, onAdd, onPay, onExtend, onLate, onRedeem, onCheckout, onRecheckin, recheckinLocked, onCancel, onReset, onCancelReset }: {
   t: WorkspaceTheme
   /** Stays the desk can act on — foreign-branch bookings never reach this list. */
   bookings: Booking[]
@@ -2105,6 +2116,8 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
   onAdd: (b: Booking) => void
   onPay: (b: Booking) => void
   onExtend: (b: Booking) => void
+  /** Bill the guest for hours stayed past checkout — the desk edits the charge. */
+  onLate: (b: Booking) => void
   onRedeem: (b: Booking) => void
   onCheckout: (b: Booking) => void
   /** Undo a mistaken checkout — the stay reopens on its original span. */
@@ -2231,6 +2244,11 @@ function PortalActions({ t, bookings, busy, credit, resetPending, onEdit, onChec
         {b.status === 'credit' && (
           <button type="button" role="menuitem" onClick={go(b, onPay)} className={item}>
             <Banknote className="size-3.5" /> Settle balance
+          </button>
+        )}
+        {b.status === 'occupied' && (
+          <button type="button" role="menuitem" onClick={go(b, onLate)} className={item}>
+            <Hourglass className="size-3.5" /> Late check out
           </button>
         )}
         {b.status === 'occupied' && (
@@ -3415,8 +3433,12 @@ const payText = (b: Booking, a: PayResult['applied'], next: Booking) => {
   return a.method === 'later'
     ? a.extra_nights
       ? `${b.guest_name} pays later — stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
-      : `${b.guest_name} pays later — the amount stays on the bill.`
-    : a.extra_nights
+      : a.late_hours
+        ? `${b.guest_name} pays later — a ${a.late_hours}h late check-out charge of ${formatMoney(a.late_charge ?? 0)} sits on the bill.`
+        : `${b.guest_name} pays later — the amount stays on the bill.`
+    : a.late_hours
+      ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name} billed ${formatMoney(a.late_charge ?? 0)} for ${a.late_hours}h past checkout.`
+      : a.extra_nights
       ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name} stays ${a.extra_nights} extra ${a.extra_nights === 1 ? 'night' : 'nights'}, out ${fmtDT(next.end)}.`
       : b.status === 'credit' && next.status === 'completed'
         ? `Collected ${formatMoney(a.amount)}${split} — ${b.guest_name}'s balance is settled and the stay shows completed.`
@@ -3436,11 +3458,15 @@ const voidText = (a: PaymentVoidResult['applied']) => {
 /** A top-up on a live stay — record a payment, and optionally buy extra nights
  *  on the same room at its nightly rate. Money needs the counter till open and,
  *  for a receptionist, it must be their own session. `extend` opens the same
- *  sheet pre-set on one extra night — the "Extend stay" menu action. */
-function PayStay({ t, b, extend, me, onClose, onDone }: {
+ *  sheet pre-set on one extra night — the "Extend stay" menu action; `late`
+ *  pre-set on the hours overstayed past checkout — the "Late check out" one. */
+function PayStay({ t, b, extend, late, me, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   extend?: boolean
+  /** Bill hours overstayed past checkout — a charge row lands on the bill and
+   *  this payment settles it; the desk edits the amount. */
+  late?: boolean
   me: Employee
   onClose: () => void
   onDone: (next: Booking, applied: PayResult['applied']) => void
@@ -3448,6 +3474,9 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
   const tills = useApi(() => bnb.tills({ open: '1' }))
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
   const [extra, setExtra] = useState(extend ? 1 : 0)
+  /** Hours past the booked checkout — prefilled from the clock, the desk can adjust. */
+  const [lateHrs, setLateHrs] = useState(() =>
+    Math.max(1, Math.ceil((Date.now() - new Date(b.end).getTime()) / 3_600_000)))
   const [amount, setAmount] = useState('')
   const [dirty, setDirty] = useState(false)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
@@ -3520,6 +3549,9 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
   // desk settled one (unless the branch bills listed prices only), else the
   // room's card price. The server charges the same, so the quote matches.
   const rate = Number(b.nightly)
+  /** Late check-out bills by the hour — the nightly rate prorated over a day. */
+  const hourly = Math.round((rate / 24) * 100) / 100
+  const lateCost = Math.round(lateHrs * hourly * 100) / 100
   const diff = Number(b.bill) - Number(b.paid)
   const due = Math.max(0, diff)
   const extCost = extra * rate
@@ -3530,8 +3562,9 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
   )
   const extShort = extra > 0 && newEndMs <= now
 
-  // Prefills — the extension cost when extending, else the balance still due — until typed over.
-  const shown = dirty ? amount : (extra ? String(extCost) : due > 0 ? String(due) : '')
+  // Prefills — the late-checkout charge or extension cost, else the balance
+  // still due — until typed over.
+  const shown = dirty ? amount : (late ? String(lateCost) : extra ? String(extCost) : due > 0 ? String(due) : '')
   const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
   const legLabel = (m: PaymentMethod | '') => COLLECT_METHODS.find((o) => o.value === m)?.label ?? 'Amount'
   // Split legs — a leg the desk hasn't typed into auto-fills to the rest of
@@ -3555,8 +3588,8 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
   const ok = split
     ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock && tillOk
       && (!needsRef(method) || !!ref.trim()) && (!needsRef(method2) || !!ref2.trim())
-      && !extClash && !extShort && (!extend || extra > 0)
-    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0)
+      && !extClash && !extShort && (!extend || extra > 0) && (!late || Number(shown) > 0)
+    : !!method && (method === 'later' || (Number(shown) > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!extend || extra > 0) && (!late || Number(shown) > 0)
 
   async function confirm() {
     if (!ok || !method) return
@@ -3572,6 +3605,8 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
         paid_at: new Date(shownPaidAt).toISOString(),
         till: till ? Number(till) : undefined,
         extend_nights: extra > 0 ? extra : undefined,
+        late_hours: late ? lateHrs : undefined,
+        late_charge: late ? Number(shown) : undefined,
       } : {
         amount: method === 'later' ? 0 : Number(shown),
         method,
@@ -3580,6 +3615,8 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
         paid_at: method === 'later' ? undefined : new Date(shownPaidAt).toISOString(),
         till: method === 'later' ? undefined : (till ? Number(till) : undefined),
         extend_nights: extra > 0 ? extra : undefined,
+        late_hours: late ? lateHrs : undefined,
+        late_charge: late ? Number(shown) : undefined,
       })
       // The paid receipts print straight away — the same copies the
       // transactions list can reprint later. A pay-later marker prints nothing.
@@ -3604,7 +3641,7 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
     >
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
-        role="dialog" aria-modal="true" aria-label={`${extend ? 'Extend' : 'Pay for'} ${b.guest_name}`}
+        role="dialog" aria-modal="true" aria-label={`${late ? 'Late check-out for' : extend ? 'Extend' : 'Pay for'} ${b.guest_name}`}
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -3612,10 +3649,10 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
         <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
           <div className="flex min-w-0 items-center gap-3">
             <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-              {extend ? <CalendarPlus className="size-5" /> : <Banknote className="size-5" />}
+              {late ? <Hourglass className="size-5" /> : extend ? <CalendarPlus className="size-5" /> : <Banknote className="size-5" />}
             </span>
             <div className="min-w-0">
-              <h3 className={`truncate text-base ${t.heading}`}>{extend ? 'Extend the stay' : 'Pay / top up'}</h3>
+              <h3 className={`truncate text-base ${t.heading}`}>{late ? 'Late check-out' : extend ? 'Extend the stay' : 'Pay / top up'}</h3>
               <p className={`text-xs ${t.muted}`}>{b.guest_name} · booking #{b.id}</p>
             </div>
           </div>
@@ -3635,7 +3672,27 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
             </p>
           </div>
 
-          {b.kind !== 'day_rest' && b.status !== 'credit' && (
+          {late && (
+            <section>
+              <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Late check-out</legend>
+              <div className={`flex flex-wrap items-center gap-3 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                <div className="flex items-center gap-1">
+                  <button type="button" aria-label="Fewer hours" disabled={lateHrs <= 1} onClick={() => setLateHrs((n) => Math.max(1, n - 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Minus className="size-3.5" /></button>
+                  <span className="min-w-20 text-center text-sm font-semibold tabular-nums">
+                    {lateHrs} {lateHrs === 1 ? 'hour' : 'hours'} late
+                  </span>
+                  <button type="button" aria-label="More hours" disabled={lateHrs >= 72} onClick={() => setLateHrs((n) => Math.min(72, n + 1))}
+                    className={`grid size-7 place-items-center disabled:opacity-40 ${t.radius} ${t.iconButton}`}><Plus className="size-3.5" /></button>
+                </div>
+                <span className={t.muted}>
+                  Due out {fmtDT(b.end)} · {formatMoney(hourly)}/h · {formatMoney(lateCost)}
+                </span>
+              </div>
+            </section>
+          )}
+
+          {!late && b.kind !== 'day_rest' && b.status !== 'credit' && (
             <section>
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Extend the stay</legend>
               <div className={`flex flex-wrap items-center gap-3 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
@@ -3687,9 +3744,9 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
               />
             ) : (
               <Input
-                t={t} label="Amount received" type="number" min={0} step="0.01" required
-                disabled={method === 'later'}
-                value={method === 'later' ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
+                t={t} label={late ? 'Late check-out charge' : 'Amount received'} type="number" min={0} step="0.01" required
+                disabled={method === 'later' && !late}
+                value={method === 'later' && !late ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
               />
             )}
           </div>
@@ -3785,7 +3842,7 @@ function PayStay({ t, b, extend, me, onClose, onDone }: {
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            {extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : method === 'later' ? 'Mark pay later' : 'Record payment'}
+            {late ? <Hourglass className="size-4" /> : extend ? <CalendarPlus className="size-4" /> : <Banknote className="size-4" />} {extend ? 'Extend stay' : method === 'later' ? 'Mark pay later' : late ? 'Bill late check-out' : 'Record payment'}
           </Button>
         </footer>
       </motion.div>

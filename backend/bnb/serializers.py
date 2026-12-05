@@ -1883,11 +1883,22 @@ class PayBookingSerializer(serializers.Serializer):
     till = serializers.IntegerField(required=False, min_value=1)
     # Buy extra nights on the same room — the payment covers the extension.
     extend_nights = serializers.IntegerField(required=False, min_value=1, max_value=365)
+    # Bill the guest for hours overstayed past checkout — a "Late check-out"
+    # charge lands on the bill and this payment settles it in the same call.
+    late_hours = serializers.IntegerField(required=False, min_value=1, max_value=720)
+    late_charge = serializers.DecimalField(
+        required=False, max_digits=10, decimal_places=2, min_value=Decimal("0.01")
+    )
 
     def validate(self, attrs):
         """'later' rows are markers only — they carry no amount, while every
         real money channel names a positive one. A `payments` split replaces
         the single method/amount with two ready-made legs."""
+        late_hours, late_charge = attrs.get("late_hours"), attrs.get("late_charge")
+        if late_hours and late_charge is None:
+            raise serializers.ValidationError({"late_charge": "Enter the late check-out charge."})
+        if late_charge is not None and not late_hours:
+            raise serializers.ValidationError({"late_hours": "Send the hours overstayed with the charge."})
         if attrs.get("payments") is not None:
             _reject_mixed_payment(attrs)
             return attrs

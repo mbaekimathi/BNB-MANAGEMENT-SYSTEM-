@@ -1172,7 +1172,10 @@ class BookingViewSet(
         extra nights bought on the spot; `payments` splits it across two
         channels, a row and receipt per leg. The money lands in the open till
         and, when `extend_nights` is set and the room stays free, the checkout
-        pushes out by that many nights at the room's nightly rate."""
+        pushes out by that many nights at the room's nightly rate.
+        `late_hours`/`late_charge` bill hours overstayed past checkout — a
+        "Late check-out" charge lands on the bill riding the first leg, so
+        voiding it pulls the charge back off."""
         ser = PayBookingSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
@@ -1231,6 +1234,25 @@ class BookingViewSet(
                 booking.end = new_end
                 booking.save(update_fields=["end", "updated_at"])
 
+            # Hours overstayed past checkout bill as a "Late check-out" charge
+            # row — the payment below settles it, and nulling that payment
+            # pulls the charge back off the bill like a refunded package.
+            late_hours = vd.get("late_hours") or 0
+            charge_row = None
+            if late_hours:
+                if booking.status != Booking.Status.OCCUPIED:
+                    raise serializers.ValidationError(
+                        {"late_hours": "Only an in-house stay can run late on checkout."}
+                    )
+                charge_row = BookingPackage.objects.create(
+                    booking=booking,
+                    name=f"Late check-out ({late_hours}h)",
+                    amount=vd["late_charge"],
+                )
+                # The new charge feeds the bill — drop the prefetched package
+                # list and memoized totals before the settle checks below run.
+                _clear_prefetch(booking)
+
             entries = legs if legs is not None else [{
                 "amount": vd.get("amount") or Decimal(0),
                 "method": vd.get("method"),
@@ -1238,6 +1260,7 @@ class BookingViewSet(
             }]
             fallback = (
                 "Pays later" if marker else "Stay extension" if extra
+                else "Late check-out" if late_hours
                 else "Balance settlement" if booking.status == Booking.Status.CREDIT
                 else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
             )
@@ -1251,6 +1274,9 @@ class BookingViewSet(
                     # The nights bought ride the payment's first leg — nulling
                     # it pulls them back off the checkout.
                     extended_nights=extra if i == 0 else 0,
+                    # The late check-out charge rides the first leg too — a
+                    # void takes it off the bill with the money.
+                    package=charge_row if i == 0 else None,
                 )
                 for i, e in enumerate(entries)
             ]
@@ -1289,6 +1315,8 @@ class BookingViewSet(
             applied["commission_paid"] = str(payout.amount)
         if extra:
             applied["extra_nights"], applied["cost"] = extra, str(cost)
+        if late_hours:
+            applied["late_hours"], applied["late_charge"] = late_hours, str(vd["late_charge"])
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
 
     @action(detail=True, methods=["post"], url_path="edit-payment")
