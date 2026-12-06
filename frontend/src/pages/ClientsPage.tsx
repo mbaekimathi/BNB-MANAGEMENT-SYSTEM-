@@ -3121,6 +3121,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const picked = validMethod(methods, method) as PaymentMethod
   const [ref, setRef] = useState('')
+  /** The new room's agreed nightly rate — tracks its card price until the
+   *  desk types over it; `rateDirty` marks it manual like `amtDirty`. */
+  const [rateInput, setRateInput] = useState('')
+  const [rateDirty, setRateDirty] = useState(false)
   /** The top-up amount tracks the computed shortfall until the desk types
    *  over it — `amtDirty` marks it manual, like `PayStay`'s `dirty`. */
   const [topupAmt, setTopupAmt] = useState('')
@@ -3164,7 +3168,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const q = roomQ.trim().toLowerCase()
   const shown = sorted.filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q))
 
-  const newRate = room ? Number(room.price) : 0
+  // The new room's rate is the desk's agreed figure once typed over — the
+  // card price otherwise. The whole quote and every option re-price off it.
+  const newRate = room ? (rateDirty ? Number(rateInput) || 0 : Number(room.price)) : 0
+  const rateOk = !room || (Number.isFinite(Number(rateInput)) && Number(rateInput) > 0)
   const credit = nightsLeft * oldRate
   const cost = nightsLeft * newRate
   const diff = credit - cost
@@ -3209,6 +3216,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
     setRoom(r)
     setOption('')
     setErr('')
+    setRateInput(String(r.price))
+    setRateDirty(false)
     setAmtDirty(false)
     setTopupAmt('')
     setKeep(Math.max(1, Math.min(nightsLeft, Math.floor(credit / Number(r.price)) + 1)))
@@ -3221,6 +3230,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
     setDir(d)
     setRoom(null)
     setOption('')
+    setRateInput('')
+    setRateDirty(false)
     setAmtDirty(false)
     setTopupAmt('')
     setErr('')
@@ -3235,6 +3246,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         room: room.id,
         option,
         nights: option === 'split' ? keep : undefined,
+        rate: rateDirty && Number(rateInput) !== Number(room.price) ? Number(rateInput) : undefined,
         amount: option === 'topup' ? Number(topupShown) : undefined,
         method: needsMethod ? picked : undefined,
         reference: ref.trim() || undefined,
@@ -3366,6 +3378,18 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
               {room && (
                 <>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Input
+                      t={t} label={`${room.name} nightly rate`} type="number" min={0.01} step="0.01" required
+                      value={rateDirty ? rateInput : String(room.price)}
+                      onChange={(e) => { setRateDirty(true); setRateInput(e.target.value) }}
+                    />
+                    {rateDirty && Number(rateInput) !== Number(room.price) && (
+                      <p className={`self-end px-1 pb-2 text-[11px] ${t.muted}`}>
+                        Listed {formatMoney(room.price)}/night — the agreed rate prices the unused nights and stays on the booking.
+                      </p>
+                    )}
+                  </div>
                   {/* The quote — the server re-runs the same math before applying. */}
                   <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                     <p className="flex justify-between"><span className={t.muted}>Remaining credit · {nightsLeft} {nightsLeft === 1 ? 'night' : 'nights'} × {formatMoney(oldRate)}</span><b>{formatMoney(credit)}</b></p>
@@ -3449,7 +3473,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button t={t} busy={busy} disabled={!room || !option || !amtOk} onClick={() => void confirm()}>
+          <Button t={t} busy={busy} disabled={!room || !option || !amtOk || !rateOk} onClick={() => void confirm()}>
             <Check className="size-4" /> Confirm change
           </Button>
         </footer>

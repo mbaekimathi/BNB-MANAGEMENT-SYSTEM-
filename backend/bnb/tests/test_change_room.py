@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from bnb.models import Booking, BookingPayment, Branch, Room, TillSession, Voucher
+from bnb.models import Booking, BookingPayment, Branch, BranchSettings, Room, TillSession, Voucher
 
 
 def make(code, role=User.Role.BRANCH_RECEPTIONIST, branch=None, first="Test"):
@@ -150,6 +150,35 @@ class ChangeRoomTests(APITestCase):
         self.assertEqual(self.move(b, self.cheap, "refund", method="cash", amount="100").status_code, 400)
         self.assertEqual(self.move(b, self.dear, "shorten", amount="100").status_code, 400)
         self.assertEqual(self.move(b, self.dear, "topup", method="cash", amount="-100").status_code, 400)
+
+    def test_agreed_rate_overrides_card(self):
+        # Cottage 4 lists at 7000 — the desk agreed 6000; the difference
+        # reprices off it and the booking carries the rate going forward.
+        b = self.book()
+        r = self.move(b, self.dear, "topup", method="cash", rate="6000")
+        self.assertEqual(r.status_code, 200, r.content)
+        applied = r.json()["applied"]
+        self.assertEqual((applied["cost"], applied["topup"]), ("18000.00", "3000.00"))
+        b.refresh_from_db()
+        self.assertEqual(b.rate, Decimal("6000"))
+
+    def test_agreed_rate_flips_the_direction(self):
+        # The dear room at an agreed 3000 comes in cheaper than the credit —
+        # the downgrade options apply and a voucher takes the spare 6000.
+        b = self.book()
+        r = self.move(b, self.dear, "voucher", rate="3000")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["voucher_amount"], "6000.00")
+
+    def test_agreed_rate_guards(self):
+        b = self.book()
+        # Zero isn't a rate.
+        self.assertEqual(self.move(b, self.dear, "topup", method="cash", rate="0").status_code, 400)
+        # A listed-prices-only branch can't take an override.
+        settings, _ = BranchSettings.objects.get_or_create(branch=self.branch)
+        settings.listed_prices_only = True
+        settings.save(update_fields=["listed_prices_only"])
+        self.assertEqual(self.move(b, self.dear, "topup", method="cash", rate="6000").status_code, 400)
 
     def test_upgrade_shorten(self):
         # 15000 credit covers 2 of 3 nights at 7000 — checkout pulls in a day,

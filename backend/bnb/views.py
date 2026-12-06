@@ -925,7 +925,15 @@ class BookingViewSet(
             # nights — their agreed rate when the desk settled one, the room's
             # listed price otherwise (or always, on a listed-prices-only branch).
             credit = nights_left * booking._rate_or_listed(booking.room, booking.rate, lambda r: r.price)
-            cost = nights_left * room.price
+            # The new room bills the agreed rate the desk settled, else its
+            # card price — a listed-prices-only branch can't take an override.
+            rate = vd.get("rate")
+            if rate is not None and booking.listed_only:
+                raise serializers.ValidationError(
+                    {"rate": "This branch bills listed prices only — the rate stays at the room's card price."}
+                )
+            new_price = rate if rate is not None else room.price
+            cost = nights_left * new_price
             diff = credit - cost  # + money owed back to the guest · − shortfall to collect
             option = vd["option"]
             if diff == 0 and option != "switch":
@@ -957,24 +965,24 @@ class BookingViewSet(
                 # credit (a negative balance). No money moves, so no till needed.
                 leftover = diff
             elif option == "extend":
-                extra = int(diff // room.price)
+                extra = int(diff // new_price)
                 if extra < 1:
                     raise serializers.ValidationError(
                         {"option": f"The balance can't buy a single extra night in {room.name} — refund it or take a voucher."}
                     )
-                leftover = diff - extra * room.price
+                leftover = diff - extra * new_price
                 new_end = booking.end + timedelta(days=extra)
             elif option == "topup":
                 # The desk can collect more or less than the shortfall — the
                 # balance stays owing or the extra rides on as advance credit.
                 pay_amt = vd["amount"] if vd.get("amount") is not None else -diff
             elif option == "shorten":
-                kept = int(credit // room.price)
+                kept = int(credit // new_price)
                 if kept < 1:
                     raise serializers.ValidationError(
                         {"option": f"The credit doesn't cover a single night in {room.name} — pick another room."}
                     )
-                leftover = credit - kept * room.price
+                leftover = credit - kept * new_price
                 new_end = booking.end - timedelta(days=nights_left - kept)
             elif option == "split":
                 kept = vd.get("nights")
@@ -982,7 +990,7 @@ class BookingViewSet(
                     raise serializers.ValidationError(
                         {"nights": f"Keep between 1 and {nights_left} nights in the new room."}
                     )
-                top = kept * room.price - credit
+                top = kept * new_price - credit
                 if top > 0:
                     pay_amt = top
                 else:
@@ -1026,8 +1034,8 @@ class BookingViewSet(
             booking.room = room
             booking.end = new_end
             # The agreed rate was settled for the room they left — the new room
-            # bills its listed price unless the desk agrees another.
-            booking.rate = None
+            # bills its listed price unless the desk agreed another rate here.
+            booking.rate = rate
             booking.save(update_fields=["room", "end", "rate", "updated_at"])
             # A top-up matures the referral's commission too — pay out what's owed.
             referral = getattr(booking, "referral", None)

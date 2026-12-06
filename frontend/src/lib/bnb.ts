@@ -546,6 +546,8 @@ export interface RoomChangeRequest {
   option: RoomChangeOption
   /** `split` only — how many of the remaining nights to keep in the new room. */
   nights?: number
+  /** The new room's agreed nightly rate — omitted bills its listed price. */
+  rate?: number
   /** `topup` only — what to collect now; omitted charges the full shortfall,
    *  less leaves the rest on the bill, more stays as advance credit. */
   amount?: number
