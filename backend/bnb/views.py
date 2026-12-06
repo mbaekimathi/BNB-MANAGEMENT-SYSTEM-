@@ -382,6 +382,35 @@ def _finish_checkout(booking, now, voucher_to=None):
         referral.clawback_overpaid()
 
 
+# A payment request fired twice — a double-tap or a retry on a flaky reply —
+# lands the same leg twice seconds apart (the booking's status never moves
+# between them, so nothing else catches it). A live row already matching the
+# leg inside this window refuses the repeat; a genuinely second payment just
+# resubmits after the pause.
+_RESUBMIT_WINDOW = timedelta(seconds=8)
+
+
+def _resubmitted_payment(booking, legs):
+    """The first `legs` entry identical to a live payment just filed on
+    `booking` — same companion, method, amount and stored reference is the
+    tell of a resubmitted request. Reads inside the caller's booking lock, so
+    a concurrent duplicate sees the first request's row once it commits."""
+    recent = set(
+        booking.payments.filter(
+            voided_at__isnull=True,
+            created_at__gte=timezone.now() - _RESUBMIT_WINDOW,
+        ).values_list("companion_id", "method", "amount", "reference")
+    )
+    return next(
+        (
+            leg
+            for leg in legs
+            if (leg.get("companion"), leg["method"], leg["amount"], leg["reference"]) in recent
+        ),
+        None,
+    )
+
+
 class BookingViewSet(
     mixins.ListModelMixin,
     mixins.CreateModelMixin,
@@ -1285,6 +1314,17 @@ class BookingViewSet(
                 else "Balance settlement" if booking.status == Booking.Status.CREDIT
                 else "Prepayment" if booking.status == Booking.Status.RESERVED else "Top-up"
             )
+            # A resubmitted request would write each leg a second time —
+            # identical to one filed moments ago is the tell. The rollback
+            # undoes the extension / late charge staged above too.
+            if _resubmitted_payment(booking, [
+                {"method": e["method"], "amount": e["amount"],
+                 "reference": (e.get("reference") or "").strip() or fallback}
+                for e in entries
+            ]):
+                raise serializers.ValidationError(
+                    {"detail": "This exact payment was recorded moments ago — if it's genuinely a second one, wait a few seconds and submit again."}
+                )
             made = [
                 BookingPayment.objects.create(
                     booking=booking, amount=e["amount"], method=e["method"],
@@ -1664,6 +1704,15 @@ class BookingViewSet(
             qty = vd["quantity"]
             total = pkg.amount * qty
             label = pkg.name if qty == 1 else f"{pkg.name} ×{qty}"
+            # The same sale sent twice — a resubmitted click — would collect
+            # its payment leg twice too.
+            if method and _resubmitted_payment(booking, [{
+                "companion": companion.pk if companion else None,
+                "method": method, "amount": total, "reference": ref or label,
+            }]):
+                raise serializers.ValidationError(
+                    {"detail": "This sale was recorded moments ago — if it's genuinely a second one, wait a few seconds and submit again."}
+                )
             row = BookingPackage.objects.create(
                 booking=booking, companion=companion, package=pkg,
                 name=label, amount=total,

@@ -63,7 +63,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, rangeText, profile } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -116,7 +116,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
@@ -144,7 +144,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={Banknote}
               title="M-Pesa statement"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · every M-Pesa collection and its reference, by client`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText} · every M-Pesa collection and its reference, by client`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.rows.length ? (
@@ -185,7 +185,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                      <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                         <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {report.clients.length} {report.clients.length === 1 ? 'client' : 'clients'}</td>
                         <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
                         <td className={`border-r ${GRID} px-2 py-2.5`} />

@@ -36,7 +36,7 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
@@ -150,7 +150,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); referrals.reload() }} /></Panel>
@@ -169,7 +169,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={Users}
               title="Client summary report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             <div data-report-toolbar className={`flex flex-wrap items-center gap-2 border-b ${GRID} px-4 py-3 sm:px-5`}>
@@ -231,9 +231,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.rows.map((r, i) => (
-                      <tr key={r.key} className="align-top odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
-                        <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                    {report.rows.map((r, i) => {
+                      const [rowBg, edge] = clientTint(r)
+                      return (
+                      <tr key={r.key} className={`align-top ${rowBg}`}>
+                        <td className={`${TD} text-center font-semibold ${t.muted} ${edge}`}>{i + 1}</td>
                         <td className={TD}>
                           <span className="flex items-center gap-2">
                             <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
@@ -312,10 +314,11 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
                         </td>
                       </tr>
-                    ))}
+                      )
+                    })}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {report.rows.length} {report.rows.length === 1 ? 'client' : 'clients'}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.stays, 0)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.reduce((s, r) => s + r.nights, 0)}</td>
@@ -331,6 +334,12 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </table>
               </ListTable>
             )}
+            {!!report.rows.length && (
+              <p className={`flex items-center gap-3 border-t ${GRID} px-4 py-2.5 text-[11px]`}>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-300 dark:bg-rose-500/50" /><span className={t.muted}>balance due — credit owed</span></span>
+                <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-300 dark:bg-emerald-500/50" /><span className={t.muted}>excess — advance held for the client</span></span>
+              </p>
+            )}
             <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
           </SheetFrame>
         </>
@@ -338,3 +347,17 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     </>
   )
 }
+
+/** Row tinting — a client still owing on their stays paints the whole line
+ *  red; one the house holds excess money for (advance) paints it green;
+ *  settled clients keep the plain stripe. The tr also carries .row-rose /
+ *  .row-emerald so index.css can give the pinned Client cell a matching
+ *  solid tint — scrolled columns mustn't bleed through it. Returns
+ *  [row, index-cell] classes — the index cell gets a coloured edge bar so
+ *  the mark reads at a glance. */
+const clientTint = (r: { credit: number; advance: number }): readonly [string, string] =>
+  r.credit > 0
+    ? ['row-rose bg-rose-100/70 hover:bg-rose-200/70 dark:bg-rose-500/20 dark:hover:bg-rose-500/30', 'border-l-4 border-l-rose-500 dark:border-l-rose-400']
+    : r.advance > 0
+      ? ['row-emerald bg-emerald-100/70 hover:bg-emerald-200/70 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30', 'border-l-4 border-l-emerald-500 dark:border-l-emerald-400']
+      : ['odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]', '']

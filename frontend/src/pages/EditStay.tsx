@@ -916,7 +916,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
               <option value="">Leave the recorded stamp where it is</option>
               {tillOptions.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.closed_at ? '' : 'Current till · '}{s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – open'}
+                  {s.closed_at ? '' : 'Current till · '}{s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
                 </option>
               ))}
             </Select>

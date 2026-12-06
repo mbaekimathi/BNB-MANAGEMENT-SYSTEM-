@@ -33,7 +33,7 @@ export default function ExpensesReport(props: AccountPageProps) {
 }
 
 function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText } = useReportRange(me, branch)
   // The server bounds the list by the period — the page re-filters by the same
   // window, so a picked session narrows it further.
   const fromISO = from.toISOString()
@@ -108,7 +108,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Expenses report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Expenses report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { expenses.reload(); kiosk.reload() }} /></Panel>
@@ -128,7 +128,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={Banknote}
               title="Expenses report"
-              sub={`${branchName} · ${formatDate(fromD)} — ${formatDate(toD)} · spending per category and the full expense log`}
+              sub={`${branchName} · ${rangeText} · spending per category and the full expense log`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
 
@@ -162,7 +162,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`}>Total</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totalPaid)}</td>
@@ -217,7 +217,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={7}>Total — {report.rows.length} {report.rows.length === 1 ? 'expense' : 'expenses'}</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(total)}</td>
                     </tr>
@@ -264,7 +264,7 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total — {report.kioskRows.length} {report.kioskRows.length === 1 ? 'delivery' : 'deliveries'}{report.kioskOwed ? ` · ${formatMoney(report.kioskOwed)} owed` : ''}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.indigo}`}>{formatMoney(report.kioskPaid)}</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(report.kioskTotal)}</td>

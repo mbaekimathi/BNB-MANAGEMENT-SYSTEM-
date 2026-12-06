@@ -22,7 +22,7 @@ export default function PackageReport(props: AccountPageProps) {
 function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const catalogue = useApi(() => bnb.packages({ branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, rangeText } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -83,7 +83,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>
@@ -102,7 +102,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={PackageSearch}
               title="Extra packages report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · spa, food, travel and other add-ons sold with stays`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText} · spa, food, travel and other add-ons sold with stays`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.sales.length ? (
@@ -132,7 +132,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       ))}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                      <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                         <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={3}>Total</td>
                         <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.units}</td>
                         <td className={`px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(report.total)}</td>

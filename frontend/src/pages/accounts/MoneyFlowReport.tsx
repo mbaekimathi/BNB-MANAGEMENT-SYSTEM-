@@ -29,7 +29,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -69,11 +69,14 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at))
     /** Kiosk stock deliveries — `amount_paid` is what actually left the branch. */
     const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at))
-    /** Money pulled out of the till mid-session, per channel. A still-open
-     *  session's window runs to now, so it always overlaps the period. */
-    const sessions = (tills.data ?? [])
-      .filter((s) => new Date(s.opened_at) <= to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= from)
-      .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
+    /** Money pulled out of the till mid-session, per channel. The session
+     *  filter's own list already applies the membership rule (a picked day
+     *  counts every session touching it; wider windows claim a session where
+     *  it ended — a 30th–1st till is the next month's). A picked session
+     *  narrows the figures to it alone. */
+    const sessions = sessionFilter.selected == null
+      ? sessionFilter.sessions
+      : sessionFilter.sessions.filter((s) => s.id === sessionFilter.selected)
     const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d }))).filter(({ d }) => inRange(d.created_at))
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest first. */
     const out = [
@@ -299,7 +302,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); kioskSales.reload(); kioskBuys.reload() }} /></Panel>
@@ -323,7 +326,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </span>
                 <div className="min-w-0">
                   <h2 className="break-words text-sm font-bold uppercase tracking-wider sm:text-base">General money flow report</h2>
-                  <p className="break-words text-[11px] text-white/60">{branchName} · {formatDate(fromD)} — {formatDate(toD)}</p>
+                  <p className="break-words text-[11px] text-white/60">{branchName} · {rangeText}</p>
                 </div>
               </div>
               <span className="text-[11px] text-white/80">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>
@@ -360,14 +363,14 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                  <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                     <td className={`border-r ${GRID} px-2 py-2.5`}>Net change</td>
                     {chans.map((c) => (
                       <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{netCh[c.key] != null ? formatMoney(netCh[c.key]!) : dash}</td>
                     ))}
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-white/30">—</span></td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
+                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
                     <td className="px-2 py-2.5 text-right">{formatMoney(chans.reduce((n, c) => n + (netCh[c.key] ?? 0), 0))}</td>
                   </tr>
                 </tfoot>
@@ -420,7 +423,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total expenses</td>
                       <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut)}</td>
                     </tr>

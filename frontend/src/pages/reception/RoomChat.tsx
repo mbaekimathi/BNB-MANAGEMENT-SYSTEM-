@@ -303,6 +303,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   }
 
   async function savePay(b: Booking, method: PaymentMethod | '', amount: number, ref: string) {
+    if (busy) return
     if (!method || !(amount > 0)) return bot([{ text: 'That payment is incomplete — pick a method and amount.' }])
     setBusy(true)
     try {
@@ -320,6 +321,7 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   /** The check-in's collected payment lands in the same call — 'later' writes
    *  a zero marker, money channels record what was received. */
   async function saveCheckin(b: Booking, method: PaymentMethod | '', amount: number, ref: string) {
+    if (busy) return
     if (method !== 'later' && (!method || !(amount > 0))) {
       return bot([{ text: 'That payment is incomplete — pick a method and amount.' }])
     }

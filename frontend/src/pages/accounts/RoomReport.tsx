@@ -7,7 +7,7 @@ import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, earnedAt, esc, fileTime, money, payTime, referralDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, earnedAt, esc, fileTime, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -18,7 +18,18 @@ type ChanKey = 'cash' | 'mpesa' | 'visa' | 'bank'
  *  Colours match the shared .sticky-col rules in index.css. */
 const PIN = 'sticky left-0 z-[1] shadow-[inset_-1px_0_0_rgb(15_23_42/0.12)] dark:shadow-[inset_-1px_0_0_rgb(255_255_255/0.12)]'
 const PIN_BODY = `${PIN} bg-white dark:bg-[#111420]`
-const PIN_BAND = `${PIN} bg-[#f1f5f9] dark:bg-[#171c2e]`
+
+/** The floating column header — floatHead pins the scroll box itself under
+ *  the banner while the page scrolls, and these cells pin natively to the
+ *  box's top edge while the rows scroll inside. No header cell spans rows —
+ *  row 1 is a group band holding only "Payments" (colSpan is safe), row 2
+ *  carries every column's label. Pinned cells carry the band's solid tint
+ *  so rows can't bleed through; the Room · Client cell pins on the left
+ *  too, so it rides above both. */
+const HEAD_BG = 'bg-[#f1f5f9] dark:bg-[#171c2e]'
+const H1 = `sticky top-0 z-[2] ${HEAD_BG}`
+const H2 = `sticky top-8 z-[2] ${HEAD_BG}`
+const H_PIN = `sticky left-0 top-8 z-[3] ${HEAD_BG} shadow-[inset_-1px_0_0_rgb(15_23_42/0.12)] dark:shadow-[inset_-1px_0_0_rgb(255_255_255/0.12)]`
 
 /** One ledger line per stay — the period's slice of a booking's account:
  *  what it owed coming in, what it earned and paid inside the window, and
@@ -35,8 +46,9 @@ interface StayRow {
   /** Opening plus what the period billed — due before the period's money. */
   beforePay: number
   chans: Record<ChanKey, number>
-  /** All money received inside the period — channel payments plus a deposit
-   *  the booking was created with. */
+  /** Money received inside the period — positive payment legs plus a deposit
+   *  the booking was created with. Refund legs stay out (they're money the
+   *  till handed back, not money in) but still settle the balance below. */
   received: number
   /** The period's payments, each paired with the slip it issued — a channel
    *  cell lists its own money lines so a receipt rides under its amount
@@ -57,9 +69,12 @@ interface StayRow {
 /** A table line — either a stay's ledger row, or a room with nothing to
  *  report in the period (kept so every room shows, like the sheet's list).
  *  `stays` is how many stays the room hosted in the period — repeated on each
- *  of its stay rows so a row reads its room's turnover; loose stays count 1. */
+ *  of its stay rows so a row reads its room's turnover; loose stays count 1.
+ *  `repeat` marks an earlier entry of a multi-stay room — it lists at the
+ *  bottom of the sheet with a star, while the room's latest stay keeps its
+ *  live position. */
 type Line =
-  | { kind: 'stay'; s: StayRow; stays: number }
+  | { kind: 'stay'; s: StayRow; stays: number; repeat?: { n: number; of: number } }
   | { kind: 'room'; room: Room; occ?: Booking }
 
 /** Where a free room's cell lands — the receptionist checks a client in, the
@@ -80,7 +95,7 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
@@ -103,8 +118,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     )
     const rows: StayRow[] = live.map((b) => {
       /** Money filed inside the period — nulled payments count as no money.
-       *  Buckets on the filing stamp (`created_at`), the till's own rule. */
+       *  Buckets on the filing stamp (`created_at`), the till's own rule.
+       *  `paysIn` holds the legs the till counts as received; refund legs
+       *  (money handed back) stay out of the channel figures and Total but
+       *  still feed the balance so a refund re-opens what the guest owes. */
       const pays = (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p)))
+      const paysIn = pays.filter(moneyIn)
+      const refunds = sum(pays.filter(refundLeg).map((p) => Number(p.amount)))
       /** Settled before the period — earlier payments plus the deposit when the
        *  booking itself predates the window. */
       const payBefore =
@@ -112,13 +132,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
       /** Deposit received inside the period — money in though it has no channel. */
       const depositIn = Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0
-      const chanSum = (m: PaymentMethod) => sum(pays.filter((p) => p.method === m).map((p) => Number(p.amount)))
+      const chanSum = (m: PaymentMethod) => sum(paysIn.filter((p) => p.method === m).map((p) => Number(p.amount)))
       const eBefore = earnedAt(b, from, listed)
       const eTo = earnedAt(b, to, listed)
-      const received = sum(pays.map((p) => Number(p.amount))) + depositIn
-      const closing = eTo - payBefore - received
+      const received = sum(paysIn.map((p) => Number(p.amount))) + depositIn
+      const closing = eTo - payBefore - received - refunds
       /** Post-checkout payments inside the period — credit being repaid. */
-      const repaid = b.actual_end == null ? [] : pays.filter((p) => payTime(p) > b.actual_end!)
+      const repaid = b.actual_end == null ? [] : paysIn.filter((p) => payTime(p) > b.actual_end!)
       return {
         b,
         room: b.room != null ? roomById.get(b.room) : undefined,
@@ -164,16 +184,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       else byRoom.set(r.room.id, [r])
     }
     for (const rs of byRoom.values()) rs.sort((a, b) => +new Date(a.b.start) - +new Date(b.b.start))
-    /** Every room appears — its stay rows, or a single empty line when the
-     *  period held none. */
+    /** Every room appears at its live position — its latest stay, or an
+     *  empty line while it holds none. A multi-stay room's earlier entries
+     *  collect in `repeats` and list at the bottom of the sheet, starred. */
+    const repeats: Line[] = []
     const lines: Line[] = (rooms.data ?? [])
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
       .flatMap((room): Line[] => {
         const rs = byRoom.get(room.id)
-        return rs?.length ? rs.map((s) => ({ kind: 'stay' as const, s, stays: rs.length })) : [{ kind: 'room' as const, room, occ: occByRoom.get(room.id) }]
+        if (!rs?.length) return [{ kind: 'room' as const, room, occ: occByRoom.get(room.id) }]
+        rs.slice(0, -1).forEach((s, i) => repeats.push({ kind: 'stay' as const, s, stays: rs.length, repeat: { n: i + 1, of: rs.length } }))
+        return [{ kind: 'stay' as const, s: rs[rs.length - 1], stays: rs.length }]
       })
-      .concat(loose.map((s) => ({ kind: 'stay' as const, s, stays: 1 })))
+      .concat(loose.map((s) => ({ kind: 'stay' as const, s, stays: 1 })), repeats)
     const withComm = live.filter((b) => b.referral)
     return {
       rows,
@@ -203,6 +227,19 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const loading = (bookings.loading || rooms.loading || expenses.loading) && !ready
 
   const viewTotal = (pick: (r: StayRow) => number) => sum(report.rows.map(pick))
+  /** The footer's Source · Comm. split — each referred row prints either a
+   *  due or a paid figure, so the footer counts and sums both buckets. */
+  const comms = report.rows.reduce(
+    (acc, r) => {
+      const v = r.b.referral
+      if (!v) return acc
+      const due = Math.max(0, Number(v.matured) - Number(v.paid_out))
+      if (due > 0) { acc.dueCount += 1; acc.dueAmt += due }
+      else { acc.paidCount += 1; acc.paidAmt += Number(v.paid_out) }
+      return acc
+    },
+    { dueCount: 0, dueAmt: 0, paidCount: 0, paidAmt: 0 },
+  )
   /** Channel columns — a money channel switched off in branch settings drops
    *  out of the table; 'other' and 'later' money still lands inside Total. */
   const chans = ([
@@ -254,7 +291,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     })
     const num = (pick: (r: StayRow) => number) => viewTotal(pick).toFixed(2)
     lines.push([
-      'Total', '', '', '', report.rows.length, viewTotal((r) => r.b.nights), num((r) => Number(r.b.nightly)), '', num((r) => Number(r.b.bill)), num((r) => r.opening),
+      'Total', '', `${comms.dueCount} due ${comms.dueAmt.toFixed(2)} · ${comms.paidCount} paid ${comms.paidAmt.toFixed(2)}`, '', report.rows.length, viewTotal((r) => r.b.nights), num((r) => Number(r.b.nightly)), '', num((r) => Number(r.b.bill)), num((r) => r.opening),
       ...chans.map((c) => num((r) => r.chans[c.key])), num((r) => r.received),
       num((r) => r.beforePay), num((r) => r.closing),
       num((r) => r.advIn), num((r) => r.creditPaid), num((r) => r.used), num((r) => r.credit),
@@ -269,7 +306,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} landscape />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>
@@ -293,40 +330,43 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={BedDouble}
               title="Room stay report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
+              className="sticky top-16 z-10"
             />
             {!report.lines.length ? (
               <div className="p-5">
                 <Empty t={t} icon={DoorOpen} title="No rooms or stays" text="Every room lists here — its stays in the period, or an empty line while it holds none." />
               </div>
             ) : (
-              <ListTable>
+              <ListTable className="sheet-scroll" floatHead>
                 <table className="w-full min-w-[112rem] border-collapse text-left text-[11px]">
-                  <thead>
-                    <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
-                      <th rowSpan={2} className={`${TH} w-8 text-center ${t.muted}`}>#</th>
-                      <th rowSpan={2} className={`${TH} ${PIN_BAND} ${t.muted}`}>Room · Client</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Source · Comm.</th>
-                      <th rowSpan={2} className={`${TH} ${t.muted}`}>Dates</th>
-                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Stays</th>
-                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Nights</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.slate}`}>Rate</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.teal}`}>Invoiced</th>
-                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Opening</th>
-                      <th colSpan={chans.length + 1} className={`${TH} text-center ${t.muted}`}>Payments</th>
-                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Before pay</th>
-                      <th rowSpan={2} className={`${TH} text-right ${t.muted}`}>Closing</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.emerald}`}>Adv. in</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.emerald}`}>Credit paid</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
-                      <th rowSpan={2} className={`${TH} text-right ${TXT.rose}`}>Credit owed</th>
+                  <thead className={`sticky top-0 z-[2] ${HEAD_BG}`}>
+                    <tr className="h-8 bg-slate-100/90 dark:bg-white/[0.06]">
+                      <th colSpan={9} className={`${TH} ${H1}`} />
+                      <th colSpan={chans.length + 1} className={`${TH} ${H1} text-center ${t.muted}`}>Payments</th>
+                      <th colSpan={6} className={`${TH} ${H1}`} />
                     </tr>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                      <th className={`${TH} ${H2} w-8 text-center ${t.muted}`}>#</th>
+                      <th className={`${TH} ${H_PIN} ${t.muted}`}>Room · Client</th>
+                      <th className={`${TH} ${H2} ${t.muted}`}>Source · Comm.</th>
+                      <th className={`${TH} ${H2} ${t.muted}`}>Dates</th>
+                      <th className={`${TH} ${H2} text-right ${t.muted}`}>Stays</th>
+                      <th className={`${TH} ${H2} text-right ${t.muted}`}>Nights</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.slate}`}>Rate</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.teal}`}>Invoiced</th>
+                      <th className={`${TH} ${H2} text-right ${t.muted}`}>Opening</th>
                       {chans.map((c) => (
-                        <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
+                        <th key={c.key} className={`${TH} ${H2} text-right ${TXT[c.hue]}`}>{c.label}</th>
                       ))}
-                      <th className={`${TH} text-right ${TXT.emerald}`}>Total</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.emerald}`}>Total</th>
+                      <th className={`${TH} ${H2} text-right ${t.muted}`}>Before pay</th>
+                      <th className={`${TH} ${H2} text-right ${t.muted}`}>Closing</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.emerald}`}>Adv. in</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.emerald}`}>Credit paid</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.violet}`}>Adv. used</th>
+                      <th className={`${TH} ${H2} text-right ${TXT.rose}`}>Credit owed</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -363,15 +403,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       const b = r.b
                       const v = b.referral
                       const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
-                      /** The room cell follows the room's live state — the
-                       *  occupant's portal while someone is in, check-in
-                       *  while it stands free. */
-                      const liveOcc = r.room ? report.occByRoom.get(r.room.id) : undefined
+                      /** The room cell opens the room itself, the guest cell
+                       *  this stay's client — linking the room to the live
+                       *  occupant landed an earlier stay's row on a different
+                       *  client's portal. */
+                      const [rowBg, edge, pinBg] = rowTint(r)
                       return (
-                        <tr key={b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
-                          <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                          <td className={`${TD} ${PIN_BODY}`}>
-                            <CellLink to={liveOcc ? clientDest(me, clientKey(liveOcc)) : checkinDest(me)} title={liveOcc ? 'Open client portal' : 'Check in a client'} className="text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
+                        <tr key={b.id} className={rowBg}>
+                          <td className={`${TD} text-center font-semibold ${t.muted} ${edge}`}>{i + 1}</td>
+                          <td className={`${TD} ${PIN} ${pinBg}`}>
+                            <CellLink to={roomDest(me, r.room?.id)} title="Open room" className="text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
                             <span className={`text-xs ${t.muted}`}> — </span>
                             <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
                             <span className={`block text-[10px] ${t.muted}`}>
@@ -397,6 +438,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </td>
                           <td className={`${TD} text-right`}>
                             <span className="block font-medium">{line.stays}</span>
+                            {line.repeat
+                              ? <span className="block whitespace-nowrap text-[10px] font-semibold text-amber-600 dark:text-amber-400">entry {line.repeat.n}/{line.repeat.of}</span>
+                              : line.stays > 1 && <span className="block whitespace-nowrap text-[10px] font-normal text-amber-600 dark:text-amber-400">latest</span>}
                             {b.kind !== 'stay' && <span className={`block text-[10px] font-normal ${t.muted}`}>{b.kind_label}</span>}
                           </td>
                           <td className={`${TD} text-right`}>{b.nights}</td>
@@ -441,17 +485,38 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     })}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                      <td className={`border-r ${GRID} ${PIN} bg-slate-800 px-2 py-2.5 dark:bg-slate-900`} colSpan={4}>
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
+                      <td className={`border-r ${GRID} px-2 py-2.5`} />
+                      {/* The label pins only over the body's one pinned column —
+                       *  spanning further would swallow the first totals as the
+                       *  sheet scrolls beneath it. */}
+                      <td className={`border-r ${GRID} ${PIN} bg-slate-200 px-2 py-2.5 dark:bg-slate-900`}>
                         Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}
-                        <span className="block text-[10px] font-normal text-fuchsia-300">comm. {formatMoney(viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)))}</span>
+                        <span className="block text-[10px] font-normal text-fuchsia-700 dark:text-fuchsia-300">comm. {formatMoney(viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)))}</span>
                       </td>
+                      <td className={`border-r ${GRID} px-2 py-2.5`}>
+                        {comms.dueCount + comms.paidCount > 0 ? (
+                          <>
+                            <span className="block whitespace-nowrap text-[10px] font-normal">
+                              <span className="font-semibold text-fuchsia-700 dark:text-fuchsia-300">{comms.dueCount} due</span>
+                              <span className="text-slate-500 dark:text-slate-400"> · {formatMoney(comms.dueAmt)}</span>
+                            </span>
+                            <span className="block whitespace-nowrap text-[10px] font-normal">
+                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">{comms.paidCount} paid</span>
+                              <span className="text-slate-500 dark:text-slate-400"> · {formatMoney(comms.paidAmt)}</span>
+                            </span>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className={`border-r ${GRID} px-2 py-2.5`} />
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{viewTotal((r) => r.b.nights)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.slate}`}>{formatMoney(viewTotal((r) => Number(r.b.nightly)))}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>
                         {formatMoney(viewTotal((r) => Number(r.b.bill)))}
-                        <span className="block text-[10px] font-normal text-teal-300">charged {formatMoney(viewTotal((r) => r.earnedIn))}</span>
+                        <span className="block text-[10px] font-normal text-teal-700 dark:text-teal-300">charged {formatMoney(viewTotal((r) => r.earnedIn))}</span>
                       </td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{bal(viewTotal((r) => r.opening))}</td>
                       {chans.map((c) => (
@@ -471,6 +536,11 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             )}
             {!!report.rows.length && (
               <p className={`flex items-center justify-end gap-3 border-t ${GRID} px-4 py-2.5 text-[11px]`}>
+                <span className="mr-auto inline-flex items-center gap-3">
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-300 dark:bg-rose-500/50" /><span className={t.muted}>balance due</span></span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-300 dark:bg-emerald-500/50" /><span className={t.muted}>excess — advance held</span></span>
+                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-300 dark:bg-amber-500/50" /><span className={t.muted}>earlier stays of a multi-stay room — listed below, latest stays at the room</span></span>
+                </span>
                 <span className={t.muted}>Expected total — nights × agreed rates</span>
                 <span className={`text-sm font-bold ${TXT.teal}`}>{formatMoney(viewTotal((r) => r.b.nights * Number(r.b.nightly)))}</span>
                 {viewTotal((r) => r.advIn) > 0 && (
@@ -494,6 +564,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     </>
   )
 }
+
+/** Row tinting — a client still owing at period end paints the whole line
+ *  red; one who overpaid (excess held as advance) paints it green; every
+ *  other stay keeps the plain stripe (a multi-stay room's earlier entries
+ *  carry a star instead, and list at the bottom of the sheet).
+ *  Returns [row, index-cell, pinned-cell] classes — the index cell carries a
+ *  coloured edge bar so the mark reads at a glance, and the pinned cell
+ *  needs a solid match so cells scrolling beneath it can't bleed through. */
+const rowTint = (r: StayRow): readonly [string, string, string] =>
+  r.credit > 0
+    ? ['bg-rose-100/70 hover:bg-rose-200/70 dark:bg-rose-500/20 dark:hover:bg-rose-500/30', 'border-l-4 border-l-rose-500 dark:border-l-rose-400', 'bg-rose-100 dark:bg-[#3b1a2a]']
+    : r.closing < 0
+      ? ['bg-emerald-100/70 hover:bg-emerald-200/70 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30', 'border-l-4 border-l-emerald-500 dark:border-l-emerald-400', 'bg-emerald-100 dark:bg-[#1a3b2a]']
+      : ['odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]', '', 'bg-white dark:bg-[#111420]']
 
 /** A signed ledger balance — owed amounts in rose, money the house holds for
  *  the guest parenthesised in emerald, a settled line left as a dash. */

@@ -1088,6 +1088,10 @@ export default function RolePage() {
       ) : (
         <RoomManagementPage item={active} t={workspace.theme} me={user} />
       )
+  /** The employee's room board — the same availability grid the desk sees,
+   *  minus the nightly price. */
+  else if (user.role === 'branch_employee' && module?.slug === 'room-status')
+    content = <RoomAvailabilityPage item={{ ...active, description: 'Which rooms are free, booked or being cleaned.' }} t={workspace.theme} me={user} hidePrice />
   else if (top === NOTIFICATIONS_ITEM) content = <NotificationsPage item={active} t={workspace.theme} me={user} />
   else if (module)
     content = active.slug

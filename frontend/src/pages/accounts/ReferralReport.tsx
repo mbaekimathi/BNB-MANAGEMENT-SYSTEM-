@@ -60,7 +60,7 @@ export default function ReferralReport(props: AccountPageProps) {
 }
 
 function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText } = useReportRange(me, branch)
   // The report only reads rows created inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -118,7 +118,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {referrals.error ? (
         <Panel t={t}><ErrorNote t={t} message={referrals.error} onRetry={referrals.reload} /></Panel>
@@ -139,7 +139,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={Gift}
               title="Referral summary report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · gift vouchers generated when a new client names a referrer`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText} · gift vouchers generated when a new client names a referrer`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             <div data-report-toolbar className={`flex flex-wrap items-center gap-2 border-b ${GRID} px-4 py-3 sm:px-5`}>
@@ -218,7 +218,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                       <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total — {report.rows.length} {report.rows.length === 1 ? 'voucher' : 'vouchers'}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(report.billed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(report.paid)}</td>

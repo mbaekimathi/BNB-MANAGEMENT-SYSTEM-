@@ -1,11 +1,11 @@
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
-import { useMemo } from 'react'
-import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup } from '../../components/hr/ui'
+import { Fragment, useMemo } from 'react'
+import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
 import { bnb, checkoutRelease, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
-  CH_HUE, CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fileTime, fmtD, fmtDT, initials, money, moneyIn, referralDest, refundLeg, roomDest, sum, useReportRange,
+  CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
+  advanceUsed, clientDest, downloadCsv, esc, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -18,7 +18,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -84,6 +84,34 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         receipts: pays.filter((p) => !p.voided_at).map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
+    /** Per-room rollup — the general report: one line a room, its stay
+     *  count (the "stars") and the pooled channel totals across its stays.
+     *  Bookings with no room allocated bucket by name under their branch. */
+    const roomGroups = new Map<string, { key: string; room: number | null; name: string; branch: string | null; rows: typeof rows }>()
+    for (const r of rows) {
+      const key = r.b.room != null ? `room-${r.b.room}` : `none-${r.b.branch}-${r.b.room_name ?? ''}`
+      const g = roomGroups.get(key) ?? { key, room: r.b.room, name: r.b.room_name ?? '—', branch: r.b.branch_name, rows: [] as typeof rows }
+      g.rows.push(r)
+      roomGroups.set(key, g)
+    }
+    const roomRows = [...roomGroups.values()].map((g) => ({
+      ...g,
+      stays: g.rows.length,
+      nights: sum(g.rows.map((r) => r.b.nights)),
+      /** The effective rates the room's stays billed at — agreed rate else
+       *  the listed price (a day rest's flat charge). */
+      rates: [...new Set(g.rows.map((r) => Number(r.b.nightly)).filter((n) => n > 0))],
+      cash: sum(g.rows.map((r) => r.cash)),
+      mpesa: sum(g.rows.map((r) => r.mpesa)),
+      visa: sum(g.rows.map((r) => r.visa)),
+      bank: sum(g.rows.map((r) => r.bank)),
+      other: sum(g.rows.map((r) => r.other)),
+      advIn: sum(g.rows.map((r) => r.advIn)),
+      used: sum(g.rows.map((r) => r.used)),
+      advance: sum(g.rows.map((r) => r.advance)),
+      receipts: g.rows.map((r) => r.receipts).filter(Boolean).join(', '),
+      cancelled: g.rows.some((r) => r.b.status === 'cancelled'),
+    }))
     /** Money received in the period — the same legs the till counts (any
      *  booking status, live payments only, filed inside the window). */
     const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)))
@@ -92,11 +120,14 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const refunds = all.flatMap((b) => (b.payments ?? [])).filter((p) => refundLeg(p) && inRange(fileTime(p)))
     const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
     const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at))
-    /** Till sessions overlapping the period — the "shifts" on the paper form.
-     *  A still-open session's window runs to now, so it always overlaps. */
-    const sessions = (tills.data ?? [])
-      .filter((s) => new Date(s.opened_at) <= to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= from)
-      .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
+    /** Till sessions of the period — the "shifts" on the paper form. The
+     *  session filter's own list already applies the membership rule (a
+     *  picked day counts every session touching it; wider windows claim a
+     *  session where it ended, so a 30th–1st till is the next month's).
+     *  A picked session narrows the figures to it alone. */
+    const sessions = sessionFilter.selected == null
+      ? sessionFilter.sessions
+      : sessionFilter.sessions.filter((s) => s.id === sessionFilter.selected)
     const first = sessions[0]
     /** Extra packages sold in range — the "Mini shop" line on the form. */
     const shop = live.flatMap((b) => (b.packages ?? []).map((pk) => ({ b, pk }))).filter(({ pk }) => inRange(pk.created_at))
@@ -109,6 +140,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     return {
       stays,
       rows,
+      roomRows,
       payments,
       /** Cash refunds handed back in the period — a positive figure, counted
        *  in the money-out ledger. The till itself never sees refunds. */
@@ -153,9 +185,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totBank = report.rows.reduce((s, r) => s + r.bank, 0)
-  const totOther = report.rows.reduce((s, r) => s + r.other, 0)
-  /** Channel columns — a money channel switched off in branch settings drops
-   *  out of the ledger; the untoggled 'other' method keeps its own column. */
+  /** Channel columns — only the payment methods activated in branch settings
+   *  get a column; 'other'-method money lands inside Collected, the same rule
+   *  the room report's Total column follows. */
   const chans = ([
     { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash, icon: Banknote, in: report.cashIn, hint: '' },
     { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa, icon: Smartphone, in: report.mpesaIn, hint: `till ${formatMoney(mpesaNow)}` },
@@ -165,10 +197,10 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totCh = { cash: totCash, mpesa: totMpesa, visa: totVisa, bank: totBank }
   const totAdvIn = sum(report.rows.map((r) => r.advIn))
   const totAdvance = sum(report.rows.map((r) => r.advance))
-  /** A row's collected total counts only the channels on show plus 'other' —
-   *  the same money the visible columns add up to. */
-  const rowCollected = (r: (typeof report.rows)[number]) => sum([...chans.map((c) => r[c.key]), r.other])
-  const totCollected = sum(report.rows.map(rowCollected))
+  /** A row's collected total counts the channels on show plus 'other' — all
+   *  the money the till counted. */
+  const rowCollected = (r: (typeof report.roomRows)[number]) => sum([...chans.map((c) => r[c.key]), r.other])
+  const totCollected = sum(report.roomRows.map(rowCollected))
   const totUsed = sum(report.rows.map((r) => r.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
@@ -180,20 +212,21 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const lines: string[] = []
     lines.push(`Branch report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
-    lines.push('ROOM & GUEST LEDGER')
-    lines.push(['No', 'Room type', 'Room', 'Guest', 'Phone', 'Arrival', 'Departure', 'Receipt#', ...chans.map((c) => c.label), 'Other', 'Advance in', 'Advance used', 'Advance held', 'Commission voucher', 'Credit vouchers'].map(esc).join(','))
-    report.rows.forEach((r, i) => {
-      const room = r.b.room != null ? roomById.get(r.b.room) : undefined
+    lines.push('ROOM LEDGER')
+    lines.push(['No', 'Room', 'Room type', 'Branch', 'Stays', 'Nights', 'Rate', ...chans.map((c) => c.label), 'Advance in', 'Advance used', 'Advance held', 'Collected', 'Receipt#', 'Commission voucher', 'Credit vouchers'].map(esc).join(','))
+    report.roomRows.forEach((g, i) => {
+      const room = g.room != null ? roomById.get(g.room) : undefined
       lines.push([
-        i + 1, room?.type_label ?? '', r.b.room_name ?? '', r.b.guest_name, r.b.guest_phone, r.b.start, r.b.end,
-        r.receipts, ...chans.map((c) => r[c.key].toFixed(2)), r.other.toFixed(2),
-        r.advIn.toFixed(2), r.used.toFixed(2), r.advance.toFixed(2),
-        r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '',
-        (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`).join(' '),
+        i + 1, g.name, room?.type_label ?? '', g.branch ?? '', g.stays, g.nights,
+        room ? Number(room.price).toFixed(2) : g.rates.map((n) => n.toFixed(2)).join(' '),
+        ...chans.map((c) => g[c.key].toFixed(2)),
+        g.advIn.toFixed(2), g.used.toFixed(2), g.advance.toFixed(2), rowCollected(g).toFixed(2), g.receipts,
+        g.rows.map((r) => (r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '')).filter(Boolean).join(' '),
+        g.rows.flatMap((r) => (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`)).join(' '),
       ].map(esc).join(','))
     })
-    if (report.shopTotal) lines.push(['', '', 'Mini shop', `${report.shop.length} sales`, '', '', '', '', ...chans.map(() => ''), '', '', '', `billed ${report.shopTotal.toFixed(2)}`, '', ''].map(esc).join(','))
-    lines.push(['Total', '', '', '', '', '', '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totOther.toFixed(2), totAdvIn.toFixed(2), totUsed.toFixed(2), totAdvance.toFixed(2), '', ''].map(esc).join(','))
+    if (report.shopTotal) lines.push(['', 'Mini shop', '', '', `${report.shop.length} sales`, '', '', ...chans.map(() => ''), '', '', '', `billed ${report.shopTotal.toFixed(2)}`, '', '', ''].map(esc).join(','))
+    lines.push(['Total', `${report.roomRows.length} rooms`, '', '', report.rows.length, '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totAdvIn.toFixed(2), totUsed.toFixed(2), totAdvance.toFixed(2), totCollected.toFixed(2), '', '', ''].map(esc).join(','))
     lines.push('')
     if (methodOn(profile, 'mpesa')) {
       lines.push('M-PESA SUMMARY')
@@ -239,7 +272,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>
@@ -260,7 +293,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             <SheetHead
               icon={Banknote}
               title="Reception cash summary"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)}`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText}`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             {!report.rows.length ? (
@@ -273,13 +306,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
                       <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
-                      <th className={`${TH} ${t.muted}`}>Guest</th>
                       <th className={`${TH} ${t.muted}`}>Room</th>
-                      <th className={`${TH} ${t.muted}`}>Stay</th>
+                      <th className={`${TH} ${t.muted}`}>Stays</th>
+                      <th className={`${TH} text-right ${t.muted}`}>Rate</th>
                       {chans.map((c) => (
                         <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
                       ))}
-                      <th className={`${TH} text-right ${TXT[CH_HUE.other]}`}>Other</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Adv. in</th>
                       <th className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
                       <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
@@ -288,58 +320,69 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </thead>
                   <tbody>
-                    {report.rows.map((r, i) => {
-                      const room = r.b.room != null ? roomById.get(r.b.room) : undefined
+                    {report.roomRows.map((g, i) => {
+                      const room = g.room != null ? roomById.get(g.room) : undefined
+                      const listedRate = room ? Number(room.price) : undefined
+                      /** Rates actually billed when they differ from the card —
+                       *  an agreed rate or a day-rest flat charge. */
+                      const billed = g.rates.filter((n) => n !== listedRate)
                       return (
-                        <tr key={r.b.id} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
+                        <tr key={g.key} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                           <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                          <td className={TD}>
-                            <span className="flex items-center gap-2">
-                              <span className={`grid size-7 shrink-0 place-items-center rounded-full text-[10px] font-bold ${SOFT[GUEST_HUES[i % GUEST_HUES.length]]}`}>
-                                {initials(r.b.guest_name)}
-                              </span>
-                              <span>
-                                <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className="block text-xs font-medium">{r.b.guest_name}</CellLink>
-                                <span className={t.muted}>{r.b.guest_phone || '—'}</span>
-                                {r.b.status === 'cancelled' && <Pill tone="slate">Cancelled</Pill>}
-                                {r.receipts ? <span className={`block font-mono text-[10px] ${t.muted}`}>{r.receipts}</span> : null}
-                              </span>
-                            </span>
-                          </td>
                           <td className={`${TD} whitespace-nowrap`}>
-                            <CellLink to={roomDest(me, r.b.room)} title="Open room" className="block text-xs font-semibold">{r.b.room_name ?? '—'}</CellLink>
+                            <CellLink to={roomDest(me, g.room)} title="Open room" className="block text-xs font-semibold">{g.name}</CellLink>
                             <span className={`text-[10px] ${t.muted}`}>
-                              {[room?.type_label, multi ? r.b.branch_name : null].filter(Boolean).join(' · ') || '—'}
+                              {[room?.type_label, multi ? g.branch : null].filter(Boolean).join(' · ') || '—'}
                             </span>
                           </td>
                           <td className={`${TD} whitespace-nowrap`}>
-                            <span className="block font-medium">{fmtDT(r.b.start)} → {fmtD(r.b.end)}</span>
-                            <span className={`text-[10px] ${t.muted}`}>{r.b.nights} {r.b.nights === 1 ? 'night' : 'nights'}</span>
+                            <span className="block font-medium">{g.stays} {g.stays === 1 ? 'stay' : 'stays'}</span>
+                            <span className={`text-[10px] ${t.muted}`}>
+                              {g.nights} {g.nights === 1 ? 'night' : 'nights'}
+                              {g.cancelled ? ' · incl. cancelled' : ''}
+                            </span>
+                          </td>
+                          <td className={`${TD} text-right whitespace-nowrap`}>
+                            {listedRate != null ? (
+                              <>
+                                <span className="block font-semibold">{formatMoney(listedRate)}<span className={`font-normal ${t.muted}`}>/night</span></span>
+                                {room?.day_rest_price ? <span className={`block text-[10px] ${t.muted}`}>{formatMoney(Number(room.day_rest_price))} day rest</span> : null}
+                              </>
+                            ) : g.rates.length ? (
+                              <span className="block font-semibold">{g.rates.map((n) => formatMoney(n)).join(' · ')}</span>
+                            ) : (
+                              <span className="text-slate-300 dark:text-slate-600">—</span>
+                            )}
+                            {billed.length ? <span className={`block text-[10px] ${t.muted}`}>billed {billed.map((n) => formatMoney(n)).join(' · ')}</span> : null}
                           </td>
                           {chans.map((c) => (
-                            <td key={c.key} className={`${TD} text-right`}>{money(r[c.key], c.hue)}</td>
+                            <td key={c.key} className={`${TD} text-right`}>{money(g[c.key], c.hue)}</td>
                           ))}
-                          <td className={`${TD} text-right`}>{money(r.other, CH_HUE.other)}</td>
-                          <td className={`${TD} text-right`}>{money(r.advIn, 'emerald')}</td>
-                          <td className={`${TD} text-right`}>{money(r.used, 'violet')}</td>
-                          <td className={`${TD} text-right`}>{money(r.advance, 'green')}</td>
-                          <td className={`${TD} text-right`}>{money(rowCollected(r), 'emerald')}</td>
+                          <td className={`${TD} text-right`}>{money(g.advIn, 'emerald')}</td>
+                          <td className={`${TD} text-right`}>{money(g.used, 'violet')}</td>
+                          <td className={`${TD} text-right`}>{money(g.advance, 'green')}</td>
+                          <td className={`${TD} text-right`}>
+                            {money(rowCollected(g), 'emerald')}
+                            {g.other ? <span className={`block text-[10px] font-normal ${TXT.violet}`}>incl. other {formatMoney(g.other)}</span> : null}
+                          </td>
                           <td className={TD}>
-                            {r.b.referral || r.b.vouchers?.length ? (
-                              <>
-                                {r.b.referral && (
-                                  <span className="block whitespace-nowrap font-mono">
-                                    <CellLink to={referralDest(me, r.b.referral.id)} title="Open voucher" className={`font-semibold ${TXT.fuchsia}`}>{r.b.referral.voucher_code}</CellLink>
-                                    <span className={t.muted}> {formatMoney(r.b.referral.commission)}</span>
-                                  </span>
-                                )}
-                                {(r.b.vouchers ?? []).map((v) => (
-                                  <span key={v.id} className="block whitespace-nowrap font-mono">
-                                    <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className={`font-semibold ${TXT.teal}`}>{v.code}</CellLink>
-                                    <span className={t.muted}> {formatMoney(v.amount)}</span>
-                                  </span>
-                                ))}
-                              </>
+                            {g.rows.some((r) => r.b.referral || r.b.vouchers?.length) ? (
+                              g.rows.map((r) => (
+                                <Fragment key={r.b.id}>
+                                  {r.b.referral && (
+                                    <span className="block whitespace-nowrap font-mono">
+                                      <CellLink to={referralDest(me, r.b.referral.id)} title="Open voucher" className={`font-semibold ${TXT.fuchsia}`}>{r.b.referral.voucher_code}</CellLink>
+                                      <span className={t.muted}> {formatMoney(r.b.referral.commission)}</span>
+                                    </span>
+                                  )}
+                                  {(r.b.vouchers ?? []).map((v) => (
+                                    <span key={v.id} className="block whitespace-nowrap font-mono">
+                                      <CellLink to={clientDest(me, clientKey(r.b))} title="Open client portal" className={`font-semibold ${TXT.teal}`}>{v.code}</CellLink>
+                                      <span className={t.muted}> {formatMoney(v.amount)}</span>
+                                    </span>
+                                  ))}
+                                </Fragment>
+                              ))
                             ) : <span className="text-slate-300 dark:text-slate-600">—</span>}
                           </td>
                         </tr>
@@ -348,7 +391,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={8 + chans.length}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={7 + chans.length}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -360,12 +403,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     </tr>
                   </tbody>
                   <tfoot>
-                    <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
-                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total — {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
+                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
+                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={4}>Total — {report.roomRows.length} {report.roomRows.length === 1 ? 'room' : 'rooms'} · {report.rows.length} {report.rows.length === 1 ? 'stay' : 'stays'}</td>
                       {chans.map((c) => (
                         <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{formatMoney(totCh[c.key])}</td>
                       ))}
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[CH_HUE.other]}`}>{formatMoney(totOther)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totAdvIn)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(totAdvance)}</td>

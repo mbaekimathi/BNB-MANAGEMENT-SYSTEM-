@@ -145,13 +145,13 @@ export function TillPick({ t, open, sessions, value, onChange, required, dayIso 
       t={t} label="Received into" required={required} value={value} onChange={(e) => onChange(e.target.value)}
     >
       {open ? (
-        <option value="">Current till · {open.opened_by_name ?? 'open now'}</option>
+        <option value="">Current till · {open.opened_by_name ?? 'open now'} · {fmtDT(open.opened_at)} – now</option>
       ) : (
         <option value="" disabled>Pick the receptionist's till</option>
       )}
       {shown.map((s) => (
         <option key={s.id} value={s.id}>
-          {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – open'}
+          {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
         </option>
       ))}
     </Select>
@@ -414,7 +414,7 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
     : checkinPayRequest(pay) !== null
 
   async function confirm() {
-    if (!ready) return
+    if (!ready || busy) return
     setBusy(true)
     setErr('')
     try {

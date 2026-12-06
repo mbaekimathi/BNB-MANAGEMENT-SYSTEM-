@@ -534,6 +534,7 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
   }
 
   async function confirm(b: Booking) {
+    if (busy !== 0) return
     setBusy(b.id)
     setFlash('')
     const res = await run(b)

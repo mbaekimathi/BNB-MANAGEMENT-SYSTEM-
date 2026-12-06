@@ -6,10 +6,23 @@ import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, Pill, Select, Sta
 import type { Employee } from '../lib/api'
 import { bnb, type Booking, type Room } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
+import { useNow } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
+const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
 const fmtDT = (iso: string) =>
   new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** What's left of an occupied stay — a ticking countdown to checkout that
+ *  flips to "past" once the guest overruns. */
+const stayLeft = (endIso: string, now: number) => {
+  const ms = new Date(endIso).getTime() - now
+  const m = Math.ceil(Math.abs(ms) / 60_000)
+  const d = Math.floor(m / 1440)
+  const h = Math.floor((m % 1440) / 60)
+  const span = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m % 60}m` : `${m}m`
+  return ms <= 0 ? { late: true, text: `${span} past checkout` } : { late: false, text: `${span} to checkout` }
+}
 
 type State = 'free' | 'occupied' | 'reserved' | 'unavailable'
 
@@ -32,7 +45,7 @@ function stateOf(room: Room, occupied: Booking | undefined, next: Booking | unde
   return 'free'
 }
 
-export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
+export default function RoomAvailabilityPage({ item, t, me, hidePrice }: { item: NavItem; t: WorkspaceTheme; me: Employee; hidePrice?: boolean }) {
   const rooms = useApi(() => bnb.rooms({ scope: 'all' }))
   const bookings = useApi(() => bnb.bookings({ active: '1', scope: 'all' }))
   /** ?highlight=<room id> — a deep link (e.g. from a report's room cell) scrolls
@@ -125,12 +138,14 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
                   className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
                 />
               </div>
-              <div className="sm:w-48">
-                <Select t={t} value={branchFilter} onChange={(e) => setBranchFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))} aria-label="Branch">
-                  <option value="all">All branches</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </Select>
-              </div>
+              {branches.length > 1 && (
+                <div className="sm:w-48">
+                  <Select t={t} value={branchFilter} onChange={(e) => setBranchFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))} aria-label="Branch">
+                    <option value="all">All branches</option>
+                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </Select>
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {FILTERS.map((f) => (
                   <button
@@ -163,7 +178,7 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
             ) : (
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {list.map(({ room, occ, next, state }, i) => (
-                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} showBranch={branchFilter === 'all'} />
+                  <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} showBranch={branchFilter === 'all'} hidePrice={hidePrice} />
                 ))}
               </ul>
             )}
@@ -174,11 +189,13 @@ export default function RoomAvailabilityPage({ item, t, me }: { item: NavItem; t
   )
 }
 
-function RoomCard({ t, room, occ, next, state, i, highlight, showBranch }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number; highlight?: boolean; showBranch?: boolean }) {
+function RoomCard({ t, room, occ, next, state, i, highlight, showBranch, hidePrice }: { t: WorkspaceTheme; room: Room; occ?: Booking; next?: Booking; state: State; i: number; highlight?: boolean; showBranch?: boolean; hidePrice?: boolean }) {
   const cardRef = useRef<HTMLLIElement>(null)
   useEffect(() => {
     if (highlight) cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [highlight])
+  const now = useNow(30_000).getTime()
+  const stay = occ ? stayLeft(occ.end, now) : null
   return (
     <motion.li
       ref={cardRef}
@@ -201,14 +218,26 @@ function RoomCard({ t, room, occ, next, state, i, highlight, showBranch }: { t: 
         </div>
         <p className={`truncate text-xs ${t.muted}`}>
           {showBranch && <><Building2 className="mr-1 inline size-3" />{room.branch_name ?? `Branch ${room.branch}`} · </>}
-          {room.type_label} · {room.capacity} {room.capacity === 1 ? 'guest' : 'guests'} · {formatMoney(room.price)}/night
+          {room.type_label} · {room.capacity} {room.capacity === 1 ? 'guest' : 'guests'}{hidePrice ? '' : ` · ${formatMoney(room.price)}/night`}
         </p>
-        <p className={`truncate text-xs ${state === 'free' ? t.muted : ''}`}>
-          {occ && <><Clock className="mr-1 inline size-3" />{occ.guest_name} — out {fmtDT(occ.end)}</>}
-          {!occ && next && <><CalendarCheck className="mr-1 inline size-3" />{next.guest_name} — in {fmtDT(next.start)}</>}
-          {!occ && !next && room.status !== 'active' && <><Wrench className="mr-1 inline size-3" />{room.status_reason || room.status_label}</>}
-          {!occ && !next && room.status === 'active' && 'Ready for the next guest'}
-        </p>
+        {occ ? (
+          <>
+            <p className="truncate text-xs">
+              <Clock className="mr-1 inline size-3" />{occ.guest_name} · {fmtD(occ.start)} → {fmtDT(occ.end)}
+            </p>
+            <p className={`truncate text-[11px] font-medium ${stay!.late ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {stay!.text}
+            </p>
+          </>
+        ) : next ? (
+          <p className="truncate text-xs">
+            <CalendarCheck className="mr-1 inline size-3" />{next.guest_name} · {fmtD(next.start)} → {fmtDT(next.end)}
+          </p>
+        ) : (
+          <p className={`truncate text-xs ${t.muted}`}>
+            {room.status !== 'active' ? <><Wrench className="mr-1 inline size-3" />{room.status_reason || room.status_label}</> : 'Ready for the next guest'}
+          </p>
+        )}
       </div>
     </motion.li>
   )

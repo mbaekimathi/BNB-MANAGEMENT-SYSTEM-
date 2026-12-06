@@ -2434,7 +2434,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   const shown = sorted.filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q))
 
   async function confirm() {
-    if (!room) return
+    if (!room || busy) return
     if (collectable && tillOpen && !checkinPayRequest(pay)) {
       return setErr('Pick how the guest settles — a payment method or Pay later.')
     }
@@ -3685,7 +3685,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
     : !!method && (marker || (collectAmt > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!late || Number(shown) > 0))
 
   async function confirm() {
-    if (!ok || (!method && !redeemOnly)) return
+    if (busy || !ok || (!method && !redeemOnly)) return
     setBusy(true)
     setErr('')
     try {

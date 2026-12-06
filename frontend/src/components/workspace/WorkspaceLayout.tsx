@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Bell, BellRing, Calculator, Check, ChevronDown, ChevronUp, Clock, DoorClosed, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { ThemeToggle } from '../ThemeToggle'
 import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
@@ -161,36 +161,42 @@ function SideNav({ workspace, user, basePath, active, module, account, hideLinks
   onNavigate?: () => void
 }) {
   const t = workspace.theme
+  const navigate = useNavigate()
   const items = module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)
   const base = module ? `${basePath}/${module.slug}` : basePath
+  /** Back retraces the client's own trail; a page opened fresh (no earlier
+   *  in-app history entry) falls back to the dashboard. */
+  const goBack = () => {
+    onNavigate?.()
+    if ((window.history.state?.idx ?? 0) > 0) navigate(-1)
+    else navigate(basePath)
+  }
   return (
     <>
       {(module || account) && (
         <div className="mb-4 flex flex-col gap-1">
-          <Link
-            to={hideLinks && module ? base : basePath}
-            onClick={onNavigate}
-            aria-label={hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}
+          <button
+            type="button"
+            onClick={goBack}
+            aria-label="Back"
             className={`group relative flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
               rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
             }`}
           >
             <ArrowLeft className="size-4 shrink-0 transition-transform group-hover:-translate-x-0.5" />
-            <span className={rail ? 'md:max-lg:hidden' : ''}>{hideLinks && module ? `Back to ${module.label}` : 'Back to dashboard'}</span>
+            <span className={rail ? 'md:max-lg:hidden' : ''}>Back</span>
+          </button>
+          <Link
+            to={basePath}
+            onClick={onNavigate}
+            aria-label="Dashboard"
+            className={`group relative flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
+              rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
+            }`}
+          >
+            <LayoutDashboard className="size-4 shrink-0" />
+            <span className={rail ? 'md:max-lg:hidden' : ''}>Dashboard</span>
           </Link>
-          {hideLinks && module && (
-            <Link
-              to={basePath}
-              onClick={onNavigate}
-              aria-label="Dashboard"
-              className={`group relative flex items-center gap-2 px-3 py-2 text-xs font-medium transition ${t.radius} ${t.navIdle} ${
-                rail ? 'md:max-lg:justify-center md:max-lg:px-0' : ''
-              }`}
-            >
-              <LayoutDashboard className="size-4 shrink-0" />
-              <span className={rail ? 'md:max-lg:hidden' : ''}>Dashboard</span>
-            </Link>
-          )}
         </div>
       )}
       <p className={`mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] ${rail ? 'md:max-lg:hidden' : ''} ${t.sidebarMuted}`}>

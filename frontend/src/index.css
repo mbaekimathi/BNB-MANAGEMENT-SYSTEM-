@@ -91,11 +91,13 @@
 }
 .sticky-col thead tr > :is(td, th):first-child:not([colspan]),
 .sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
-.sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]),
+.sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]) {
+  background: #f1f5f9;
+}
 .sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
 .sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
 .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) {
-  background: #f1f5f9;
+  background: #e2e8f0;
 }
 .dark .sticky-col tr > :is(td, th):first-child:not([colspan]),
 .dark .sticky-col-2 tr > :is(td, th):nth-child(2):not([colspan]),
@@ -105,12 +107,44 @@
 }
 .dark .sticky-col thead tr > :is(td, th):first-child:not([colspan]),
 .dark .sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
-.dark .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]),
+.dark .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]) {
+  background: #171c2e;
+}
 .dark .sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
 .dark .sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
 .dark .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) {
-  background: #171c2e;
+  background: #0f172a;
 }
+
+/* A tinted row carries its colour onto the pinned cell too — rose marks a
+   balance still owed, emerald an excess the house holds for the guest
+   (advance). Without these the sticky cell's plain white would hide the
+   row's wash while the rest of the line scrolls beneath it. */
+.sticky-col tr.row-rose > :is(td, th):first-child:not([colspan]),
+.sticky-col-2 tr.row-rose > :is(td, th):nth-child(2):not([colspan]),
+.sticky-col-3 tr.row-rose > :is(td, th):nth-child(3):not([colspan]) {
+  background: #ffe4e6;
+}
+.dark .sticky-col tr.row-rose > :is(td, th):first-child:not([colspan]),
+.dark .sticky-col-2 tr.row-rose > :is(td, th):nth-child(2):not([colspan]),
+.dark .sticky-col-3 tr.row-rose > :is(td, th):nth-child(3):not([colspan]) {
+  background: #3b1a2a;
+}
+.sticky-col tr.row-emerald > :is(td, th):first-child:not([colspan]),
+.sticky-col-2 tr.row-emerald > :is(td, th):nth-child(2):not([colspan]),
+.sticky-col-3 tr.row-emerald > :is(td, th):nth-child(3):not([colspan]) {
+  background: #d1fae5;
+}
+.dark .sticky-col tr.row-emerald > :is(td, th):first-child:not([colspan]),
+.dark .sticky-col-2 tr.row-emerald > :is(td, th):nth-child(2):not([colspan]),
+.dark .sticky-col-3 tr.row-emerald > :is(td, th):nth-child(3):not([colspan]) {
+  background: #1a3b2a;
+}
+
+/* A floatHead report table's scroll box — the JS sizes it to fill the
+   viewport under the pinned banner and wraps it in a .sheet-wrap tall as
+   the table, so the box can position:sticky-pin while the page scrolls. */
+.sheet-scroll { overflow-y: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -155,7 +189,11 @@ input:-webkit-autofill:focus {
   /* Scroll/clip containers release their content so nothing is cut off. */
   #report-print .overflow-x-auto,
   #report-print .overflow-auto,
-  #report-print .overflow-hidden { overflow: visible !important; }
+  #report-print .overflow-hidden,
+  #report-print .sheet-scroll { overflow: visible !important; }
+  /* The floatHead box and its slack wrapper release their scripted heights. */
+  #report-print .sheet-scroll,
+  #report-print .sheet-wrap { max-height: none !important; height: auto !important; }
   /* Tables shrink to the paper width and cells wrap instead of overflowing. */
   #report-print table { min-width: 0 !important; width: 100% !important; table-layout: auto !important; }
   #report-print .whitespace-nowrap { white-space: normal !important; }
@@ -166,6 +204,8 @@ input:-webkit-autofill:focus {
   #report-print tfoot { display: table-row-group; }
   #report-print tr, #report-print td, #report-print th { break-inside: avoid; }
   #report-print .fixed, #report-print .sticky { position: static !important; }
+  /* Floated header bands (TableScroll floatHead) print back in place. */
+  #report-print thead th { transform: none !important; }
   /* Pinned report columns release in the flat print layout. */
   #report-print .sticky-col tr > :is(td, th):first-child,
   #report-print .sticky-col-2 tr > :is(td, th):nth-child(2),

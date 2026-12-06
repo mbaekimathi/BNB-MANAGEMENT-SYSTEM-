@@ -173,17 +173,54 @@ interface SessionSpan {
   open?: boolean
 }
 
+/** localStorage key of the report's date-range pick — like the session pick,
+ *  one pick shared by every report page so the filter set on one report
+ *  holds on the next. Scoped per employee and day, so a pick resets each
+ *  morning back to today. */
+const rangePickKey = (employee: number) => `report-range-pick:${employee}:${todayISO()}`
+
+/** The persisted filter bar — the picker's mode and its fields plus the
+ *  resolved days. `mode` stays loose (`string`) so a stored pick survives a
+ *  mode list change; RangePanel validates it against RANGE_MODES. */
+interface RangePick {
+  mode?: string
+  perFrom?: string
+  perTo?: string
+  month?: string
+  year?: string
+  fromD?: string
+  toD?: string
+}
+
+const readRangePick = (employee: number): RangePick => {
+  try {
+    return (JSON.parse(localStorage.getItem(rangePickKey(employee)) ?? '{}') ?? {}) as RangePick
+  } catch {
+    return {}
+  }
+}
+
+const writeRangePick = (employee: number, patch: RangePick) => {
+  try {
+    localStorage.setItem(rangePickKey(employee), JSON.stringify({ ...readRangePick(employee), ...patch }))
+  } catch { /* storage blocked — the page's own state still filters */ }
+}
+
 /** The shared from/to state every report uses. With a branch shift window, a
  *  selected date means that shift session — clock-in through clock-out, rolling
  *  into the next day for overnight shifts — rather than midnight-to-midnight.
  *  `resolveSpan` can pin the picked days to real sessions instead of the
- *  template; its result wins when it resolves. */
+ *  template; its result wins when it resolves. Pass `employee` to persist the
+ *  pick — the same range then opens on every report page. */
 export function useRange(
   session?: SessionWindow | null,
   resolveSpan?: ((fromD: string, toD: string) => SessionSpan | null) | null,
+  employee?: number,
 ) {
-  const [fromD, setFromD] = useState(todayISO)
-  const [toD, setToD] = useState(todayISO)
+  const [fromD, setFromDState] = useState(() => (employee != null ? readRangePick(employee).fromD : undefined) ?? todayISO())
+  const [toD, setToDState] = useState(() => (employee != null ? readRangePick(employee).toD : undefined) ?? todayISO())
+  const setFromD = (d: string) => { setFromDState(d); if (employee != null) writeRangePick(employee, { fromD: d }) }
+  const setToD = (d: string) => { setToDState(d); if (employee != null) writeRangePick(employee, { toD: d }) }
   // Memoized so a session still open keeps one "now" bound — a fresh Date every
   // render would change the query params and refetch the report in a loop.
   const live = useMemo(() => resolveSpan?.(fromD, toD) ?? null, [resolveSpan, fromD, toD])
@@ -238,9 +275,19 @@ export function useReportRange(me: Employee, branch?: number) {
       if (!bySession) return null
       const dayFrom = new Date(`${fromD}T00:00:00`)
       const dayTo = new Date(`${toD}T23:59:59.999`)
-      const mine = (tills.data ?? []).filter(
-        (s) => s.opened_by === me.id && new Date(s.opened_at) <= dayTo && new Date(s.closed_at ?? new Date().toISOString()) >= dayFrom,
-      )
+      // A session's business day is the date it opened — an overnight till
+      // closing this morning is yesterday's session, so matching on overlap
+      // would bind the picked day to the previous night's window instead of
+      // the session that actually starts it. Over a wider window the rule
+      // flips to where the session ENDED: a 30th–1st till is the new
+      // month's session, counted once and complete.
+      const mine = (tills.data ?? []).filter((s) => {
+        if (s.opened_by !== me.id) return false
+        const end = s.closed_at ? new Date(s.closed_at) : new Date()
+        return fromD === toD
+          ? new Date(s.opened_at) >= dayFrom && new Date(s.opened_at) <= dayTo
+          : end >= dayFrom && end <= dayTo
+      })
       if (!mine.length) return null
       return {
         from: new Date(Math.min(...mine.map((s) => +new Date(s.opened_at)))),
@@ -250,7 +297,7 @@ export function useReportRange(me: Employee, branch?: number) {
     },
     [bySession, tills.data, me.id],
   )
-  const r = useRange(session, receptionist ? resolveSpan : null)
+  const r = useRange(session, receptionist ? resolveSpan : null, me.id)
   /** Till sessions overlapping the period — the report can filter down to
    *  one. Until the user picks, a receptionist's filter follows their own
    *  session: the latest they held in the period — the still-open till when
@@ -258,9 +305,20 @@ export function useReportRange(me: Employee, branch?: number) {
    *  every session's. Other users follow the desk's open till. Picking any
    *  option — 'All sessions' included — ends the follow. */
   /** Sessions overlapping the period — a still-open session's window runs to
-   *  now, so it overlaps whatever its open time. */
+   *  now, so it overlaps whatever its open time. A picked DAY keeps every
+   *  session the day touches — a "5–6" till lists under both dates. Wider
+   *  windows claim a session where it ENDED: an overnight till crossing a
+   *  boundary counts once, complete, in the next month — a 30th–1st session
+   *  is the new month's, not the old one's. */
+  const dayStart = new Date(`${r.fromD}T00:00:00`)
+  const dayEnd = new Date(`${r.toD}T23:59:59.999`)
   const sessions = (tills.data ?? [])
-    .filter((s) => new Date(s.opened_at) <= r.to && (s.closed_at ? new Date(s.closed_at) : new Date()) >= r.from)
+    .filter((s) => {
+      const end = s.closed_at ? new Date(s.closed_at) : new Date()
+      return r.fromD === r.toD
+        ? new Date(s.opened_at) <= r.to && end >= dayStart
+        : end >= dayStart && end <= dayEnd
+    })
     .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
   const pickKey = sessionPickKey(me.id)
   const [sessionId, setSessionId] = useState<number | null | undefined>(() => {
@@ -289,21 +347,40 @@ export function useReportRange(me: Employee, branch?: number) {
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
   const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select }
+  /** The period the report actually covers — the bound session's own dates
+   *  when one's picked (an overnight till reads "5 Dec — 6 Dec", "5 Dec —
+   *  now" while it runs), else the picked days. Sheets reuse it as their
+   *  banner's date line so the paper matches the filter. */
+  const dmDate = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+  const rangeText = sel
+    ? sel.closed_at && from.toDateString() === to.toDateString()
+      ? dmDate(from)
+      : `${dmDate(from)} — ${sel.closed_at ? dmDate(to) : 'now'}`
+    : r.fromD === r.toD ? formatDate(r.fromD) : `${formatDate(r.fromD)} — ${formatDate(r.toD)}`
   const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  /** Session chip text — times alone inside a day; once the window crosses
+   *  midnight both dates print, so an overnight till reads as the "5–6"
+   *  session instead of looking like it opened on the picked day. */
+  const spanLabel = (a: Date, b: Date | null) => {
+    const bD = b ?? new Date()
+    const end = b ? hm(b) : 'now'
+    return a.toDateString() === bD.toDateString()
+      ? `${hm(a)}–${end}`
+      : `${fmtD(a.toISOString())}, ${hm(a)} – ${fmtD(bD.toISOString())}, ${end}`
+  }
   const sessionLabel = sel
-    ? `Session ${hm(from)}–${sel.closed_at ? hm(to) : 'now'}`
+    ? sel.opened_by_name ?? 'Session'
     : r.live
-      ? `Session ${hm(r.from)}–${r.live.open ? 'now' : hm(r.to)}`
+      ? `Session ${spanLabel(r.from, r.live.open ? null : r.to)}`
       : session?.start && session?.end
-        ? `Shift ${session.start.slice(0, 5)}–${session.end.slice(0, 5)}`
+        ? `Shift ${spanLabel(r.from, r.to)}`
         : ''
-  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, profile: p }
+  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, rangeText, profile: p }
 }
 
-type RangeMode = 'day' | 'period' | 'month' | 'year'
+type RangeMode = 'period' | 'month' | 'year'
 
 const RANGE_MODES: { id: RangeMode; label: string }[] = [
-  { id: 'day', label: 'Day' },
   { id: 'period', label: 'Period' },
   { id: 'month', label: 'Month' },
   { id: 'year', label: 'Year' },
@@ -317,7 +394,7 @@ const monthEnd = (m: string) => {
 
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, sessionFilter, landscape }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -335,6 +412,9 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   allowFuture?: boolean
   /** Optional session-window label when reports are shift-based. */
   sessionLabel?: string
+  /** The covered period's text — the bound session's own dates when one's
+   *  picked; falls back to the picked days when absent. */
+  rangeText?: string
   /** Till sessions in the period — the open session is the default; picking
    *  one narrows the report to that session's window. */
   sessionFilter?: SessionFilter
@@ -342,53 +422,78 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   landscape?: boolean
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
-  const [mode, setMode] = useState<RangeMode>('day')
-  const [day, setDay] = useState(todayISO)
-  const [perFrom, setPerFrom] = useState(() => `${todayISO().slice(0, 7)}-01`)
-  const [perTo, setPerTo] = useState(todayISO)
-  const [month, setMonth] = useState(() => todayISO().slice(0, 7))
-  const [year, setYear] = useState(() => todayISO().slice(0, 4))
+  /** The pick left by whichever report was open last — mode and each mode's
+   *  field restore from it so the filter bar looks identical page to page. */
+  const [pick] = useState<RangePick>(() => (me ? readRangePick(me.id) : {}))
+  const [mode, setMode] = useState<RangeMode>(() =>
+    RANGE_MODES.some((m) => m.id === pick.mode) ? (pick.mode as RangeMode) : 'period')
+  const [perFrom, setPerFrom] = useState(pick.perFrom || fromD)
+  const [perTo, setPerTo] = useState(pick.perTo || toD)
+  const [month, setMonth] = useState(() => pick.month || todayISO().slice(0, 7))
+  const [year, setYear] = useState(() => pick.year || todayISO().slice(0, 4))
+  /** Keep the picker's fields on record alongside the resolved days (the
+   *  range hook writes `fromD`/`toD` itself) — every report page reads the
+   *  same pick, so a filter set once holds everywhere. */
+  useEffect(() => {
+    if (me) writeRangePick(me.id, { mode, perFrom, perTo, month, year })
+  }, [me, mode, perFrom, perTo, month, year])
   const years = useMemo(
     () => Array.from({ length: allowFuture ? 14 : 12 }, (_, i) => Number(todayISO().slice(0, 4)) + (allowFuture ? 2 : 0) - i),
     [allowFuture],
   )
-  const doc = { title, fromD, toD, me, landscape }
+  /** The session bound to the report — its own dates drive the date filter
+   *  (and the printed period): a till running overnight reads "5 Dec — 6 Dec",
+   *  not just the picked day. */
+  const selSession = sessionFilter?.sessions.find((s) => s.id === sessionFilter.selected) ?? null
+  /** Local calendar date ("YYYY-MM-DD") of an ISO stamp — slicing the string
+   *  would read its UTC date, which lags local time. */
+  const isoDay = (iso: string) => {
+    const d = new Date(iso)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const doc = selSession
+    ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: sessionLabel || undefined }
+    : { title, fromD, toD, me, landscape, session: sessionLabel || undefined }
   const pdf = () => {
     setPdfBusy(true)
     downloadReportPdf(doc)
       .catch(() => window.alert('Could not generate the PDF. Please try again.'))
       .finally(() => setPdfBusy(false))
   }
-  const applyDay = (d: string) => { setDay(d); setFromD(d); setToD(d) }
   const applyPeriod = (f: string, e: string) => { setPerFrom(f); setPerTo(e); setFromD(f); setToD(e) }
   const applyMonth = (m: string) => { setMonth(m); setFromD(`${m}-01`); setToD(monthEnd(m)) }
   const applyYear = (y: string) => { setYear(y); setFromD(`${y}-01-01`); setToD(`${y}-12-31`) }
   const choose = (m: RangeMode) => {
     setMode(m)
-    if (m === 'day') applyDay(day)
-    else if (m === 'period') applyPeriod(perFrom, perTo)
+    if (m === 'period') applyPeriod(perFrom, perTo)
     else if (m === 'month') applyMonth(month)
     else applyYear(year)
   }
   const lbl = `text-[11px] font-medium ${t.muted}`
   const field = `h-9 w-full bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
-  const range = fromD === toD ? formatDate(fromD) : `${formatDate(fromD)} — ${formatDate(toD)}`
-  /** Session option text — the period's date is already shown beside it, so a
-   *  same-day session reads as times + the cashier's name. Dates stay only
-   *  where they'd matter: a session spanning midnight, or a period covering
-   *  several days (otherwise the rows would read identically). */
   const tm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const dm = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
-  const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString()
   const manyBranches = sessionFilter ? new Set(sessionFilter.sessions.map((s) => s.branch)).size > 1 : false
-  const sessionText = (s: TillSession) => {
-    const spansDays = s.closed_at ? !sameDay(s.opened_at, s.closed_at) : !sameDay(s.opened_at, `${todayISO()}T00:00:00`)
-    const dated = fromD !== toD || spansDays
-    const span = dated
-      ? `${dm(s.opened_at)}, ${tm(s.opened_at)} – ${s.closed_at ? `${dm(s.closed_at)}, ${tm(s.closed_at)}` : 'now'}`
-      : `${tm(s.opened_at)} – ${s.closed_at ? tm(s.closed_at) : 'now'}`
-    return [span, s.opened_by_name, manyBranches ? s.branch_name : null].filter(Boolean).join(' · ')
+  /** Session option text — just the cashier's name; the dates live in the
+   *  range label beside the dropdown. The branch tags along only when
+   *  sessions from several branches share the list, and the open time splits
+   *  a cashier who held more than one till in the period. */
+  const nameCounts = new Map<string, number>()
+  for (const s of sessionFilter?.sessions ?? []) {
+    const n = s.opened_by_name ?? 'Till'
+    nameCounts.set(n, (nameCounts.get(n) ?? 0) + 1)
   }
+  const sessionText = (s: TillSession) => {
+    const name = s.opened_by_name ?? 'Till'
+    return [
+      name,
+      (nameCounts.get(name) ?? 0) > 1 ? tm(s.opened_at) : null,
+      manyBranches ? s.branch_name : null,
+    ].filter(Boolean).join(' · ')
+  }
+  /** The date filter's text — the bound session's own dates when one's
+   *  picked (the hook hands them down as `rangeText`); otherwise the picked
+   *  period itself. */
+  const range = rangeText ?? (fromD === toD ? formatDate(fromD) : `${formatDate(fromD)} — ${formatDate(toD)}`)
   const Icon = item?.icon
   return (
     <div data-report-toolbar>
@@ -430,15 +535,6 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
               </button>
             ))}
           </div>
-          {mode === 'day' && (
-            <label className="flex w-full items-center gap-1.5 sm:w-auto">
-              <span className={lbl}>Date</span>
-              <input
-                type="date" value={day} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyDay(e.target.value || day)}
-                className={`${field} sm:w-40`}
-              />
-            </label>
-          )}
           {mode === 'period' && (
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
@@ -500,9 +596,9 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
 }
 
 /** Dark banner at the top of a report sheet — title, subtitle, optional right block. */
-export function SheetHead({ icon: Icon, title, sub, right }: { icon: LucideIcon; title: ReactNode; sub: ReactNode; right?: ReactNode }) {
+export function SheetHead({ icon: Icon, title, sub, right, className = '' }: { icon: LucideIcon; title: ReactNode; sub: ReactNode; right?: ReactNode; className?: string }) {
   return (
-    <div data-sheet-head className="flex flex-wrap items-center justify-between gap-3 bg-slate-800 px-4 py-3.5 text-white sm:px-5 dark:bg-slate-900">
+    <div data-sheet-head className={`flex flex-wrap items-center justify-between gap-3 bg-slate-800 px-4 py-3.5 text-white sm:px-5 dark:bg-slate-900 ${className}`}>
       <div className="flex min-w-0 items-center gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-white/10">
           <Icon className="size-5" />
@@ -519,15 +615,26 @@ export function SheetHead({ icon: Icon, title, sub, right }: { icon: LucideIcon;
 
 /** The card frame a report sheet lives inside. */
 export function SheetFrame({ t, children, className = '' }: { t: WorkspaceTheme; children: ReactNode; className?: string }) {
-  return <section data-report-sheet className={`overflow-hidden ${t.radius} ${t.card} ${className}`}>{children}</section>
+  /* overflow-clip (unlike hidden) doesn't become a scroll container, so a
+   *  sticky SheetHead can float while the page scrolls. */
+  return <section data-report-sheet className={`overflow-clip ${t.radius} ${t.card} ${className}`}>{children}</section>
 }
 
 /** Horizontal scroll box for report tables. A wide table's own scrollbar sits
  *  at the bottom of the table — below the fold on a tall report — so while the
  *  table is on screen but its scrollbar isn't, a synced scrollbar is pinned to
- *  the bottom of the viewport (above the mobile nav). */
-export function TableScroll({ children, className = '' }: { children: ReactNode; className?: string }) {
+ *  the bottom of the viewport (above the mobile nav).
+ *
+ *  `floatHead` turns the box itself into a sticky element pinned under the
+ *  sheet's banner, inside a wrapper sized to the table's unscrolled height —
+ *  so a page scroll holds the whole box in place while the rows scroll
+ *  natively inside it, the header cells pin at the box's top edge, and the
+ *  box releases exactly when the last row is reached. Every float is
+ *  position:sticky, so scrolling stays smooth — no JS translation
+ *  chasing the compositor a frame behind. */
+export function TableScroll({ children, className = '', floatHead = false }: { children: ReactNode; className?: string; floatHead?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
+  const wrap = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const wasFloat = useRef(false)
@@ -539,6 +646,22 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
     const update = () => {
       const r = el.getBoundingClientRect()
       const left = Math.max(0, r.left)
+      /** Pin line = app header + sheet banner heights, measured from layout
+       *  (offsetHeight ignores their own sticky offsets, so it never drifts).
+       *  The box fills the rest of the viewport (minus the mobile nav bar).
+       *  The wrapper gives the pin only the table's UNSCROLLED slack —
+       *  scrollHeight minus what the box has already scrolled — so the box
+       *  releases the moment inside + page scroll together reach the last
+       *  row. Sizing it to the full height made the page scroll the whole
+       *  table a second time behind a frozen box. */
+      if (floatHead && wrap.current) {
+        const head = el.closest('[data-report-sheet]')?.querySelector('[data-sheet-head]') as HTMLElement | null
+        const topPx = (document.querySelector('header')?.offsetHeight ?? 0) + (head?.offsetHeight ?? 0)
+        const space = window.innerHeight - topPx - (window.innerWidth < 768 ? 72 : 0)
+        el.style.top = `${topPx}px`
+        el.style.height = `${Math.min(space, el.scrollHeight)}px`
+        wrap.current.style.height = `${el.scrollHeight - el.scrollTop}px`
+      }
       const show = el.scrollWidth > el.clientWidth + 1 && r.top < window.innerHeight && r.bottom > window.innerHeight + 4
       setFloat(show)
       if (track.current) track.current.style.width = `${el.scrollWidth}px`
@@ -563,17 +686,21 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
       window.removeEventListener('scroll', update, true)
       window.removeEventListener('resize', update)
     }
-  }, [])
+  }, [floatHead])
+
+  const scrollBox = (
+    <div
+      ref={box}
+      className={`${floatHead ? 'sticky overflow-y-auto' : ''} overflow-x-auto ${className}`}
+      onScroll={(e) => { if (bar.current) bar.current.scrollLeft = e.currentTarget.scrollLeft }}
+    >
+      {children}
+    </div>
+  )
 
   return (
     <>
-      <div
-        ref={box}
-        className={`overflow-x-auto ${className}`}
-        onScroll={(e) => { if (bar.current) bar.current.scrollLeft = e.currentTarget.scrollLeft }}
-      >
-        {children}
-      </div>
+      {floatHead ? <div ref={wrap} className="sheet-wrap">{scrollBox}</div> : scrollBox}
       {/* Portal — themed cards use backdrop-blur and the page wrapper animates
        *  a transform, both of which would trap `position: fixed` inside the
        *  card and clip it via overflow-hidden. Mounting on <body> keeps the
@@ -596,8 +723,8 @@ export function TableScroll({ children, className = '' }: { children: ReactNode;
 /** A report table keeps its dense list format on every screen size — on
  *  phones it scrolls sideways inside TableScroll, whose synced scrollbar pins
  *  to the bottom of the viewport while the table is on screen. */
-export function ListTable({ children }: { children: ReactElement }) {
-  return <TableScroll>{children}</TableScroll>
+export function ListTable({ children, className = '', floatHead = false }: { children: ReactElement; className?: string; floatHead?: boolean }) {
+  return <TableScroll className={className} floatHead={floatHead}>{children}</TableScroll>
 }
 
 /** A corrected payment field → its label and display format. `changes` stores

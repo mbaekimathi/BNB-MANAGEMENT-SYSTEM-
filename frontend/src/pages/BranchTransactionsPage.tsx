@@ -36,7 +36,7 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
  *  overlapping it, or one with something recorded inside it (a registration,
  *  a payment, a package sale, a voucher). Rows open for editing. */
 export default function BranchTransactionsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
-  const { fromD, toD, setFromD, setToD, from, to } = useRange()
+  const { fromD, toD, setFromD, setToD, from, to } = useRange(null, null, me.id)
   const bookings = useApi(
     () => bnb.bookings({ activity_from: from.toISOString(), activity_to: to.toISOString(), limit: 500 }),
     [fromD, toD],

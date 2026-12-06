@@ -8,6 +8,9 @@ export interface ReportDocMeta {
   fromD: string
   toD: string
   me?: Employee
+  /** Session/shift chip text — appended to the period line so an overnight
+   *  till's report reads as its "5–6" span, not just the picked day. */
+  session?: string
   /** Wide ledgers print sideways so their columns fit the page. */
   landscape?: boolean
 }
@@ -103,7 +106,7 @@ export async function printReport(doc: ReportDocMeta) {
       </div>
       <div class="rp-meta">
         <p class="rp-title">${escHtml(doc.title)}</p>
-        <p class="rp-sub">${escHtml(doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`)}</p>
+        <p class="rp-sub">${escHtml((doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`) + (doc.session ? ` · ${doc.session}` : ''))}</p>
         <p class="rp-sub">Generated ${escHtml(generated)}${prepared ? ` · ${escHtml(prepared)}` : ''}</p>
       </div>
     </header>
@@ -189,7 +192,7 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
   const c = await companyOf(doc.me)
   const generated = stamp()
   const prepared = doc.me ? `Prepared by ${doc.me.full_name} — ${doc.me.role_label}` : ''
-  const period = doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`
+  const period = (doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`) + (doc.session ? ` · ${doc.session}` : '')
   const logo = c.photo ? await loadImage(c.photo) : null
   const lastY = () => (pdf as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 0
   let y = 90

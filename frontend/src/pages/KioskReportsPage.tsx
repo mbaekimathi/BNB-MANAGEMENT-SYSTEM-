@@ -26,7 +26,7 @@ const METHOD_META: Record<KioskMethod, { label: string; icon: LucideIcon; hue: H
 
 export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
   const [tab, setTab] = useState<KioskTab>('cash')
-  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange()
+  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange(null, null, me.id)
   // Receipts and movements are period-bounded server-side — the page filters
   // the returned rows by the same window.
   const fromISO = from.toISOString()
@@ -261,7 +261,7 @@ function CashFlowTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
                 ))}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                   <td className="px-2 py-2.5" colSpan={5}>Total — {receipts.length} {receipts.length === 1 ? 'receipt' : 'receipts'}</td>
                   <td className="px-2 py-2.5 text-right">{formatMoney(total)}</td>
                 </tr>
@@ -352,7 +352,7 @@ function StockFlowTab({ t, stock, moves }: {
                 ))}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                   <td className="px-2 py-2.5" colSpan={7}>Total — {stock.rows.length} {stock.rows.length === 1 ? 'item' : 'items'} · {stock.units} units on hand</td>
                   <td className="px-2 py-2.5 text-right">{formatMoney(stock.value)}</td>
                 </tr>
@@ -471,7 +471,7 @@ function AnalyticsTab({ t, analytics, receipts }: {
                 })}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                   <td className="px-2 py-2.5" colSpan={2}>Total</td>
                   <td className="px-2 py-2.5 text-right">{analytics.units}</td>
                   <td className="px-2 py-2.5 text-right">—</td>

@@ -85,7 +85,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
@@ -198,7 +198,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
@@ -225,7 +225,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
             <SheetHead
               icon={Wallet}
               title="Advances report"
-              sub={`${scope ? `${scope} · ` : ''}${formatDate(fromD)} — ${formatDate(toD)} · advance payments, money held and balances still due`}
+              sub={`${scope ? `${scope} · ` : ''}${rangeText} · advance payments, money held and balances still due`}
               right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
             />
             <>
@@ -254,7 +254,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                       ))}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                      <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                         <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total</td>
                         <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{report.rows.length}</td>
                         <td className={`px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(report.collected - report.refunded)}</td>
@@ -353,7 +353,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                         ))}
                       </tbody>
                       <tfoot>
-                        <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                        <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                           <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {g.rows.length} {g.rows.length === 1 ? 'client' : 'clients'}</td>
                           <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{sum(g.rows.map((c) => c.stays))}</td>
                           <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2} />
@@ -415,7 +415,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                             ))}
                           </tbody>
                           <tfoot>
-                            <tr className="bg-slate-800 text-xs font-bold text-white dark:bg-slate-900">
+                            <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
                               <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2}>Total — {g.rows.length} {g.rows.length === 1 ? 'client' : 'clients'}</td>
                               <td className={`border-r ${GRID} px-2 py-2.5 text-right`}>{sum(g.rows.map((c) => c.stays))}</td>
                               <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={2} />
