@@ -2912,6 +2912,14 @@ class TillViewSet(
         with transaction.atomic():
             serializer.save(branch=branch, opened_by=request.user)
             self._clock_in(request.user)
+            # Commission that matured while the drawer was shut stayed payable
+            # but unpaid — opening the till pays out whatever each live stay's
+            # voucher still owes.
+            for referral in Referral.objects.filter(
+                branch=branch, auto_payout=True,
+                booking__status=Booking.Status.OCCUPIED,
+            ):
+                referral.auto_settle(created_by=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"])

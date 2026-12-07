@@ -378,6 +378,29 @@ class ReferralPayoutTests(APITestCase):
             paid_so_far + Decimal("1000.00"),
         )
 
+    def test_till_open_sweeps_owed_commission(self):
+        """Commission matured while the drawer was shut has no till to pay out
+        of — opening one settles every live stay's outstanding voucher."""
+        b = self.book(referrer_payout_status="not_paid")
+        ref = Referral.objects.get(booking=b)
+        # Money filed into a named session lands even with the drawer shut —
+        # the voucher matures on it but auto-pay finds no open till.
+        past = TillSession.objects.get(branch=self.branch)
+        TillSession.objects.filter(pk=past.pk).update(closed_at=timezone.now())
+        r = self.pay(b, amount="10000", method="mpesa", till=past.pk)
+        self.assertEqual(r.status_code, 200, r.content)
+        ref.refresh_from_db()
+        self.assertEqual(ref.outstanding_commission, Decimal("1000.00"))
+
+        r = self.client.post("/api/bnb/tills/open/", {
+            "opening_float": "0", "opening_mpesa": "0", "opening_card": "0",
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        expense = Expense.objects.get(referral=ref)
+        self.assertEqual(expense.amount, Decimal("1000.00"))
+        ref.refresh_from_db()
+        self.assertEqual(ref.outstanding_commission, Decimal("0.00"))
+
     def test_redeemed_credit_matures_the_voucher(self):
         """House credit settling the room bill charges the commission like
         any other payment while the client is in house."""

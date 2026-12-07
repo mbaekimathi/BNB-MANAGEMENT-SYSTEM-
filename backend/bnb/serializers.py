@@ -118,7 +118,7 @@ def _iso(dt):
 
 def _dec(value):
     """DRF's DecimalField(decimal_places=2) output — a quantized plain string."""
-    return None if value is None else format(value.quantize(Decimal("0.01")), "f")
+    return None if value is None else format(Decimal(str(value)).quantize(Decimal("0.01")), "f")
 
 
 def _withdrawal_as_cash(branch):
