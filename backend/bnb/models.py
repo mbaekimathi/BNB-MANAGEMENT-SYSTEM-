@@ -1545,6 +1545,22 @@ class TillSession(models.Model):
         when = when or timezone.now()
         return min(max(when, self.opened_at), end - timedelta(microseconds=1))
 
+    def has_activity(self):
+        """Any business inside the session's window — a room booking taken, a
+        payment recorded (voided ones too: the record still exists), a drawing
+        or spend filed under it, or a kiosk sale rung up. Only a session that
+        saw none of this may be deleted."""
+        end = self.closed_at or timezone.now()
+        window = {"created_at__gte": self.opened_at, "created_at__lt": end}
+        return (
+            Booking.objects.filter(branch_id=self.branch_id, **window).exists()
+            or BookingPayment.objects.filter(booking__branch_id=self.branch_id, **window).exists()
+            or KioskReceipt.objects.filter(branch_id=self.branch_id, **window).exists()
+            or self.drawings.exists()
+            or self.expenses.exists()
+            or self.stock_purchases.exists()
+        )
+
 
 class TillDrawing(models.Model):
     """Money taken out of the till mid-session — change float, a payout,

@@ -2598,7 +2598,9 @@ class ExpenseViewSet(_BranchRecordViewSet):
     """Branch expenses — category, name, amount, supplier, payment status."""
 
     serializer_class = ExpenseSerializer
-    queryset = Expense.objects.select_related("branch", "created_by")
+    # `referral__booking__room` feeds `_expense_dict`'s referral_detail block —
+    # the commission rows' client, house and receipt cells.
+    queryset = Expense.objects.select_related("branch", "created_by", "referral__booking__room")
 
 
 class StockPurchaseViewSet(_BranchRecordViewSet):
@@ -2679,6 +2681,7 @@ class KraCodeViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.Ge
 class TillViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
+    mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
     """The counter till — open a session, register drawings, close with the
@@ -2751,16 +2754,25 @@ class TillViewSet(
             group.sort(key=lambda s: s.opened_at)
             first_open = group[0].opened_at
             # All methods load — the advances memo also counts prepaid money
-            # that arrived outside the till channels (bank/other).
+            # that arrived outside the till channels (bank/other). Nulled
+            # payments load too: the totals skip them below, but the record
+            # still marks the session as having seen business.
             pays = sorted(
                 BookingPayment.objects.filter(
                     booking__branch_id=branch_id,
-                    voided_at__isnull=True,
                     created_at__gte=first_open,
-                ).values_list("method", "created_at", "amount", "prepayment", "paid_at", "booking__actual_end"),
+                ).values_list("method", "created_at", "amount", "prepayment", "paid_at", "booking__actual_end", "voided_at"),
                 key=lambda p: p[1],
             )
             times = [p[1] for p in pays]
+            # Room sales in the period — a booking taken inside a session's
+            # window makes it a used session, whatever the booking's status.
+            books = sorted(
+                Booking.objects.filter(
+                    branch_id=branch_id, created_at__gte=first_open,
+                ).values_list("created_at", flat=True)
+            )
+            book_times = books
             # Legacy deposits recorded in the period — the other half of
             # advances collected, like the money-flow report's.
             deps = sorted(
@@ -2800,17 +2812,19 @@ class TillViewSet(
                 wd_cash = _withdrawal_as_cash(group[0].branch)
                 for method, name in self._CHANNELS:
                     # Refunds file as negative payment rows — money handed
-                    # back, not received — so they never count in.
+                    # back, not received — so they never count in. Neither do
+                    # nulled payments.
                     sel = [
                         p for p in window
                         if (p[0] == method or (wd_cash and name == "cash" and p[0] == BookingPayment.Method.WITHDRAWAL))
                         and p[2] >= 0
+                        and p[6] is None
                     ]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
                 dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
                 s._advance_in = (
-                    sum((p[2] for p in window if p[3]), Decimal(0))
+                    sum((p[2] for p in window if p[3] and p[6] is None), Decimal(0))
                     + sum((d[1] for d in dep_slice), Decimal(0))
                 )
                 owed_slice = owed[bisect_left(owed_times, s.opened_at):bisect_left(owed_times, end)]
@@ -2818,11 +2832,19 @@ class TillViewSet(
                 # Credit settled in the window — payments stamped after the
                 # stay's checkout (a completed stay takes no payments).
                 s._credit_paid = sum(
-                    (p[2] for p in window if p[2] >= 0 and p[5] is not None and (p[4] or p[1]) > p[5]),
+                    (p[2] for p in window if p[2] >= 0 and p[6] is None and p[5] is not None and (p[4] or p[1]) > p[5]),
                     Decimal(0),
                 )
                 ks_slice = ksales[bisect_left(ks_times, s.opened_at):bisect_left(ks_times, end)]
                 s._kiosk_in = sum((k[1] for k in ks_slice), Decimal(0))
+                # A session that saw no business at all — no room sale or
+                # payment inside its window (nulled ones still count), no
+                # drawing, spend or kiosk sale — is the only deletable one.
+                book_slice = books[bisect_left(book_times, s.opened_at):bisect_left(book_times, end)]
+                s._deletable = not (
+                    window or book_slice or ks_slice
+                    or s.drawings.all() or s.expenses.all() or s.stock_purchases.all()
+                )
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -2950,6 +2972,21 @@ class TillViewSet(
         session.close_requested_at = None
         session.save(update_fields=["closed_at", "closed_by", "close_requested_by", "close_requested_at"])
         return Response(self.get_serializer(session).data)
+
+    def destroy(self, request, pk=None):
+        """Remove a session that saw no business — no room sale, payment,
+        drawing, spend or kiosk sale inside its window. Only the branch
+        manager can drop a session; the list's `deletable` flag hides the
+        action for sessions with transactions."""
+        session = self.get_object()
+        if not self._is_manager(request.user):
+            raise PermissionDenied("Only the branch manager can delete a till session.")
+        if session.has_activity():
+            raise serializers.ValidationError(
+                {"detail": "This till session has room sales or transactions — it can't be deleted."}
+            )
+        session.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @staticmethod
     def _light(session):

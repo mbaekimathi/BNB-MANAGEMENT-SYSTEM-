@@ -1,12 +1,13 @@
 import { AnimatePresence } from 'framer-motion'
-import { Building2, Calculator, RefreshCw, Search } from 'lucide-react'
-import { useState } from 'react'
+import { Building2, Calculator, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
 import { Button, Empty, ErrorNote, Flash, Loading, Panel, Pill } from '../components/hr/ui'
-import type { Employee } from '../lib/api'
+import { parseApiError, type Employee } from '../lib/api'
 import { bnb, type TillSession } from '../lib/bnb'
 import { useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import { EditTillDialog, HistoryRow } from './accounts/Counter'
+import { Dialog, DialogFooter } from './accounts/Dialog'
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -19,6 +20,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [editing, setEditing] = useState<TillSession | null>(null)
+  const [deleting, setDeleting] = useState<TillSession | null>(null)
   const [flash, setFlash] = useState({ text: '', bad: false })
 
   const sessions = data ?? []
@@ -108,7 +110,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
           ) : (
             <ul className="space-y-2">
               {list.map((s, i) => (
-                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner onEdit={setEditing} />
+                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner onEdit={setEditing} onDelete={setDeleting} />
               ))}
             </ul>
           )}
@@ -128,7 +130,49 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
             }}
           />
         )}
+        {deleting && (
+          <DeleteTillDialog
+            t={t}
+            session={deleting}
+            onClose={() => setDeleting(null)}
+            onDeleted={(msg) => {
+              setDeleting(null)
+              setFlash({ text: msg, bad: false })
+              reload()
+            }}
+          />
+        )}
       </AnimatePresence>
     </div>
+  )
+}
+
+/** Confirm removing an untouched session — the server still refuses when the
+ *  window holds any room sale or transaction. */
+function DeleteTillDialog({ t, session, onClose, onDeleted }: { t: WorkspaceTheme; session: TillSession; onClose: () => void; onDeleted: (msg: string) => void }) {
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setMessage('')
+    try {
+      await bnb.deleteTill(session.id)
+      onDeleted(`Till session of ${fmtDT(session.opened_at)} deleted.`)
+    } catch (err) {
+      setMessage(parseApiError(err).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog t={t} title="Delete till session" text={`Opened ${fmtDT(session.opened_at)}${session.opened_by_name ? ` by ${session.opened_by_name}` : ''}`} icon={Trash2} onClose={onClose} onSubmit={submit}
+      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Delete till" />}>
+      <p className={`px-5 py-5 text-sm ${t.muted}`}>
+        This removes the session and its report from the history. Only a till that saw no room sales and no transactions can be deleted — this can't be undone.
+      </p>
+    </Dialog>
   )
 }

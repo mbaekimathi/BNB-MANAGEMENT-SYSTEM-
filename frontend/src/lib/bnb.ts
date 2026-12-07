@@ -1456,6 +1456,16 @@ export interface Expense {
   method_label: string | null
   /** The referral a commission payout settles — null on ordinary expenses. */
   referral: number | null
+  /** The voucher behind a commission payout — the referred client, the house
+   *  they stayed in and the receipt (voucher) code. Null on ordinary expenses. */
+  referral_detail: {
+    voucher_code: string
+    booking: number
+    guest_name: string
+    guest_phone: string
+    room: number | null
+    room_name: string | null
+  } | null
   supplier_name: string
   supplier_phone: string
   payment_status: PayStatus
@@ -1612,6 +1622,9 @@ export interface TillSession {
   over_short: string | null
   over_short_mpesa: string | null
   over_short_card: string | null
+  /** The session saw no room sales or transactions in its window — the
+   *  manager may delete it. Hidden otherwise. */
+  deletable: boolean
 }
 
 /** The live session's light status — what the desk gate polls (`null` = no
@@ -2160,6 +2173,8 @@ export const bnb = {
   /** Correct a session's input figures — opening balances/note for the
    *  holder, closing counts too for the branch manager. */
   editTill: (id: number, data: TillEdit) => signalTill(api.patch<TillSession>(`/bnb/tills/${id}/`, data).then((r) => r.data)),
+  /** Delete a session that saw no room sales or transactions — manager only. */
+  deleteTill: (id: number) => signalTill(api.delete(`/bnb/tills/${id}/`)),
   /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
   currentTill: share(() => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data)),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */

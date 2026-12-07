@@ -332,6 +332,8 @@ def _ticket_dict(obj):
 
 def _expense_dict(obj):
     """ExpenseSerializer's read shape."""
+    referral = getattr(obj, "referral", None)
+    booking = referral.booking if referral is not None else None
     return {
         "id": obj.pk, "branch": obj.branch_id,
         "branch_name": obj.branch.name if obj.branch_id else None,
@@ -340,6 +342,16 @@ def _expense_dict(obj):
         "name": obj.name, "amount": _dec(obj.amount),
         "method": obj.method, "method_label": obj.get_method_display(),
         "referral": obj.referral_id,
+        # The voucher a commission payout settles — client, house and receipt
+        # the reports break out into their own columns.
+        "referral_detail": {
+            "voucher_code": referral.voucher_code,
+            "booking": referral.booking_id,
+            "guest_name": booking.guest_name,
+            "guest_phone": booking.guest_phone,
+            "room": booking.room_id,
+            "room_name": booking.room.name if booking.room_id else None,
+        } if referral is not None else None,
         "supplier_name": obj.supplier_name, "supplier_phone": obj.supplier_phone,
         "payment_status": obj.payment_status,
         "payment_status_label": obj.get_payment_status_display(),
@@ -2597,6 +2609,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
     over_short = serializers.SerializerMethodField()
     over_short_mpesa = serializers.SerializerMethodField()
     over_short_card = serializers.SerializerMethodField()
+    deletable = serializers.SerializerMethodField()
 
     class Meta:
         model = TillSession
@@ -2610,7 +2623,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
             "advance_in", "credit_due", "credit_paid", "kiosk_in",
             "expected", "expected_mpesa", "expected_card",
-            "over_short", "over_short_mpesa", "over_short_card",
+            "over_short", "over_short_mpesa", "over_short_card", "deletable",
         ]
         read_only_fields = ["id", "opened_at", "closed_at"]
 
@@ -2636,6 +2649,13 @@ class TillSessionSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj):
         return "closed" if obj.closed_at else "open"
+
+    def get_deletable(self, obj):
+        """Whether the session saw no business and may be removed. The list's
+        bucketing pass sets `_deletable` in bulk; anywhere else it's checked
+        on the spot."""
+        cached = getattr(obj, "_deletable", None)
+        return cached if cached is not None else not obj.has_activity()
 
     def get_drawings_total(self, obj):
         return str(sum((d.amount for d in obj.drawings.all()), Decimal(0)))
@@ -2909,6 +2929,7 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "over_short": self.get_over_short(obj),
             "over_short_mpesa": self.get_over_short_mpesa(obj),
             "over_short_card": self.get_over_short_card(obj),
+            "deletable": self.get_deletable(obj),
         }
 
     def validate_opening_float(self, value):
