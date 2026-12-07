@@ -79,10 +79,12 @@ const PX_PER_MM = 96 / 25.4
 
 /** Receipts print on an 80 mm roll. CSS can't express "page as tall as the
  *  content" — `size: 80mm auto` is invalid and browsers silently drop it —
- *  so the receipt's rendered height is measured off-screen and written into
- *  a real @page rule. The roll then feeds exactly the receipt's length and
- *  the auto-cutter fires once, ~3 mm under the last line. The injected tag
- *  is removed after printing so reports keep their normal paper size. */
+ *  so each slip's rendered height is measured off-screen and written into a
+ *  real @page rule. A batched run pages one slip a sheet at the tallest
+ *  slip's length — every receipt keeps its standard size however many are
+ *  in the run, and the auto-cutter fires per slip, ~3 mm under the last
+ *  line. The injected tag is removed after printing so reports keep their
+ *  normal paper size. */
 const fitPage = async (host: HTMLElement) => {
   await Promise.all(
     Array.from(host.querySelectorAll('img')).map((img) =>
@@ -90,10 +92,11 @@ const fitPage = async (host: HTMLElement) => {
     ),
   )
   await document.fonts?.ready
-  const doc = host.firstElementChild as HTMLElement | null
-  if (!doc) return null
+  const docs = host.querySelectorAll<HTMLElement>('.rc-doc')
+  const targets: HTMLElement[] = docs.length ? Array.from(docs) : host.firstElementChild ? [host.firstElementChild as HTMLElement] : []
+  if (!targets.length) return null
   host.style.cssText = 'display:block; position:fixed; top:0; left:0; width:80mm; visibility:hidden'
-  const mm = doc.getBoundingClientRect().height / PX_PER_MM + 3
+  const mm = Math.max(...targets.map((d) => d.getBoundingClientRect().height)) / PX_PER_MM + 3
   host.style.cssText = ''
   const tag = document.createElement('style')
   tag.textContent = `@media print { body { margin: 0 } } @page { size: 80mm ${mm.toFixed(1)}mm; margin: 0 }`
@@ -240,8 +243,9 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
 
 /** A payment slip's markup — the transaction in a band of its own, then the
  *  booking's money position after it. `reprint` marks the copy as a reprint
- *  so duplicates read differently from the desk's first print. */
-const paymentSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: string, reprint: boolean) => {
+ *  so duplicates read differently from the desk's first print; a batched run
+ *  numbers each slip (`n` of `of`) so the count is printed on the paper. */
+const paymentSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: string, reprint: boolean, n = 0, of = 0) => {
   const rooms = roomsOf(b)
   return `
     <div class="rc-doc">
@@ -249,7 +253,7 @@ const paymentSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: strin
       ${dash}
       ${docTitle('Payment receipt', [
         refOf(b),
-        `${reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}`,
+        `${reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}${of > 1 ? ` · slip ${n} of ${of}` : ''}`,
       ])}
       <p class="rc-ref">${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)}` : refOf(b)}</p>
       ${dash}
@@ -280,12 +284,12 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
   await printDoc()
 }
 
-/** Print several payment receipts in one job — the picked slips follow each
- *  other on the same roll feed, split by a tear-off rule. */
+/** Print several payment receipts in one job — each slip claims a page of
+ *  its own at standard size, numbered so the run is easy to count off. */
 export async function printPaymentReceipts(list: { b: Booking; p: ReceiptPayment }[], opts: { reprint?: boolean } = {}) {
   if (!list.length) return
   const c = await companyOf()
   const generated = stamp()
-  printHost().innerHTML = `<div>${list.map(({ b, p }) => paymentSlip(b, p, c, generated, !!opts.reprint)).join('<div class="rc-cut"></div>')}</div>`
+  printHost().innerHTML = list.map(({ b, p }, i) => paymentSlip(b, p, c, generated, !!opts.reprint, i + 1, list.length)).join('')
   await printDoc()
 }
