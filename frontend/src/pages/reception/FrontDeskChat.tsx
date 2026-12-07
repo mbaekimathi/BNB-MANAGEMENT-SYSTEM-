@@ -5,7 +5,7 @@ import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
 import {
   bnb, CHECKIN_METHODS, clientKeyOf, enabledMethods, GUEST_ID_TYPES, PAYMENT_METHODS, useBranchProfile, type Booking, type BookingRegister,
-  type ClientCredit, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room, type TillSession,
+  type ClientCredit, type ExtraPackage, type GuestIdType, type PaymentMethod, type Room, type TillStatus,
 } from '../../lib/bnb'
 import { phoneComplete, tail9ish } from './wa-util'
 import { formatMoney } from '../../lib/hr'
@@ -111,12 +111,12 @@ const localDT = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6000
  * receptionist through the whole client-registration procedure: mode, guest
  * details, dates, room allocation, payment and confirmation.
  */
-export default function FrontDeskChat({ me, rooms, bookings, packages, tills, presetRoom, startMode, onBack, onSaved }: {
+export default function FrontDeskChat({ me, rooms, bookings, packages, open, presetRoom, startMode, onBack, onSaved }: {
   me: Employee
   rooms: Room[]
   bookings: Booking[]
   packages: ExtraPackage[]
-  tills: TillSession[]
+  open: TillStatus | null
   presetRoom?: Room | null
   startMode?: RegisterMode
   onBack?: () => void
@@ -133,7 +133,6 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, tills, pr
   const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
   const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
 
-  const open = tills.find((s) => s.status === 'open')
   const foreign = !!open && open.opened_by !== me.id
 
   const [msgs, setMsgs] = useState<Msg[]>([])

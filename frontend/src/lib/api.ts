@@ -115,7 +115,12 @@ async function refreshAccess(): Promise<string | null> {
 }
 
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    /** Any successful write invalidates every cached GET — the caller's own
+     *  changes always reflect on the next read, whatever the entry's TTL. */
+    if (res.config.method && res.config.method !== 'get') invalidateGetCache()
+    return res
+  },
   async (error: AxiosError) => {
     const original = error.config as (typeof error.config & { _retry?: boolean }) | undefined
     if (error.response?.status === 401 && original && !original.url?.includes('/auth/login')) {
@@ -138,21 +143,48 @@ api.interceptors.response.use(
 
 export type FieldErrors = Record<string, string>
 
+type SharedEntry = { p: Promise<unknown>; settled: boolean; at: number }
+const sharedCaches = new Set<Map<string, SharedEntry>>()
+
+/** Drops every cached shared GET — ran automatically on any successful write
+ *  through `api`, and by hand where a control must guarantee a fresh pull. */
+export function invalidateGetCache() {
+  for (const m of sharedCaches) m.clear()
+}
+
 /**
  * De-dupes identical in-flight GETs — several widgets on a page often mount the
- * same list at once (e.g. stats + charts both fetch bookings). Once a request
- * settles, the next call goes out fresh, so data never goes stale.
+ * same list at once (e.g. stats + charts both fetch bookings). With `freshMs`
+ * a settled result also answers repeat calls made inside that window — flipping
+ * between report tabs reuses the pull instead of re-hitting the database for
+ * every mount. Correctness: a result never outlives `freshMs` (each endpoint
+ * picks a window under its own change cadence), errors are never cached, and
+ * `invalidateGetCache` drops everything the moment a write lands through `api`.
  */
-export function share<P = void, T = unknown>(load: (params: P) => Promise<T>): (params?: P) => Promise<T> {
-  const inflight = new Map<string, Promise<T>>()
+export function share<P = void, T = unknown>(load: (params: P) => Promise<T>, freshMs = 0): (params?: P) => Promise<T> {
+  const entries = new Map<string, SharedEntry>()
+  sharedCaches.add(entries)
   return (params?: P) => {
     const key = JSON.stringify(params ?? null)
-    let p = inflight.get(key)
-    if (!p) {
-      p = load(params as P).finally(() => inflight.delete(key))
-      inflight.set(key, p)
+    let e = entries.get(key)
+    if (e?.settled && (freshMs <= 0 || Date.now() - e.at > freshMs)) {
+      entries.delete(key)
+      e = undefined
     }
-    return p
+    if (!e) {
+      const p = load(params as P)
+      e = { p, settled: false, at: 0 }
+      p.then(
+        () => {
+          e!.settled = true
+          e!.at = Date.now()
+          if (freshMs <= 0) entries.delete(key)
+        },
+        () => entries.delete(key),
+      )
+      entries.set(key, e)
+    }
+    return e.p as Promise<T>
   }
 }
 

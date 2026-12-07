@@ -1,11 +1,11 @@
-import { ArrowDownToLine, Banknote, BedDouble, CreditCard, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
-import { Fragment, useMemo } from 'react'
+import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Eye, EyeOff, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
+import { Fragment, useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, checkoutRelease, clientKey, methodOn, type PaymentMethod } from '../../lib/bnb'
+import { bnb, checkoutRelease, clientKey, methodOn, withdrawalAsCash, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, downloadCsv, esc, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -18,7 +18,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -29,7 +29,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const expenses = useApi(() => bnb.expenses({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const purchases = useApi(() => bnb.purchases({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch, redeemed_from: fromISO, redeemed_to: toISO }), [branch, fromISO, toISO])
-  const tills = useApi(() => bnb.tills({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
+  /** Till sessions come with the range hook — no second fetch here. */
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const roomById = useMemo(() => new Map((rooms.data ?? []).map((r) => [r.id, r])), [rooms.data])
@@ -38,6 +38,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const r = room != null ? roomById.get(room) : undefined
     return r ? Number(dayRest ? (r.day_rest_price ?? r.price) : r.price) : undefined
   }
+
+  /** Withdrawals folded into cash — the branch's "count withdrawals as cash"
+   *  switch. Off, the channel keeps its own column below. */
+  const wdCash = withdrawalAsCash(profile)
+  /** The Tax column is a memo — the eye toggle drops it without touching the maths. */
+  const [showTax, setShowTax] = useState(true)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -59,23 +65,30 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const rows = [...stays, ...moneyed].map((b) => {
       const pays = (b.payments ?? []).filter((p) => inRange(fileTime(p)))
       const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => moneyIn(p) && ms.includes(p.method)).map((p) => Number(p.amount)))
-      const cash = by('cash')
+      const cash = by('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : []))
       const mpesa = by('mpesa')
       const visa = by('visa')
       const bank = by('bank')
+      const withdrawal = by('withdrawal')
       const other = by('other')
+      const collected = cash + mpesa + visa + bank + other + (wdCash ? 0 : withdrawal)
+      /** Deposit money filed inside the period — channel-less money in. */
+      const depIn = Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0
       return {
         b,
         cash,
         mpesa,
         visa,
         bank,
+        withdrawal,
         other,
-        collected: cash + mpesa + visa + bank + other,
+        collected,
         /** Advances received in the period — prepayments collected plus the
          *  deposit when the booking was created inside it. */
-        advIn: sum(pays.filter((p) => p.prepayment && !p.voided_at).map((p) => Number(p.amount))) +
-          (Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0),
+        advIn: sum(pays.filter((p) => p.prepayment && !p.voided_at).map((p) => Number(p.amount))) + depIn,
+        /** VAT share of the period's collections — a memo column; the money
+         *  itself already sits inside the channel columns. */
+        tax: taxShare(b, collected + depIn),
         /** Advance utilised — earlier money earned by this period's nights,
          *  not a fresh sale (it counted when it moved). */
         used: advanceUsed(b, from, to, listed),
@@ -105,10 +118,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       mpesa: sum(g.rows.map((r) => r.mpesa)),
       visa: sum(g.rows.map((r) => r.visa)),
       bank: sum(g.rows.map((r) => r.bank)),
+      withdrawal: sum(g.rows.map((r) => r.withdrawal)),
       other: sum(g.rows.map((r) => r.other)),
       advIn: sum(g.rows.map((r) => r.advIn)),
       used: sum(g.rows.map((r) => r.used)),
       advance: sum(g.rows.map((r) => r.advance)),
+      tax: sum(g.rows.map((r) => r.tax)),
       receipts: g.rows.map((r) => r.receipts).filter(Boolean).join(', '),
       cancelled: g.rows.some((r) => r.b.status === 'cancelled'),
     }))
@@ -136,7 +151,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     /** Referral gift vouchers redeemed inside the period — the "commissions" column. */
     const gifts = (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at))
     const giftTotal = sum(gifts.map((r) => Number(r.commission)))
-    const byMethod = (m: PaymentMethod) => sum(payments.filter(({ p }) => p.method === m).map(({ p }) => Number(p.amount)))
+    const byMethod = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     return {
       stays,
       rows,
@@ -144,8 +159,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       payments,
       /** Cash refunds handed back in the period — a positive figure, counted
        *  in the money-out ledger. The till itself never sees refunds. */
-      refundCash: sum(refunds.filter((p) => p.method === 'cash').map((p) => -Number(p.amount))),
-      cashIn: byMethod('cash'),
+      refundCash: sum(refunds.filter((p) => p.method === 'cash' || (wdCash && p.method === 'withdrawal')).map((p) => -Number(p.amount))),
+      cashIn: byMethod('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : [])),
+      withdrawalIn: byMethod('withdrawal'),
       mpesaIn: byMethod('mpesa'),
       visaIn: byMethod('visa'),
       bankIn: byMethod('bank'),
@@ -172,7 +188,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       giftTotal,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, expenses.data, purchases.data, referrals.data, tills.data, fromD, toD])
+  }, [bookings.data, expenses.data, purchases.data, referrals.data, tills.data, fromD, toD, wdCash])
 
   /** Paid out of the drawer — the form's "PCV (total amount paid for)",
    *  plus cash refunds handed back. */
@@ -185,22 +201,28 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
   const totVisa = report.rows.reduce((s, r) => s + r.visa, 0)
   const totBank = report.rows.reduce((s, r) => s + r.bank, 0)
+  const totWd = report.rows.reduce((s, r) => s + r.withdrawal, 0)
   /** Channel columns — only the payment methods activated in branch settings
    *  get a column; 'other'-method money lands inside Collected, the same rule
-   *  the room report's Total column follows. */
+   *  the room report's Total column follows. Withdrawal keeps its own column
+   *  unless the branch folds it into cash — where `cash`/`cashIn` already
+   *  include it. */
   const chans = ([
     { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash, icon: Banknote, in: report.cashIn, hint: '' },
     { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa, icon: Smartphone, in: report.mpesaIn, hint: `till ${formatMoney(mpesaNow)}` },
     { key: 'visa' as const, label: 'Visa', hue: CH_HUE.visa, icon: CreditCard, in: report.visaIn, hint: `card ${formatMoney(cardNow)}` },
     { key: 'bank' as const, label: 'Bank', hue: CH_HUE.bank, icon: Landmark, in: report.bankIn, hint: '' },
-  ]).filter((c) => methodOn(profile, c.key))
-  const totCh = { cash: totCash, mpesa: totMpesa, visa: totVisa, bank: totBank }
+    { key: 'withdrawal' as const, label: 'Withdrawal', hue: CH_HUE.withdrawal, icon: HandCoins, in: report.withdrawalIn, hint: '' },
+  ]).filter((c) => c.key === 'withdrawal' ? methodOn(profile, 'withdrawal') && !wdCash : methodOn(profile, c.key) || (c.key === 'cash' && wdCash))
+  const totCh = { cash: totCash, mpesa: totMpesa, visa: totVisa, bank: totBank, withdrawal: totWd }
   const totAdvIn = sum(report.rows.map((r) => r.advIn))
   const totAdvance = sum(report.rows.map((r) => r.advance))
   /** A row's collected total counts the channels on show plus 'other' — all
    *  the money the till counted. */
   const rowCollected = (r: (typeof report.roomRows)[number]) => sum([...chans.map((c) => r[c.key]), r.other])
   const totCollected = sum(report.roomRows.map(rowCollected))
+  /** Total VAT share across the ledger — memo only, sits outside the totals. */
+  const totTax = sum(report.roomRows.map((g) => g.tax))
   const totUsed = sum(report.rows.map((r) => r.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
@@ -213,20 +235,20 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     lines.push(`Branch report,${esc(fromD)} to ${esc(toD)}`)
     lines.push('')
     lines.push('ROOM LEDGER')
-    lines.push(['No', 'Room', 'Room type', 'Branch', 'Stays', 'Nights', 'Rate', ...chans.map((c) => c.label), 'Advance in', 'Advance used', 'Advance held', 'Collected', 'Receipt#', 'Commission voucher', 'Credit vouchers'].map(esc).join(','))
+    lines.push(['No', 'Room', 'Room type', 'Branch', 'Stays', 'Nights', 'Rate', ...chans.map((c) => c.label), 'Advance in', 'Advance used', 'Advance held', 'Collected', 'Tax', 'Receipt#', 'Commission voucher', 'Credit vouchers'].map(esc).join(','))
     report.roomRows.forEach((g, i) => {
       const room = g.room != null ? roomById.get(g.room) : undefined
       lines.push([
         i + 1, g.name, room?.type_label ?? '', g.branch ?? '', g.stays, g.nights,
         room ? Number(room.price).toFixed(2) : g.rates.map((n) => n.toFixed(2)).join(' '),
         ...chans.map((c) => g[c.key].toFixed(2)),
-        g.advIn.toFixed(2), g.used.toFixed(2), g.advance.toFixed(2), rowCollected(g).toFixed(2), g.receipts,
+        g.advIn.toFixed(2), g.used.toFixed(2), g.advance.toFixed(2), rowCollected(g).toFixed(2), g.tax.toFixed(2), g.receipts,
         g.rows.map((r) => (r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '')).filter(Boolean).join(' '),
         g.rows.flatMap((r) => (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`)).join(' '),
       ].map(esc).join(','))
     })
-    if (report.shopTotal) lines.push(['', 'Mini shop', '', '', `${report.shop.length} sales`, '', '', ...chans.map(() => ''), '', '', '', `billed ${report.shopTotal.toFixed(2)}`, '', '', ''].map(esc).join(','))
-    lines.push(['Total', `${report.roomRows.length} rooms`, '', '', report.rows.length, '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totAdvIn.toFixed(2), totUsed.toFixed(2), totAdvance.toFixed(2), totCollected.toFixed(2), '', '', ''].map(esc).join(','))
+    if (report.shopTotal) lines.push(['', 'Mini shop', '', '', `${report.shop.length} sales`, '', '', ...chans.map(() => ''), '', '', '', `billed ${report.shopTotal.toFixed(2)}`, '', '', '', ''].map(esc).join(','))
+    lines.push(['Total', `${report.roomRows.length} rooms`, '', '', report.rows.length, '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totAdvIn.toFixed(2), totUsed.toFixed(2), totAdvance.toFixed(2), totCollected.toFixed(2), totTax.toFixed(2), '', '', ''].map(esc).join(','))
     lines.push('')
     if (methodOn(profile, 'mpesa')) {
       lines.push('M-PESA SUMMARY')
@@ -257,6 +279,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       lines.push(`Card balance (end of shift),${cardNow.toFixed(2)}`)
       lines.push('')
     }
+    if (methodOn(profile, 'withdrawal') && !wdCash) {
+      lines.push('WITHDRAWAL SUMMARY')
+      lines.push(`Total withdrawals collected,${report.withdrawalIn.toFixed(2)}`)
+      lines.push('')
+    }
     lines.push('EXPENSES')
     lines.push('Date,Category,Expense,Supplier,Phone,Amount,Status')
     for (const e of report.exp)
@@ -272,7 +299,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); corrections.reload(); tills.reload() }} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>
@@ -294,7 +321,19 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               icon={Banknote}
               title="Reception cash summary"
               sub={`${scope ? `${scope} · ` : ''}${rangeText}`}
-              right={<span className="text-[11px] text-white/70">Date: <span className="font-semibold text-white">{formatDate(toD)}</span></span>}
+              right={
+                <span className="flex items-center gap-2 text-[11px] text-white/70">
+                  <button
+                    type="button"
+                    onClick={() => setShowTax((v) => !v)}
+                    title={showTax ? 'Hide the tax column' : 'Show the tax column'}
+                    className="grid size-5 place-items-center rounded hover:bg-white/10 hover:text-white"
+                  >
+                    {showTax ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </button>
+                  Date: <span className="font-semibold text-white">{formatDate(toD)}</span>
+                </span>
+              }
             />
             {!report.rows.length ? (
               <div className="p-5">
@@ -316,6 +355,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
                       <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
+                      {showTax && <th className={`${TH} text-right ${TXT.amber}`} title="VAT share of the period's collections — a memo column, never added into totals">Tax</th>}
                       <th className={`${TH} ${TXT.fuchsia}`}>Voucher</th>
                     </tr>
                   </thead>
@@ -365,6 +405,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             {money(rowCollected(g), 'emerald')}
                             {g.other ? <span className={`block text-[10px] font-normal ${TXT.violet}`}>incl. other {formatMoney(g.other)}</span> : null}
                           </td>
+                          {showTax && <td className={`${TD} text-right`}>{money(g.tax, 'amber')}</td>}
                           <td className={TD}>
                             {g.rows.some((r) => r.b.referral || r.b.vouchers?.length) ? (
                               g.rows.map((r) => (
@@ -391,7 +432,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={7 + chans.length}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={7 + chans.length + (showTax ? 1 : 0)}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -412,6 +453,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(totAdvance)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totCollected)}</td>
+                      {showTax && <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(totTax)}</td>}
                       <td className="px-2 py-2.5"></td>
                     </tr>
                   </tfoot>

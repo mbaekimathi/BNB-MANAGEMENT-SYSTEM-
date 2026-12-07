@@ -1,4 +1,5 @@
-import { AlertTriangle, Download, FileDown, Printer, type LucideIcon } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { AlertTriangle, Check, ChevronDown, Clock, Download, FileDown, Printer, RefreshCw, type LucideIcon } from 'lucide-react'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -9,7 +10,7 @@ import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
 import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
-import { downloadReportPdf, printReport } from './reportDoc'
+import { downloadReportPdf, printReport, type ReportDocMeta } from './reportDoc'
 
 export type Hue = 'amber' | 'emerald' | 'green' | 'sky' | 'violet' | 'rose' | 'fuchsia' | 'teal' | 'indigo' | 'slate'
 
@@ -54,7 +55,7 @@ export const SOFT: Record<Hue, string> = {
 }
 
 /** Channel → colour: cash = amber, M-Pesa = green, Visa = sky, bank = indigo, other = violet. */
-export const CH_HUE = { cash: 'amber', mpesa: 'green', visa: 'sky', bank: 'indigo', other: 'violet' } as const
+export const CH_HUE = { cash: 'amber', mpesa: 'green', visa: 'sky', bank: 'indigo', withdrawal: 'teal', other: 'violet' } as const
 export const GUEST_HUES: Hue[] = ['emerald', 'sky', 'violet', 'fuchsia', 'teal', 'rose']
 export const STAY_TONE: Record<string, Tone> = { reserved: 'amber', occupied: 'green', completed: 'blue', cancelled: 'slate' }
 export const MATURITY_TONE: Record<string, Tone> = { partial: 'amber', matured: 'blue', void: 'red' }
@@ -86,6 +87,13 @@ export const moneyIn = (p: { voided_at: string | null; amount: string | number }
 export const refundLeg = (p: { voided_at: string | null; amount: string | number }) =>
   !p.voided_at && Number(p.amount) < 0
 export const sum = (ns: number[]) => ns.reduce((s, n) => s + n, 0)
+/** The VAT share of a booking's money — `b.tax` is the 16% VAT slice of the
+ *  bill once a tax reference is registered, so the same share of any amount
+ *  the booking settled counts as tax paid (a refund leg's negative amount
+ *  gives the share handed back). A memo figure for reports — it never feeds
+ *  the money-flow maths. */
+export const taxShare = (b: Booking, amount: number) =>
+  Number(b.tax) > 0 && Number(b.bill) > 0 ? (amount * Number(b.tax)) / Number(b.bill) : 0
 
 // `earnedAt` lives in lib/bnb — the bill repriced to a moment in time,
 // shared with the desk pages that project a checkout's released advance.
@@ -110,6 +118,36 @@ export function advanceUsed(
   const earnedIn = earnedAt(b, to, listed) - earnedAt(b, from, listed)
   return Math.max(0, Math.min(earnedIn, heldStart))
 }
+/** The stretch of a stay's bill its credit covers — settled money pays the
+ *  charges in the order they accrue, so the unpaid window opens the moment
+ *  the accrued bill first outruns the settled total and runs to the stay's
+ *  out date (real checkout, else the booked end) capped at the period end.
+ *  `earnedAt` is a stepwise non-decreasing curve, so the crossing point is
+ *  found by bisection; null when the accrued bill inside the window is
+ *  already covered — the caller shows a bare dash or amount then. */
+export function creditWindow(
+  b: Booking,
+  settled: number,
+  to: Date,
+  listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
+): { from: Date; to: Date } | null {
+  const end = Math.min(+new Date(b.actual_end ?? b.end), +to)
+  const first = Math.min(+new Date(b.start), ...(b.packages ?? []).map((p) => +new Date(p.created_at)))
+  if (end <= first || earnedAt(b, new Date(end), listed) <= settled) return null
+  let from = first
+  if (earnedAt(b, new Date(first), listed) <= settled) {
+    let lo = first
+    let hi = end
+    while (hi - lo > 30_000) {
+      const mid = lo + (hi - lo) / 2
+      if (earnedAt(b, new Date(mid), listed) <= settled) lo = mid
+      else hi = mid
+    }
+    from = hi
+  }
+  return from < end ? { from: new Date(from), to: new Date(end) } : null
+}
+
 export const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 export const initials = (name: string | null | undefined) =>
   (name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('')
@@ -206,21 +244,33 @@ const writeRangePick = (employee: number, patch: RangePick) => {
   } catch { /* storage blocked — the page's own state still filters */ }
 }
 
+/** The picked-day state backing `useRange` — hoisted a level so callers whose
+ *  other queries bound by the same days can key off them before the session
+ *  resolution below runs (the sessions fetch feeds `resolveSpan`, which the
+ *  range needs — a plain useRange call can't expose its days early enough). */
+export function useRangeDays(employee?: number) {
+  const [fromD, setFromDState] = useState(() => (employee != null ? readRangePick(employee).fromD : undefined) ?? todayISO())
+  const [toD, setToDState] = useState(() => (employee != null ? readRangePick(employee).toD : undefined) ?? todayISO())
+  const setFromD = (d: string) => { setFromDState(d); if (employee != null) writeRangePick(employee, { fromD: d }) }
+  const setToD = (d: string) => { setToDState(d); if (employee != null) writeRangePick(employee, { toD: d }) }
+  return { fromD, toD, setFromD, setToD }
+}
+
 /** The shared from/to state every report uses. With a branch shift window, a
  *  selected date means that shift session — clock-in through clock-out, rolling
  *  into the next day for overnight shifts — rather than midnight-to-midnight.
  *  `resolveSpan` can pin the picked days to real sessions instead of the
  *  template; its result wins when it resolves. Pass `employee` to persist the
- *  pick — the same range then opens on every report page. */
+ *  pick — the same range then opens on every report page. `days` supplies the
+ *  pick state when the caller hoisted it with `useRangeDays`. */
 export function useRange(
   session?: SessionWindow | null,
   resolveSpan?: ((fromD: string, toD: string) => SessionSpan | null) | null,
   employee?: number,
+  days?: ReturnType<typeof useRangeDays>,
 ) {
-  const [fromD, setFromDState] = useState(() => (employee != null ? readRangePick(employee).fromD : undefined) ?? todayISO())
-  const [toD, setToDState] = useState(() => (employee != null ? readRangePick(employee).toD : undefined) ?? todayISO())
-  const setFromD = (d: string) => { setFromDState(d); if (employee != null) writeRangePick(employee, { fromD: d }) }
-  const setToD = (d: string) => { setToDState(d); if (employee != null) writeRangePick(employee, { toD: d }) }
+  const own = useRangeDays(employee)
+  const { fromD, toD, setFromD, setToD } = days ?? own
   // Memoized so a session still open keeps one "now" bound — a fresh Date every
   // render would change the query params and refetch the report in a loop.
   const live = useMemo(() => resolveSpan?.(fromD, toD) ?? null, [resolveSpan, fromD, toD])
@@ -266,7 +316,18 @@ export function useReportRange(me: Employee, branch?: number) {
     () => (canReadSettings ? bnb.myBranch(branch ? { branch } : {}) : Promise.resolve(null)),
     [canReadSettings, branch],
   )
-  const tills = useApi(() => bnb.tills({ limit: 500, branch }), [branch])
+  /** Days hoisted before the till fetch — the fetch bounds itself to the
+   *  picked window instead of pulling the newest 500 sessions outright, so a
+   *  report only ever pays for the sessions it can actually show. The
+   *  endpoint's overlap rule (opened ≤ to, closed ≥ from or still open)
+   *  returns a superset of the membership filters below: boundary-crossing
+   *  and still-open sessions all survive to be claimed or dropped the same
+   *  way the unbounded list's were. */
+  const days = useRangeDays(me.id)
+  const tills = useApi(
+    () => bnb.tills({ limit: 500, branch, from: `${days.fromD}T00:00:00`, to: `${days.toD}T23:59:59.999` }),
+    [branch, days.fromD, days.toD],
+  )
   const p = profile.data
   const bySession = !!p?.reports_by_session
   const session = bySession ? { start: p!.shift_clock_in, end: p!.shift_clock_out } : null
@@ -297,7 +358,7 @@ export function useReportRange(me: Employee, branch?: number) {
     },
     [bySession, tills.data, me.id],
   )
-  const r = useRange(session, receptionist ? resolveSpan : null, me.id)
+  const r = useRange(session, receptionist ? resolveSpan : null, me.id, days)
   /** Till sessions overlapping the period — the report can filter down to
    *  one. Until the user picks, a receptionist's filter follows their own
    *  session: the latest they held in the period — the still-open till when
@@ -375,7 +436,7 @@ export function useReportRange(me: Employee, branch?: number) {
       : session?.start && session?.end
         ? `Shift ${spanLabel(r.from, r.to)}`
         : ''
-  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, rangeText, profile: p }
+  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, rangeText, profile: p, tillsApi: tills }
 }
 
 type RangeMode = 'period' | 'month' | 'year'
@@ -392,9 +453,122 @@ const monthEnd = (m: string) => {
   return `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`
 }
 
+/** The period's till sessions as a compact chip menu — each row carries the
+ *  session's real open→close window with dates (a live till reads "→ now"
+ *  beside a pulsing dot), so overnight tills never look like they belong to
+ *  a different day. Sessions list newest first. */
+function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const dmy = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short' })
+  const hm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  /** "6 Dec, 09:19 PM → 7 Dec, 12:08 AM" — a running till ends at "now". */
+  const span = (s: TillSession) => {
+    const a = new Date(s.opened_at)
+    const start = `${dmy(a)}, ${hm(a)}`
+    if (!s.closed_at) return `${start} → now`
+    const b = new Date(s.closed_at)
+    return `${start} → ${dmy(b)}, ${hm(b)}`
+  }
+  const sel = filter.sessions.find((s) => s.id === filter.selected) ?? null
+  const manyBranches = new Set(filter.sessions.map((s) => s.branch)).size > 1
+  const list = [...filter.sessions].sort((a, b) => b.opened_at.localeCompare(a.opened_at))
+  const liveDot = <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+  const liveBadge = (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-px text-[9px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+      <span className="size-1 animate-pulse rounded-full bg-emerald-500" /> Live
+    </span>
+  )
+  return (
+    <div ref={ref} className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`flex h-9 w-full items-center gap-1.5 px-2.5 text-sm outline-none transition focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+      >
+        <Clock className={`size-3.5 shrink-0 ${t.muted}`} />
+        <span className="min-w-0 flex-1 truncate text-left">
+          {sel ? sel.opened_by_name ?? 'Till' : 'All sessions'}
+          <span className={`text-[11px] ${t.muted}`}> · {sel ? span(sel) : filter.sessions.length}</span>
+        </span>
+        {sel && !sel.closed_at && liveDot}
+        <ChevronDown className={`size-3.5 shrink-0 opacity-60 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="listbox"
+            aria-label="Till session"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15 }}
+            className={`absolute right-0 top-full z-30 mt-1 w-full min-w-72 max-w-[calc(100vw-3rem)] overflow-hidden shadow-xl ${t.radius} ${t.card}`}
+          >
+            <ul className="max-h-64 overflow-y-auto py-1">
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!sel}
+                  onClick={() => { filter.select(null); setOpen(false) }}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">All sessions</span>
+                    <span className={`block truncate text-[11px] ${t.muted}`}>{filter.sessions.length} till{filter.sessions.length === 1 ? '' : 's'} in this period</span>
+                  </span>
+                  {!sel && <Check className="size-3.5 shrink-0" />}
+                </button>
+              </li>
+              <li aria-hidden className={`mx-3 my-1 border-t ${GRID}`} />
+              {list.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={s.id === filter.selected}
+                    onClick={() => { filter.select(s.id); setOpen(false) }}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-medium">{s.opened_by_name ?? 'Till'}</span>
+                        {!s.closed_at && liveBadge}
+                        {manyBranches && s.branch_name && <span className={`truncate text-[10px] ${t.muted}`}>{s.branch_name}</span>}
+                      </span>
+                      <span className={`block truncate text-[11px] ${t.muted}`}>{span(s)}</span>
+                    </span>
+                    {s.id === filter.selected && <Check className="size-3.5 shrink-0" />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
 /** Report banner + period picker + Print/PDF/CSV — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -420,6 +594,12 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   sessionFilter?: SessionFilter
   /** Wide ledgers download their PDF in landscape so the columns fit. */
   landscape?: boolean
+  /** Intercepts the Print button — receives the resolved doc meta so the
+   *  page can ask extra questions (e.g. what to print) before printing. */
+  onPrint?: (doc: ReportDocMeta) => void
+  /** Re-pulls the report's queries — repeat opens within a freshness window
+   *  can reuse shared results, so this is the guaranteed-live control. */
+  onRefresh?: () => void
 }) {
   const [pdfBusy, setPdfBusy] = useState(false)
   /** The pick left by whichever report was open last — mode and each mode's
@@ -471,25 +651,6 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
   }
   const lbl = `text-[11px] font-medium ${t.muted}`
   const field = `h-9 w-full bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
-  const tm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  const manyBranches = sessionFilter ? new Set(sessionFilter.sessions.map((s) => s.branch)).size > 1 : false
-  /** Session option text — just the cashier's name; the dates live in the
-   *  range label beside the dropdown. The branch tags along only when
-   *  sessions from several branches share the list, and the open time splits
-   *  a cashier who held more than one till in the period. */
-  const nameCounts = new Map<string, number>()
-  for (const s of sessionFilter?.sessions ?? []) {
-    const n = s.opened_by_name ?? 'Till'
-    nameCounts.set(n, (nameCounts.get(n) ?? 0) + 1)
-  }
-  const sessionText = (s: TillSession) => {
-    const name = s.opened_by_name ?? 'Till'
-    return [
-      name,
-      (nameCounts.get(name) ?? 0) > 1 ? tm(s.opened_at) : null,
-      manyBranches ? s.branch_name : null,
-    ].filter(Boolean).join(' · ')
-  }
   /** The date filter's text — the bound session's own dates when one's
    *  picked (the hook hands them down as `rangeText`); otherwise the picked
    *  period itself. */
@@ -511,7 +672,12 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             </div>
           </div>
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={() => void printReport(doc)} disabled={!ready}>
+            {onRefresh && (
+              <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={onRefresh} disabled={!ready} title="Refresh with the latest figures">
+                <RefreshCw className="size-3.5" /> Refresh
+              </Button>
+            )}
+            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={() => (onPrint ? onPrint(doc) : void printReport(doc))} disabled={!ready}>
               <Printer className="size-3.5" /> Print
             </Button>
             <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
@@ -574,19 +740,10 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, ready, titl
             </label>
           )}
           {sessionFilter && sessionFilter.sessions.length > 0 && (
-            <label className="flex w-full items-center gap-1.5 sm:w-auto">
+            <div className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Session</span>
-              <select
-                value={sessionFilter.selected ?? ''}
-                onChange={(e) => sessionFilter.select(e.target.value ? Number(e.target.value) : null)}
-                className={`${field} sm:w-64 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
-              >
-                <option value="">All sessions</option>
-                {sessionFilter.sessions.map((s) => (
-                  <option key={s.id} value={s.id}>{sessionText(s)}</option>
-                ))}
-              </select>
-            </label>
+              <SessionMenu t={t} filter={sessionFilter} />
+            </div>
           )}
           <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}{sessionLabel ? ` · ${sessionLabel}` : ''}</span>
         </div>

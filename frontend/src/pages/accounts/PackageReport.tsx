@@ -20,9 +20,13 @@ export default function PackageReport(props: AccountPageProps) {
 }
 
 function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  /** Stays touched inside the period, bounded server-side — a package sold in
+   *  the window on a stay outside it still lists, past the latest-500 cap. */
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
   const catalogue = useApi(() => bnb.packages({ branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, rangeText } = useReportRange(me, branch)
 
   const report = useMemo(() => {
     const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
@@ -60,7 +64,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       catalogueCount: (catalogue.data ?? []).filter((p) => p.status === 'active').length,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, catalogue.data, fromD, toD])
+  }, [bookings.data, catalogue.data, fromD, toD, fromISO, toISO])
 
   const ready = Boolean(bookings.data && catalogue.data)
   const error = bookings.error || catalogue.error
@@ -83,7 +87,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); catalogue.reload(); tillsApi.reload() }} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>

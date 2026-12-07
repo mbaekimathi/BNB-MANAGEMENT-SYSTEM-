@@ -2,6 +2,7 @@ from bisect import bisect_left
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
+from urllib.parse import unquote
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -20,9 +21,9 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, CreditTransfer, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, CreditTransfer, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, KraCode, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillDrawing, TillSession, Voucher
 from .permissions import BNB_ROLES, CHAIN_VIEW_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff, TillOwnerWriteOnly
-from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, PayBookingSerializer, PaymentEditSerializer, PaymentVoidSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillClockOutSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _lock_rooms, _room_clash
+from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, KraCodeWriteSerializer, PayBookingSerializer, PaymentEditSerializer, PaymentVoidSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillClockOutSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _clear_prefetch, _client_key_of, _correction_dict, _kracode_dict, _lock_rooms, _room_clash, _withdrawal_as_cash
 
 MAX_LIST_LIMIT = 500
 
@@ -1988,6 +1989,27 @@ class BookingViewSet(
         return Response([_correction_dict(c) for c in qs[:500]])
 
 
+def _path_key(key: str) -> str:
+    """`client_key` rides in the URL path — its `:` arrives percent-encoded
+    (`ph%3A254…`), and a host that forwards the request without decoding the
+    path hands the view the encoded text, which matches nothing in the
+    database. Decode level by level — a proxy can even re-encode it, delivering
+    `ph%253A…`. Each form gets an existence check first because a stored key
+    may legitimately carry '%' itself (e.g. inside an ID number)."""
+    for _ in range(4):
+        if (
+            "%" not in key
+            or Booking.objects.filter(client_key=key).exists()
+            or ClientClearRequest.objects.filter(key=key).exists()
+        ):
+            return key
+        decoded = unquote(key)
+        if decoded == key:
+            return key
+        key = decoded
+    return key
+
+
 class ClientPortalView(APIView):
     """One client's profile — the guest fields live on their bookings, so edits
     fan out to every row under the same rollup key. `status` suspends or
@@ -2008,6 +2030,7 @@ class ClientPortalView(APIView):
         return qs.filter(client_key=key)
 
     def patch(self, request, key):
+        key = _path_key(key)
         ser = ClientProfileSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
@@ -2106,6 +2129,7 @@ class ClientClearView(APIView):
     permission_classes = [CanManageBookings]
 
     def post(self, request, key):
+        key = _path_key(key)
         reason = (request.data.get("reason") or "").strip()
         if not reason:
             raise serializers.ValidationError({"reason": "Say why this client's history should be cleared."})
@@ -2144,6 +2168,7 @@ class ClientClearView(APIView):
         """Pull back a pending request — the desk withdraws it before the
         manager decides. The row stays on record as cancelled; a fresh
         request can be filed afterwards."""
+        key = _path_key(key)
         qs = ClientClearRequest.objects.filter(
             key=key, status=ClientClearRequest.Status.PENDING
         )
@@ -2583,6 +2608,74 @@ class StockPurchaseViewSet(_BranchRecordViewSet):
     queryset = StockPurchase.objects.select_related("branch", "created_by")
 
 
+class KraCodeViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
+    """KRA transaction codes — one row per ledger transaction, keyed by
+    (kind, record_id) so a single table covers payments, deposits, expenses,
+    stock buys and till drawings. POST upserts the record's code; a blank
+    `code` clears it. The branch is read off the target record, never
+    trusted from the request."""
+
+    permission_classes = [CanManageAccounts, TillOwnerWriteOnly]
+    http_method_names = ["get", "post", "head", "options"]
+
+    # kind → (model, relation path from the record to its Branch)
+    _RECORD_MODELS = {
+        KraCode.Kind.PAYMENT: (BookingPayment, "booking__branch"),
+        KraCode.Kind.DEPOSIT: (Booking, "branch"),
+        KraCode.Kind.EXPENSE: (Expense, "branch"),
+        KraCode.Kind.STOCK: (StockPurchase, "branch"),
+        KraCode.Kind.DRAWING: (TillDrawing, "session__branch"),
+    }
+
+    def get_queryset(self):
+        user = self.request.user
+        qs = KraCode.objects.select_related("created_by", "updated_by")
+        if user.role in BNB_ROLES:
+            if branch := self.request.query_params.get("branch"):
+                qs = qs.filter(branch_id=branch)
+        else:
+            qs = qs.filter(branch=user.branch)
+        if kind := self.request.query_params.get("kind"):
+            qs = qs.filter(kind=kind)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        # Codes are small — the accounts page merges them client-side over
+        # the period's transactions, so the whole branch set comes back.
+        return Response([_kracode_dict(k) for k in self.get_queryset()[:2000]])
+
+    def create(self, request, *args, **kwargs):
+        ser = KraCodeWriteSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        vd = ser.validated_data
+        model, branch_path = self._RECORD_MODELS[vd["kind"]]
+        record = model.objects.select_related(branch_path).filter(pk=vd["record_id"]).first()
+        if record is None:
+            raise serializers.ValidationError({"record_id": "Transaction not found."})
+        branch = record
+        for hop in branch_path.split("__"):
+            branch = getattr(branch, hop)
+        user = request.user
+        if user.role not in BNB_ROLES and branch != user.branch:
+            raise PermissionDenied("That transaction belongs to another branch.")
+        code = vd["code"].strip()
+        if not code:
+            # Blank clears the code — the row itself goes away.
+            KraCode.objects.filter(kind=vd["kind"], record_id=vd["record_id"]).delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        with transaction.atomic():
+            row, created = KraCode.objects.select_for_update().get_or_create(
+                kind=vd["kind"], record_id=vd["record_id"],
+                defaults={"branch": branch, "code": code, "created_by": user, "updated_by": user},
+            )
+            if not created:
+                row.branch = branch
+                row.code = code
+                row.updated_by = user
+                row.save(update_fields=["branch", "code", "updated_by", "updated_at"])
+        return Response(_kracode_dict(row))
+
+
 class TillViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -2702,10 +2795,17 @@ class TillViewSet(
                 # sorted payments — bisect it instead of scanning every row.
                 end = s.closed_at or now
                 window = pays[bisect_left(times, s.opened_at):bisect_left(times, end)]
+                # A branch counting withdrawals as cash buckets them with it —
+                # the same fold the serializer's `_payments` applies.
+                wd_cash = _withdrawal_as_cash(group[0].branch)
                 for method, name in self._CHANNELS:
                     # Refunds file as negative payment rows — money handed
                     # back, not received — so they never count in.
-                    sel = [p for p in window if p[0] == method and p[2] >= 0]
+                    sel = [
+                        p for p in window
+                        if (p[0] == method or (wd_cash and name == "cash" and p[0] == BookingPayment.Method.WITHDRAWAL))
+                        and p[2] >= 0
+                    ]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
                 dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
@@ -2865,6 +2965,7 @@ class TillViewSet(
                 session.close_requested_by.get_full_name() if session.close_requested_by_id else None
             ),
             "close_requested_at": session.close_requested_at,
+            "closed_at": session.closed_at,
         }
 
     @action(detail=False, methods=["get"])

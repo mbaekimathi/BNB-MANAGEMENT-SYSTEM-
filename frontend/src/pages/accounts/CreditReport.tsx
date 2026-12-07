@@ -76,10 +76,16 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   // Every booking — live debt isn't all `credit` yet: a guest still in their
   // room can owe just as much as one who already left on credit.
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, rangeText } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  /** Period-touched and live stays ride along — a debtor whose stay predates
+   *  the latest-500 cap still lists, and a long-occupied stay can't drop out. */
+  const touched = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
+  const activeStays = useApi(() => bnb.bookings({ active: '1', limit: 500, branch }), [branch])
 
   const report = useMemo(() => {
-    const all = bookings.data ?? []
+    const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
     /** Credit check-outs in the period — a settled debt (back to `completed`)
      *  drops straight off the list. */
     const rows = rowsOf(all.filter((b) => b.status === 'credit'), inRange)
@@ -115,11 +121,11 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       outstanding: sum(clients.map((c) => c.balance)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, fromD, toD])
+  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO])
 
-  const ready = Boolean(bookings.data)
-  const error = bookings.error
-  const loading = bookings.loading && !ready
+  const ready = Boolean(bookings.data && touched.data && activeStays.data)
+  const error = bookings.error || touched.error || activeStays.error
+  const loading = (bookings.loading || touched.loading || activeStays.loading) && !ready
 
   function buildCsv() {
     const lines: string[] = []
@@ -139,7 +145,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); tillsApi.reload() }} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

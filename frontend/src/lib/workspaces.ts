@@ -22,6 +22,7 @@ import {
   FileBarChart,
   FileSpreadsheet,
   Gift,
+  HandCoins,
   History,
   Hourglass,
   LayoutDashboard,
@@ -70,6 +71,9 @@ export interface NavItem {
   /** Stays in `nav` for route resolution but is not rendered as a link —
    *  the brand mark still lands on it (dashboard). */
   hidden?: boolean
+  /** Renders as a link only while the branch's settings keep this payment
+   *  channel switched on — company roles (no branch profile) always see it. */
+  channel?: string
 }
 
 /**
@@ -164,6 +168,7 @@ const ACCOUNTS_CHILDREN: NavItem[] = [
   { slug: 'drawings', label: 'Drawings', short: 'Drawings', icon: ArrowDownToLine, description: 'Money drawn from the till — cash, M-Pesa or Visa card.', register: 'Register drawing' },
   { slug: 'commissions', label: 'Commissions & gifts', short: 'Gifts', icon: Gift, description: 'Referral gift vouchers and commissions — generated automatically.' },
   { slug: 'history', label: 'Transaction history', short: 'History', icon: History, description: 'Every transaction in the picked day, period, month or year — payments, expenses, edits, stock purchases and till drawings.' },
+  { slug: 'kra', label: 'KRA transactions', short: 'KRA', icon: Receipt, description: 'Every transaction in the picked period and its KRA transaction code — record a code per transaction, then print coded rows only or all.' },
 ]
 
 /** Reports module children — admin, receptionist and branch manager share the set. */
@@ -178,6 +183,7 @@ const REPORT_CHILDREN: NavItem[] = [
   { slug: 'prepayments', label: 'Advances report', short: 'Advances', icon: Wallet, description: 'Advance money collected on reservations — prepaid amounts, deposits and overpayments, by guest and method.' },
   { slug: 'credit', label: 'Credit payments report', short: 'Credit', icon: CreditCard, description: 'Clients checked out with a balance still due — outstanding credit by client and stay.' },
   { slug: 'mpesa-statement', label: 'M-Pesa statement', short: 'M-Pesa', icon: Banknote, description: 'All revenue collected on M-Pesa — every payment and its transaction reference, per client.' },
+  { slug: 'withdrawal-statement', label: 'Withdrawal statement', short: 'Withdrawal', icon: HandCoins, channel: 'withdrawal', description: 'All revenue collected through withdrawals — every payment and its transaction code, per client.' },
   { slug: 'kra-statement', label: 'KRA statement', short: 'KRA', icon: Receipt, description: 'Clients registered with KRA tax reference details — every booking carrying a tax reference.' },
 ]
 

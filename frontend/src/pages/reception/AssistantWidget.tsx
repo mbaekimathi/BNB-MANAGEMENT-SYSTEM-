@@ -101,12 +101,11 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
   const bookingsApi = useApi(() => bnb.bookings({ limit: 500 }), [])
   const roomsApi = useApi(bnb.rooms, [])
   const pkgsApi = useApi(bnb.packages, [])
-  const tillsApi = useApi(() => bnb.tills({ open: '1' }), [])
+  const tillsApi = useApi(bnb.currentTill, [])
   const bookings = useMemo(() => bookingsApi.data ?? [], [bookingsApi.data])
   const rooms = useMemo(() => [...(roomsApi.data ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })), [roomsApi.data])
-  const tills = tillsApi.data ?? []
   const loaded = !bookingsApi.loading && !roomsApi.loading
-  const openTill = tills.find((s) => s.status === 'open')
+  const openTill = tillsApi.data
   const refresh = () => {
     bookingsApi.reload()
     tillsApi.reload()
@@ -166,7 +165,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
             rooms={rooms}
             bookings={bookings}
             packages={pkgsApi.data ?? []}
-            tills={tills}
+            open={openTill}
             presetRoom={pane.room}
             onBack={back}
             onSaved={refresh}
@@ -179,7 +178,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
             room={pane.room}
             bookings={bookings}
             me={me}
-            tills={tills}
+            open={openTill}
             loaded={loaded}
             onBack={back}
             onChanged={refresh}

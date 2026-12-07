@@ -105,6 +105,10 @@ class BranchSettings(models.Model):
     mpesa_account = models.CharField("paybill account reference", max_length=40, blank=True)
     cash_enabled = models.BooleanField("accept cash", default=True)
     card_enabled = models.BooleanField("accept card payments", default=True)
+    withdrawal_enabled = models.BooleanField("accept withdrawals", default=False)
+    # When on, withdrawal collections count as cash in the till and reports;
+    # off, they stand on their own channel column and statement.
+    withdrawal_as_cash = models.BooleanField("count withdrawals as cash", default=False)
     bank_enabled = models.BooleanField("accept bank transfers", default=False)
     bank_name = models.CharField(max_length=80, blank=True)
     bank_account_name = models.CharField(max_length=120, blank=True)
@@ -821,6 +825,7 @@ class BookingPayment(models.Model):
         CASH = "cash", "Cash"
         VISA = "visa", "Visa"
         BANK = "bank", "Bank transfer"
+        WITHDRAWAL = "withdrawal", "Withdrawal"
         OTHER = "other", "Other"
         # Not a money channel — a zero-amount marker that the guest pays later.
         LATER = "later", "Pay later"
@@ -1750,3 +1755,42 @@ class KioskMovement(models.Model):
     def __str__(self):
         sign = "+" if self.kind == self.Kind.IN else "-"
         return f"{self.item.name} {sign}{self.quantity} ({self.get_reason_display()})"
+
+
+class KraCode(models.Model):
+    """A KRA transaction code recorded against a ledger row — keyed by
+    (kind, record_id) so one table covers every transaction the accounts
+    pages merge: payments, deposits, expenses, stock buys and till drawings.
+    Not a FK on purpose: a code stays on file even when its record is
+    corrected or voided, mirroring the audit trail."""
+
+    class Kind(models.TextChoices):
+        PAYMENT = "payment", "Booking payment"
+        DEPOSIT = "deposit", "Booking deposit"
+        EXPENSE = "expense", "Expense"
+        STOCK = "stock", "Stock purchase"
+        DRAWING = "drawing", "Till drawing"
+
+    branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="kra_codes")
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    record_id = models.PositiveIntegerField("the transaction's id in its own table")
+    code = models.CharField("KRA transaction code", max_length=64)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kra_codes_recorded",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="kra_codes_updated",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "record_id"], name="kracode_kind_record"),
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} #{self.record_id} · {self.code}"

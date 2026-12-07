@@ -62,8 +62,12 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, inRange, rangeText, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile , tillsApi } = useReportRange(me, branch)
+  const fromISO = from.toISOString()
+  const toISO = to.toISOString()
+  /** Stays touched inside the period, bounded server-side — money filed in
+   *  the window on a stay outside it still lists, past the latest-500 cap. */
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -92,7 +96,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
       refunded: sum(rows.filter((r) => r.amount < 0).map((r) => -r.amount)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, fromD, toD])
+  }, [bookings.data, fromD, toD, fromISO, toISO])
 
   const ready = Boolean(bookings.data)
   const error = bookings.error
@@ -116,7 +120,7 @@ function MpesaStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="M-Pesa statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); tillsApi.reload() }} ready={ready} title="M-Pesa statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

@@ -363,7 +363,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, payOf
                   aria-label="Refund channel"
                   className={selectCls(t)}
                 >
-                  {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
+                  {methods.map((m) => <option key={m.value} value={m.value}>via {m.label}</option>)}
                 </select>
               )}
             </span>

@@ -36,15 +36,20 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
+  /** Period-touched and live stays ride along — money filed in the window on
+   *  an older stay still counts, and a long-occupied stay can't fall past the
+   *  latest-500 cap. */
+  const touched = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
+  const activeStays = useApi(() => bnb.bookings({ active: '1', limit: 500, branch }), [branch])
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('')
 
   const report = useMemo(() => {
-    const all = bookings.data ?? []
+    const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
     const live = all.filter((b) => b.status !== 'cancelled')
     /** Bookings counted — a booking-status pick narrows the whole summary to it. */
     const pool = status ? all.filter((b) => b.status === status) : live
@@ -119,13 +124,13 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       vouchers: sum(rows.map((r) => r.earned.length + r.creditV.length)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, referrals.data, fromD, toD, q, status])
+  }, [bookings.data, touched.data, activeStays.data, referrals.data, fromD, toD, fromISO, toISO, q, status])
 
   const filtering = Boolean(q.trim() || status)
 
-  const ready = Boolean(bookings.data && referrals.data)
-  const error = bookings.error || referrals.error
-  const loading = (bookings.loading || referrals.loading) && !ready
+  const ready = Boolean(bookings.data && touched.data && activeStays.data && referrals.data)
+  const error = bookings.error || touched.error || activeStays.error || referrals.error
+  const loading = (bookings.loading || touched.loading || activeStays.loading || referrals.loading) && !ready
 
   function buildCsv() {
     const lines: string[] = []
@@ -150,10 +155,10 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
-        <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); referrals.reload() }} /></Panel>
+        <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload() }} /></Panel>
       ) : loading ? (
         <Panel t={t}><Loading t={t} /></Panel>
       ) : (

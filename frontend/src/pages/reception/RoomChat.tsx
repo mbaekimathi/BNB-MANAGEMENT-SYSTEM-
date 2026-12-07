@@ -3,12 +3,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { parseApiError, type Employee } from '../../lib/api'
-import { bnb, CHECKIN_METHODS, checkoutRelease, clientKey, enabledMethods, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillSession } from '../../lib/bnb'
+import { bnb, CHECKIN_METHODS, checkoutRelease, clientKey, enabledMethods, methodNeedsRef, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillStatus } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
 import { fmtD, fmtDT } from './wa-util'
 import { Bubble, ChipBar, ChatScroll, Composer, SysChip, Wallpaper, wa } from './chat-ui'
 
-const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+const needsRef = methodNeedsRef
 
 interface Msg {
   id: number
@@ -35,11 +35,11 @@ function presence(room: Room, live: Booking | undefined, next: Booking | undefin
  * Live bookings carry quick actions (check in, check out, payment, cancel)
  * handled through the same API the desk pages use.
  */
-export default function RoomChat({ room, bookings, me, tills, loaded, onBack, onChanged, onBook }: {
+export default function RoomChat({ room, bookings, me, open, loaded, onBack, onChanged, onBook }: {
   room: Room
   bookings: Booking[]
   me: Employee
-  tills: TillSession[]
+  open: TillStatus | null
   /** Waits on the shared fetch before seeding the thread — else it opens empty. */
   loaded: boolean
   onBack?: () => void
@@ -65,7 +65,6 @@ export default function RoomChat({ room, bookings, me, tills, loaded, onBack, on
   const earlier = history.slice(0, -15)
   const live = history.find((b) => b.status === 'occupied') ?? history.find((b) => b.status === 'reserved')
   const next = history.find((b) => b.status === 'reserved' && new Date(b.start).getTime() > Date.now())
-  const open = tills.find((s) => s.status === 'open')
   const foreign = !!open && open.opened_by !== me.id
   /** Money channels the branch accepts — a method switched off in branch
    *  settings drops out of the payment chips the flow offers. */

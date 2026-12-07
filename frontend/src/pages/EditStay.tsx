@@ -7,7 +7,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  bnb, CHECKIN_METHODS, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
+  bnb, CHECKIN_METHODS, enabledMethods, methodNeedsRef, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
   type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type PaymentVoidResult, type Room,
 } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
@@ -817,7 +817,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
 
-  const needsRef = method === 'mpesa' || method === 'visa' || method === 'bank'
+  const needsRef = methodNeedsRef(method)
   const amountChanged = Number(amount) !== Number(p.amount)
   const methodChanged = method !== p.method
   const refChanged = ref.trim() !== p.reference

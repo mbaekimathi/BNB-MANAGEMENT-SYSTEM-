@@ -18,6 +18,7 @@ import PrepaymentReport from './accounts/PrepaymentReport'
 import ReferralReport from './accounts/ReferralReport'
 import Report from './accounts/Report'
 import RoomReport from './accounts/RoomReport'
+import WithdrawalStatement from './accounts/WithdrawalStatement'
 import type { AccountPageProps } from './accounts/types'
 
 /** Reports section pages — one per sidebar link. '' is the money flow report. */
@@ -32,6 +33,7 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   prepayments: PrepaymentReport,
   credit: CreditReport,
   'mpesa-statement': MpesaStatement,
+  'withdrawal-statement': WithdrawalStatement,
   'kra-statement': KraStatement,
 }
 

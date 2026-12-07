@@ -22,6 +22,7 @@ router.register("kiosk-receipts", views.KioskReceiptViewSet, basename="bnb-kiosk
 router.register("kiosk-purchases", views.KioskPurchaseViewSet, basename="bnb-kiosk-purchase")
 router.register("client-clear-requests", views.ClientClearRequestViewSet, basename="bnb-client-clear-request")
 router.register("credit-transfers", views.CreditTransferViewSet, basename="bnb-credit-transfer")
+router.register("kra-codes", views.KraCodeViewSet, basename="bnb-kra-code")
 
 urlpatterns = [
     path("my-branch/", views.BranchProfileView.as_view(), name="my-branch"),

@@ -32,6 +32,13 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: 'cancelled', label: 'Cancelled' },
 ]
 
+const KIND_FILTERS: { value: Booking['kind'] | ''; label: string }[] = [
+  { value: '', label: 'All types' },
+  { value: 'stay', label: 'Stay' },
+  { value: 'reservation', label: 'Reservation' },
+  { value: 'day_rest', label: 'Day rest' },
+]
+
 /** Every booking transacted at the branch inside the picked period — a stay
  *  overlapping it, or one with something recorded inside it (a registration,
  *  a payment, a package sale, a voucher). Rows open for editing. */
@@ -45,6 +52,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
   const pkgs = useApi(bnb.packages)
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<BookingStatus | ''>('')
+  const [kind, setKind] = useState<Booking['kind'] | ''>('')
   const [editing, setEditing] = useState<Booking | null>(null)
   const [flash, setFlash] = useState({ text: '', bad: false })
 
@@ -57,7 +65,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
     `${b.guest_name} ${b.room_name} ${b.guest_phone} ${b.guest_email} ${b.guest_id_number} ${b.tax_reference} ${(b.companions ?? []).map((c) => `${c.name} ${c.phone}`).join(' ')}`
       .toLowerCase()
       .includes(q.trim().toLowerCase())
-  const list = txns.filter(match).filter((b) => !status || b.status === status)
+  const list = txns.filter(match).filter((b) => (!status || b.status === status) && (!kind || b.kind === kind))
   const billed = list.reduce((s, b) => s + (b.status === 'cancelled' ? 0 : Number(b.bill)), 0)
   const paid = list.reduce((s, b) => s + (b.status === 'cancelled' ? 0 : Number(b.paid)), 0)
   const due = list.reduce((s, b) => s + Math.max(0, Number(b.balance)), 0)
@@ -122,7 +130,12 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
               />
             </div>
             <div className="flex flex-wrap items-end gap-2 sm:ml-auto">
-              <div className="w-40">
+              <div className="w-36">
+                <Select t={t} label="Type" value={kind} onChange={(e) => setKind(e.target.value as Booking['kind'] | '')}>
+                  {KIND_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+                </Select>
+              </div>
+              <div className="w-36">
                 <Select t={t} label="Status" value={status} onChange={(e) => setStatus(e.target.value as BookingStatus | '')}>
                   {STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </Select>
@@ -159,19 +172,18 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
                 />
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[76rem] table-fixed border-collapse">
+                  <table className="w-full min-w-[80rem] table-fixed border-collapse">
                     <thead>
                       <tr className={`border-b ${t.sidebarDivider}`}>
                         <th className={th}>Guest</th>
-                        <th className={`w-40 ${th}`}>Type</th>
-                        <th className={`w-44 ${th}`}>Room</th>
-                        <th className={`w-56 ${th}`}>Window</th>
-                        <th className={`w-44 ${th}`}>Registered</th>
+                        <th className={`w-32 ${th}`}>Booking</th>
+                        <th className={`w-40 ${th}`}>Room</th>
+                        <th className={`w-44 ${th}`}>Stay</th>
+                        <th className={`w-40 ${th}`}>Registered</th>
                         <th className={`w-28 ${th} text-right`}>Billed</th>
                         <th className={`w-28 ${th} text-right`}>Paid</th>
                         <th className={`w-28 ${th} text-right`}>Balance</th>
-                        <th className={`w-32 ${th}`}>Status</th>
-                        <th className={`w-44 ${th} text-right`}>Actions</th>
+                        <th className={`w-24 ${th} text-right`}><span className="sr-only">Actions</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -183,6 +195,17 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
                         />
                       ))}
                     </tbody>
+                    <tfoot>
+                      <tr className={`border-t ${t.sidebarDivider}`}>
+                        <td colSpan={5} className={`px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider ${t.muted}`}>
+                          Totals · {list.length} {list.length === 1 ? 'transaction' : 'transactions'}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-bold tabular-nums">{formatMoney(billed)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatMoney(paid)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-bold tabular-nums">{formatMoney(due)}</td>
+                        <td />
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
               )}
@@ -230,7 +253,10 @@ function TxnRow({ t, b, to, onEdit }: { t: WorkspaceTheme; b: Booking; to: strin
         </Link>
       </td>
       <td className="px-3 py-3 align-top">
-        <Pill tone={KIND_TONE[b.kind] ?? 'slate'}>{b.kind_label}</Pill>
+        <div className="flex flex-col items-start gap-1.5">
+          <Pill tone={KIND_TONE[b.kind] ?? 'slate'}>{b.kind_label}</Pill>
+          <Pill tone={STATUS_TONE[b.status] ?? 'slate'}>{b.status_label}</Pill>
+        </div>
       </td>
       <td className="px-3 py-3 align-top text-xs">
         <p className={`flex items-center gap-1.5 font-medium ${b.room_name ? '' : 'text-amber-600 dark:text-amber-400'}`}>
@@ -241,26 +267,27 @@ function TxnRow({ t, b, to, onEdit }: { t: WorkspaceTheme; b: Booking; to: strin
         </p>
       </td>
       <td className="px-3 py-3 align-top text-xs">
-        <p><CalendarClock className="mr-1 inline size-3" />{fmtDT(b.start)} → {fmtDT(b.end)}</p>
-        <p className={`mt-0.5 ${t.muted}`}>{stayLength(b)}</p>
+        <p className="flex items-center gap-1.5 whitespace-nowrap"><CalendarClock className="size-3.5 shrink-0" />{fmtDT(b.start)}</p>
+        <p className="whitespace-nowrap pl-5">→ {fmtDT(b.end)}</p>
+        <p className={`mt-0.5 pl-5 ${t.muted}`}>{stayLength(b)}</p>
       </td>
       <td className="px-3 py-3 align-top text-xs">
         <p className="whitespace-nowrap">{fmtDT(b.created_at)}</p>
-        {b.created_by_name && <p className={`mt-0.5 truncate ${t.muted}`}>{b.created_by_name}</p>}
+        {b.created_by_name && <p className={`mt-0.5 truncate ${t.muted}`}>by {b.created_by_name}</p>}
       </td>
-      <td className="whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold">{formatMoney(b.bill)}</td>
-      <td className="whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(b.paid)}</td>
-      <td className={`whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold ${balance > 0 ? 'text-amber-600 dark:text-amber-400' : balance < 0 ? 'text-blue-600 dark:text-blue-400' : t.muted}`}>
+      <td className="whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold tabular-nums">{formatMoney(b.bill)}</td>
+      <td className="whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{formatMoney(b.paid)}</td>
+      <td className={`whitespace-nowrap px-3 py-3 align-top text-right text-xs font-semibold tabular-nums ${balance > 0 ? 'text-amber-600 dark:text-amber-400' : balance < 0 ? 'text-blue-600 dark:text-blue-400' : t.muted}`}>
         {formatMoney(balance)}
       </td>
       <td className="px-3 py-3 align-top">
-        <Pill tone={STATUS_TONE[b.status] ?? 'slate'}>{b.status_label}</Pill>
-      </td>
-      <td className="px-3 py-3 align-top">
-        <div className="flex items-center justify-end gap-2">
-          <Button t={t} variant="ghost" onClick={onEdit} title="Edit this transaction">
-            <Pencil className="size-3.5" /> Edit
-          </Button>
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            type="button" onClick={onEdit} title="Edit this transaction"
+            className={`inline-grid size-9 place-items-center transition hover:brightness-95 dark:hover:brightness-125 ${t.radius} ${t.chip}`}
+          >
+            <Pencil className="size-4" />
+          </button>
           <Link
             to={to}
             title={`Open ${b.guest_name}'s portal`}

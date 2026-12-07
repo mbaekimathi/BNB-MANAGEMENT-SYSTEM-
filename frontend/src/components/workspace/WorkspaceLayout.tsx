@@ -11,6 +11,7 @@ import { Input, Textarea } from '../hr/ui'
 import { chime, useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
 import { useNow } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
+import { isBranchRole } from '../../lib/roles'
 import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
 import { ClearRequestNags } from './ClearRequestNags'
@@ -24,6 +25,15 @@ export interface SidebarAnchor {
   icon: LucideIcon
   /** A route target instead of an in-page `#id` — the portal's back-out link. */
   to?: string
+}
+
+/** Nav links gated on a branch payment channel stay hidden until the profile
+ *  says it's on — company roles report across branches, so they see every
+ *  link. A null profile (still loading, or no branch settings) hides the
+ *  gated links rather than flashing them. */
+function useVisibleItems(items: NavItem[], user: Employee): NavItem[] {
+  const profile = useBranchProfile().data
+  return items.filter((i) => !i.channel || !isBranchRole(user.role) || (profile != null && methodOn(profile, i.channel)))
 }
 
 interface Props {
@@ -162,7 +172,7 @@ function SideNav({ workspace, user, basePath, active, module, account, hideLinks
 }) {
   const t = workspace.theme
   const navigate = useNavigate()
-  const items = module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)
+  const items = useVisibleItems(module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav), user)
   const base = module ? `${basePath}/${module.slug}` : basePath
   /** Back retraces the client's own trail; a page opened fresh (no earlier
    *  in-app history entry) falls back to the dashboard. */
@@ -1008,7 +1018,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
   const t = workspace.theme
   const { resolved } = useTheme()
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const bottomItems = (module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav)).filter((i) => !i.hidden).slice(0, 4)
+  const bottomItems = useVisibleItems(module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav), user).filter((i) => !i.hidden).slice(0, 4)
   const navBase = module ? `${basePath}/${module.slug}` : basePath
 
   useEffect(() => {

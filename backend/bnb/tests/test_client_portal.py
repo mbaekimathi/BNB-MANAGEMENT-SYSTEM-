@@ -201,6 +201,22 @@ class ClientClearTests(APITestCase):
         self.assertEqual(self.request_clear("").status_code, 400)
         self.assertFalse(ClientClearRequest.objects.exists())
 
+    def test_percent_encoded_path_key_still_matches(self):
+        """Every rollup key carries ':', which the app percent-encodes —
+        `ph%3A254…`. A host that forwards the request path without decoding it
+        hands the view the raw encoded text, which used to 404 'No client
+        matches that link' even though the stays exist. (The test client
+        unquotes once, so %253A lands %3A in PATH_INFO — the undecoded form.)"""
+        self.book()
+        r = self.client.post(
+            "/api/bnb/clients/ph%253A254712345678/clear/", {"reason": "Reset"}, format="json"
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(ClientClearRequest.objects.get().key, self.KEY)
+        # Profile edits travel the same path key — they must match too.
+        r = self.client.patch("/api/bnb/clients/ph%253A254712345678/", {"guest_name": "Renamed"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+
     def test_request_flags_the_rollup_row(self):
         self.book()
         r = self.request_clear()

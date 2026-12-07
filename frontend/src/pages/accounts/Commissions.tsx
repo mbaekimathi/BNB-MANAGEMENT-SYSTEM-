@@ -17,7 +17,7 @@ const outstanding = (r: Referral) => Math.max(0, Number(r.matured) - Number(r.pa
 
 export default function Commissions({ t, me }: AccountPageProps) {
   const { data, error, loading, reload, setData } = useApi(() => bnb.referrals({ limit: 500 }))
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const [payFor, setPayFor] = useState<Referral | null>(null)
   const [gate, setGate] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
@@ -32,12 +32,12 @@ export default function Commissions({ t, me }: AccountPageProps) {
   }
 
   /** Payouts land in the open till — receptionists can only pay from their own session. */
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
 
   function openPay(r: Referral) {
     setFlash({ text: '', bad: false })
-    if (!tills.data) return
+    if (!tills.resolved) return
     if (mine) setPayFor(r)
     else setGate(true)
   }
@@ -167,9 +167,10 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
   const due = outstanding(r)
   const [method, setMethod] = useState<ExpenseMethod>('cash')
   /** Payout channels the branch accepts — a method switched off in branch
-   *  settings drops out of the picker and can't be paid out through it. */
+   *  settings drops out of the picker and can't be paid out through it.
+   *  Withdrawal is a collection channel only — payouts can't leave through it. */
   const profile = useBranchProfile().data
-  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
+  const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS).filter((m) => m.value !== 'withdrawal'), [profile])
   const picked = validMethod(methods, method) as ExpenseMethod
   const [amount, setAmount] = useState(due.toFixed(2))
   const [errors, setErrors] = useState<FieldErrors>({})

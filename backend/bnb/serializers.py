@@ -12,7 +12,7 @@ from rest_framework import serializers
 
 from accounts.models import User, six_digit_code
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, Referral, Room, RoomActivity, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, BranchSettings, ClientSuspension, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, KraCode, Referral, Room, RoomActivity, RoomPhoto, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher, _client_key_of
 from .permissions import BRANCH_ROLES, KIOSK_SELL_ROLES, TICKET_ASSIGN_ROLES
 
 MAX_PHOTO_BYTES = 3 * 1024 * 1024
@@ -121,6 +121,14 @@ def _dec(value):
     return None if value is None else format(value.quantize(Decimal("0.01")), "f")
 
 
+def _withdrawal_as_cash(branch):
+    """Whether the branch folds withdrawal collections into its cash totals —
+    set under Branch settings → Payments. No settings row means the channel
+    stands on its own."""
+    settings_obj = getattr(branch, "settings", None)
+    return bool(settings_obj and settings_obj.withdrawal_as_cash)
+
+
 def _guest_dict(g):
     """BookingGuestSerializer's read shape."""
     return {
@@ -179,6 +187,18 @@ def _correction_dict(c):
         "changes": c.changes, "reason": c.reason,
         "corrected_by_name": c.corrected_by.get_full_name() if c.corrected_by_id else None,
         "created_at": _iso(c.created_at),
+    }
+
+
+def _kracode_dict(k):
+    """KraCode read shape — the transaction pointer (kind + record_id), the
+    code itself and who last touched it."""
+    return {
+        "id": k.pk, "branch": k.branch_id, "kind": k.kind, "kind_label": k.get_kind_display(),
+        "record_id": k.record_id, "code": k.code,
+        "created_by_name": k.created_by.get_full_name() if k.created_by_id else None,
+        "updated_by_name": k.updated_by.get_full_name() if k.updated_by_id else None,
+        "created_at": _iso(k.created_at), "updated_at": _iso(k.updated_at),
     }
 
 
@@ -477,6 +497,7 @@ class BranchSerializer(serializers.ModelSerializer):
 BRANCH_SETTINGS_FIELDS = (
     "mpesa_enabled", "mpesa_till", "mpesa_account",
     "cash_enabled", "card_enabled",
+    "withdrawal_enabled", "withdrawal_as_cash",
     "bank_enabled", "bank_name", "bank_account_name", "bank_account_number",
     "mpesa_consumer_key", "mpesa_consumer_secret", "mpesa_passkey",
     "card_api_key", "card_api_secret",
@@ -520,6 +541,8 @@ class BranchProfileSerializer(serializers.Serializer):
     mpesa_account = serializers.CharField(max_length=40, required=False, allow_blank=True)
     cash_enabled = serializers.BooleanField(required=False)
     card_enabled = serializers.BooleanField(required=False)
+    withdrawal_enabled = serializers.BooleanField(required=False)
+    withdrawal_as_cash = serializers.BooleanField(required=False)
     bank_enabled = serializers.BooleanField(required=False)
     bank_name = serializers.CharField(max_length=80, required=False, allow_blank=True)
     bank_account_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
@@ -1973,6 +1996,17 @@ class PaymentVoidSerializer(serializers.Serializer):
         return value
 
 
+class KraCodeWriteSerializer(serializers.Serializer):
+    """Attach a KRA transaction code to a ledger record — `kind` names the
+    table the transaction lives in (payment, deposit, expense, stock,
+    drawing) and `record_id` the row inside it. A blank `code` clears the
+    stored code; the view resolves the record and its branch."""
+
+    kind = serializers.ChoiceField(choices=KraCode.Kind.choices)
+    record_id = serializers.IntegerField(min_value=1)
+    code = serializers.CharField(allow_blank=True, max_length=64)
+
+
 class ConvertStaySerializer(serializers.Serializer):
     """Converting a live day rest into a checked-in stay — the desk keeps or
     swaps the `room`, `nights` prices the stay as that many days from the booked
@@ -2583,13 +2617,17 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def _payments(self, obj, method):
         """Booking payments of one method received inside the session window —
         each channel's balance only sees its own payments (bank/other don't
-        flow through the till). Nulled payments count as no money. Refunds
-        file as negative payment rows — handed back outside the desk till —
-        so they never count in `*_in`."""
+        flow through the till). A branch counting withdrawals as cash sees
+        them inside the cash channel instead. Nulled payments count as no
+        money. Refunds file as negative payment rows — handed back outside
+        the desk till — so they never count in `*_in`."""
         end = obj.closed_at or timezone.now()
+        methods = [method]
+        if method == BookingPayment.Method.CASH and _withdrawal_as_cash(obj.branch):
+            methods.append(BookingPayment.Method.WITHDRAWAL)
         return BookingPayment.objects.filter(
             booking__branch=obj.branch,
-            method=method,
+            method__in=methods,
             voided_at__isnull=True,
             amount__gte=0,
             created_at__gte=obj.opened_at,

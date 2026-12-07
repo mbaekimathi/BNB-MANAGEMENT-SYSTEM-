@@ -190,6 +190,8 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
     cash_enabled: profile.cash_enabled,
     card_enabled: profile.card_enabled,
     bank_enabled: profile.bank_enabled,
+    withdrawal_enabled: profile.withdrawal_enabled,
+    withdrawal_as_cash: profile.withdrawal_as_cash,
     listed_prices_only: profile.listed_prices_only,
   })
   const on = (k: keyof typeof form) => (v: boolean) => setForm((f) => ({ ...f, [k]: v }))
@@ -211,7 +213,17 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
           <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
           <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
           <Toggle t={t} on={form.bank_enabled} onChange={on('bank_enabled')} label="Bank transfer" hint="Direct deposits to the branch account." />
+          <Toggle t={t} on={form.withdrawal_enabled} onChange={on('withdrawal_enabled')} label="Withdrawal" hint="Withdrawal slips redeemed at the desk — each carries a transaction code." />
         </div>
+        {form.withdrawal_enabled && (
+          <div className={`space-y-1.5 border-t pt-4 ${t.sidebarDivider}`}>
+            <Toggle
+              t={t} on={form.withdrawal_as_cash} onChange={on('withdrawal_as_cash')}
+              label="Count withdrawals as cash"
+              hint="On: withdrawal collections add into the cash totals — the till's cash and every cash column count them. Off: withdrawals keep their own column in reports and a dedicated statement."
+            />
+          </div>
+        )}
         <div className={`space-y-1.5 border-t pt-4 ${t.sidebarDivider}`}>
           <Toggle
             t={t} on={form.listed_prices_only} onChange={on('listed_prices_only')}

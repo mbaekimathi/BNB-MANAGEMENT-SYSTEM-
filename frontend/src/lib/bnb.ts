@@ -45,6 +45,10 @@ export interface BranchProfile {
   mpesa_account: string
   cash_enabled: boolean
   card_enabled: boolean
+  withdrawal_enabled: boolean
+  /** On: withdrawal collections count as cash in the till and reports; off:
+   *  the channel keeps its own report column and statement. */
+  withdrawal_as_cash: boolean
   bank_enabled: boolean
   bank_name: string
   bank_account_name: string
@@ -211,13 +215,14 @@ export interface BookingGuest {
 /** `later` is not a money channel — a zero-amount marker meaning the guest
  *  pays the balance progressively after check-in. `balance` is a marker too —
  *  the charge was settled from the excess the booking already holds. */
-export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'other' | 'later' | 'voucher' | 'balance'
+export type PaymentMethod = 'mpesa' | 'cash' | 'visa' | 'bank' | 'withdrawal' | 'other' | 'later' | 'voucher' | 'balance'
 
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'mpesa', label: 'M-Pesa' },
   { value: 'cash', label: 'Cash' },
   { value: 'visa', label: 'Visa' },
   { value: 'bank', label: 'Bank transfer' },
+  { value: 'withdrawal', label: 'Withdrawal' },
   { value: 'other', label: 'Other' },
 ]
 
@@ -242,6 +247,7 @@ export const COLLECT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'mpesa', label: 'M-Pesa' },
   { value: 'cash', label: 'Cash' },
   { value: 'visa', label: 'Visa' },
+  { value: 'withdrawal', label: 'Withdrawal' },
   { value: 'later', label: 'Pay later' },
   { value: 'other', label: 'Other' },
 ]
@@ -253,6 +259,7 @@ const METHOD_FLAG: Partial<Record<PaymentMethod, keyof BranchProfile>> = {
   cash: 'cash_enabled',
   visa: 'card_enabled',
   bank: 'bank_enabled',
+  withdrawal: 'withdrawal_enabled',
 }
 
 /** Whether a money channel is switched on under Branch settings → Payments.
@@ -268,6 +275,23 @@ export function methodOn(profile: BranchProfile | null | undefined, method: stri
 export function enabledMethods<M extends { value: string }>(profile: BranchProfile | null | undefined, methods: M[]): M[] {
   return methods.filter((m) => methodOn(profile, m.value))
 }
+
+/** Cash moves no paper trail; card/mobile/bank/withdrawal payments do — their
+ *  transaction code is compulsory in the pay popups. 'other' keeps it optional. */
+export const methodNeedsRef = (m: PaymentMethod | ''): boolean =>
+  m === 'mpesa' || m === 'visa' || m === 'bank' || m === 'withdrawal'
+
+/** Whether the branch folds withdrawal collections into its cash totals — the
+ *  "count withdrawals as cash" switch under Branch settings → Payments. A null
+ *  profile (loading, or a company role across branches) keeps them on their
+ *  own column so nothing hides inside a channel it might not belong to. */
+export const withdrawalAsCash = (profile: BranchProfile | null | undefined): boolean =>
+  Boolean(profile?.withdrawal_enabled && profile?.withdrawal_as_cash)
+
+/** The payment methods a `cash` total counts — withdrawal joins when the
+ *  branch folds it in, so channel columns and the till agree. */
+export const cashChannels = (profile: BranchProfile | null | undefined): PaymentMethod[] =>
+  withdrawalAsCash(profile) ? ['cash', 'withdrawal'] : ['cash']
 
 /** Whether the picked method stays available — a disabled channel picked
  *  earlier (or set as a default) can't stay selected; fall back to the first
@@ -819,6 +843,31 @@ export interface PaymentCorrection {
   corrected_by_name: string | null
   /** When the correction was made — the stamp reports bound by the period. */
   created_at: string
+}
+
+/** The ledger tables a KRA transaction code can hang off — `record_id` is
+ *  the row's own id inside that table (deposit keys the booking itself). */
+export type KraTxnKind = 'payment' | 'deposit' | 'expense' | 'stock' | 'drawing'
+
+/** A KRA transaction code attached to a ledger record. */
+export interface KraCode {
+  id: number
+  branch: number
+  kind: KraTxnKind
+  kind_label: string
+  record_id: number
+  code: string
+  created_by_name: string | null
+  updated_by_name: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** Set or clear the KRA code on a transaction — blank `code` clears it. */
+export interface KraCodeWrite {
+  kind: KraTxnKind
+  record_id: number
+  code: string
 }
 
 /** Checking in a reservation — `amount`/`method` collect money on arrival in
@@ -1575,6 +1624,7 @@ export interface TillStatus {
   close_requested_by: number | null
   close_requested_by_name: string | null
   close_requested_at: string | null
+  closed_at: string | null
 }
 
 export interface TillOpen {
@@ -1848,7 +1898,7 @@ const signalTill = <T>(p: Promise<T>) =>
   })
 
 export const bnb = {
-  branches: share(() => api.get<Branch[]>('/bnb/branches/').then((r) => r.data)),
+  branches: share(() => api.get<Branch[]>('/bnb/branches/').then((r) => r.data), 120_000),
   registerBranch: (data: BranchRegister, photo: File | null) => {
     const form = new FormData()
     Object.entries(data).forEach(([k, v]) => form.append(k, v))
@@ -1871,7 +1921,7 @@ export const bnb = {
 
   /** The caller's own branch profile — details, payments and guest messaging.
    *  Admin/IT Support pass `branch` to read another branch's settings. */
-  myBranch: share((params: { branch?: number } = {}) => api.get<BranchProfile>('/bnb/my-branch/', { params }).then((r) => r.data)),
+  myBranch: share((params: { branch?: number } = {}) => api.get<BranchProfile>('/bnb/my-branch/', { params }).then((r) => r.data), 120_000),
   /** `photo`: a File replaces the picture, `null` removes it, `undefined` keeps it. */
   updateMyBranch: (data: BranchProfileEdit, photo?: File | null) => {
     if (photo instanceof File) {
@@ -1888,7 +1938,7 @@ export const bnb = {
 
   /** `branch` scopes the list — company roles only; `scope: 'all'` reads every
    *  branch — managers and receptionists (the availability board). */
-  rooms: share((params: { branch?: number; scope?: 'all' } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data)),
+  rooms: share((params: { branch?: number; scope?: 'all' } = {}) => api.get<Room[]>('/bnb/rooms/', { params }).then((r) => r.data), 30_000),
   /** `photos` upload in order — the first file becomes the room's main image. */
   registerRoom: (data: RoomRegister, photos: File[]) => {
     const form = new FormData()
@@ -1912,14 +1962,13 @@ export const bnb = {
 
   /** `branch` scopes the list — company roles only. */
   roomActivities: share((params: { branch?: number } = {}) =>
-    api.get<RoomActivity[]>('/bnb/room-activities/', { params }).then((r) => r.data),
-  ),
+    api.get<RoomActivity[]>('/bnb/room-activities/', { params }).then((r) => r.data), 15_000),
   registerActivity: (data: ActivityRegister) => api.post<RoomActivity>('/bnb/room-activities/', data).then((r) => r.data),
   updateActivity: (id: number, data: ActivityEdit) => api.patch<RoomActivity>(`/bnb/room-activities/${id}/`, data).then((r) => r.data),
   deleteActivity: (id: number) => api.delete(`/bnb/room-activities/${id}/`),
 
   /** `branch` scopes the list — company roles only. */
-  packages: share((params: { branch?: number } = {}) => api.get<ExtraPackage[]>('/bnb/packages/', { params }).then((r) => r.data)),
+  packages: share((params: { branch?: number } = {}) => api.get<ExtraPackage[]>('/bnb/packages/', { params }).then((r) => r.data), 120_000),
   /** `image` is the package picture — optional. */
   registerPackage: (data: PackageRegister, image: File | null) => {
     const form = new FormData()
@@ -1939,16 +1988,21 @@ export const bnb = {
   },
   deletePackage: (id: number) => api.delete(`/bnb/packages/${id}/`),
 
-  bookings: share((params: BookingQuery = {}) => api.get<Booking[]>('/bnb/bookings/', { params }).then((r) => r.data)),
-  roomAccounts: share(() => api.get<RoomAccountRow[]>('/bnb/bookings/accounts/').then((r) => r.data)),
+  bookings: share((params: BookingQuery = {}) => api.get<Booking[]>('/bnb/bookings/', { params }).then((r) => r.data), 10_000),
+  roomAccounts: share(() => api.get<RoomAccountRow[]>('/bnb/bookings/accounts/').then((r) => r.data), 15_000),
   clientRollup: share((params: { from?: string; to?: string; scope?: 'all' } = {}) =>
-    api.get<ClientRollup>('/bnb/bookings/clients/', { params }).then((r) => r.data),
-  ),
+    api.get<ClientRollup>('/bnb/bookings/clients/', { params }).then((r) => r.data), 15_000),
   /** Payment corrections stamped inside `from`/`to` — reports list them beside
    *  the money so an edit doesn't move a payment between days unseen. */
   paymentCorrections: share((params: { branch?: number; from?: string; to?: string } = {}) =>
-    api.get<PaymentCorrection[]>('/bnb/bookings/corrections/', { params }).then((r) => r.data),
-  ),
+    api.get<PaymentCorrection[]>('/bnb/bookings/corrections/', { params }).then((r) => r.data), 15_000),
+  /** KRA transaction codes on ledger records — merged client-side over the
+   *  period's transactions (kind + record_id point at each ledger table). */
+  kraCodes: share((params: { branch?: number; kind?: KraTxnKind } = {}) =>
+    api.get<KraCode[]>('/bnb/kra-codes/', { params }).then((r) => r.data), 15_000),
+  /** Attach or clear a transaction's KRA code — blank `code` clears it. */
+  setKraCode: (data: KraCodeWrite) =>
+    api.post<KraCode | ''>('/bnb/kra-codes/', data).then((r) => r.data || null),
   /** Edit a client's profile — fans out to their bookings — or suspend/reinstate them. */
   updateClient: (key: string, data: ClientProfileEdit) =>
     api.patch<ClientProfileResult>(`/bnb/clients/${encodeURIComponent(key)}/`, data).then((r) => r.data),
@@ -1962,8 +2016,7 @@ export const bnb = {
     api.delete<ClientClearRequest>(`/bnb/clients/${encodeURIComponent(key)}/clear/`).then((r) => r.data),
   /** Clear requests — company roles see every branch's; branch staff their own. */
   clientClearRequests: share((params: { status?: string } = {}) =>
-    api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data),
-  ),
+    api.get<ClientClearRequest[]>('/bnb/client-clear-requests/', { params }).then((r) => r.data), 15_000),
   /** The manager's (or admin's) decision on a clear request — approving runs the wipe. */
   /** `branches` — admin only: the branch names the approval should wipe;
    *  omitted means the request's own branch. */
@@ -1974,8 +2027,7 @@ export const bnb = {
     ).then((r) => r.data),
   /** Advance-credit offers — `to`/`from` filter by client rollup key. */
   creditTransfers: share((params: { status?: string; to?: string; from?: string } = {}) =>
-    api.get<CreditTransfer[]>('/bnb/credit-transfers/', { params }).then((r) => r.data),
-  ),
+    api.get<CreditTransfer[]>('/bnb/credit-transfers/', { params }).then((r) => r.data), 15_000),
   /** The receiver takes the advance — the giver's deferred checkout runs. */
   acceptTransfer: (id: number) =>
     api.post<TransferAcceptResult>(`/bnb/credit-transfers/${id}/accept/`).then((r) => r.data),
@@ -2045,8 +2097,7 @@ export const bnb = {
     api.post<RemovePackageResult>(`/bnb/bookings/${id}/remove-package/`, { package: packageId }).then((r) => r.data),
 
   referrals: share((params: RangeQuery & { limit?: number; branch?: number; redeemed_from?: string; redeemed_to?: string } = {}) =>
-    api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data),
-  ),
+    api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data), 15_000),
   /** Correct the referrer's details or settle the voucher's agreed amount —
    *  `commission_override` null returns it to automatic room pricing. */
   updateReferral: (id: number, data: { referrer_name?: string; referrer_phone?: string; commission_override?: number | null; note?: string }) =>
@@ -2058,8 +2109,8 @@ export const bnb = {
   payReferral: (id: number, data: { amount: number; method: ExpenseMethod }) =>
     api.post<Referral>(`/bnb/referrals/${id}/pay/`, data).then((r) => r.data),
 
-  tickets: share((params: TicketQuery = {}) => api.get<Ticket[]>('/bnb/tickets/', { params }).then((r) => r.data)),
-  ticketStaff: share(() => api.get<StaffChoice[]>('/bnb/tickets/staff/').then((r) => r.data)),
+  tickets: share((params: TicketQuery = {}) => api.get<Ticket[]>('/bnb/tickets/', { params }).then((r) => r.data), 15_000),
+  ticketStaff: share(() => api.get<StaffChoice[]>('/bnb/tickets/staff/').then((r) => r.data), 120_000),
   /** `files` are photos, videos or documents to attach (max 10, 10 MB each). */
   registerTicket: (data: TicketRegister, files: File[]) => {
     const form = new FormData()
@@ -2084,16 +2135,16 @@ export const bnb = {
   deleteTicket: (id: number) => api.delete(`/bnb/tickets/${id}/`),
 
   /** Suppliers/payees for autocomplete — registered by expense and stock records. */
-  suppliers: share(() => api.get<Supplier[]>('/bnb/suppliers/').then((r) => r.data)),
+  suppliers: share(() => api.get<Supplier[]>('/bnb/suppliers/').then((r) => r.data), 120_000),
 
   /** `branch` scopes the list — company roles only. */
-  expenses: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<Expense[]>('/bnb/expenses/', { params }).then((r) => r.data)),
+  expenses: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<Expense[]>('/bnb/expenses/', { params }).then((r) => r.data), 15_000),
   registerExpense: (data: ExpenseRegister) => api.post<Expense>('/bnb/expenses/', data).then((r) => r.data),
   updateExpense: (id: number, data: ExpenseEdit) => api.patch<Expense>(`/bnb/expenses/${id}/`, data).then((r) => r.data),
   deleteExpense: (id: number) => api.delete(`/bnb/expenses/${id}/`),
 
   /** `branch` scopes the list — company roles only. */
-  purchases: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<StockPurchase[]>('/bnb/stock-purchases/', { params }).then((r) => r.data)),
+  purchases: share((params: RangeQuery & { branch?: number; limit?: number } = {}) => api.get<StockPurchase[]>('/bnb/stock-purchases/', { params }).then((r) => r.data), 15_000),
   registerPurchase: (data: StockPurchaseRegister) => api.post<StockPurchase>('/bnb/stock-purchases/', data).then((r) => r.data),
   updatePurchase: (id: number, data: StockPurchaseEdit) => api.patch<StockPurchase>(`/bnb/stock-purchases/${id}/`, data).then((r) => r.data),
   deletePurchase: (id: number) => api.delete(`/bnb/stock-purchases/${id}/`),
@@ -2101,8 +2152,7 @@ export const bnb = {
   /** `open: '1'` returns just the live session — the popups that only check
    *  the till gate skip the whole session history this way. */
   tills: share((params: RangeQuery & { open?: '1'; limit?: number; branch?: number } = {}) =>
-    api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data),
-  ),
+    api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data), 15_000),
   /** Open the counter till with a starting float. */
   openTill: (data: TillOpen) => signalTill(api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data)),
   /** Close the till with each channel's counted total. */
@@ -2111,7 +2161,7 @@ export const bnb = {
    *  holder, closing counts too for the branch manager. */
   editTill: (id: number, data: TillEdit) => signalTill(api.patch<TillSession>(`/bnb/tills/${id}/`, data).then((r) => r.data)),
   /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
-  currentTill: () => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data),
+  currentTill: share(() => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data)),
   /** Ask the receptionist holding the till to close it — their gate flags the request. */
   requestTillClose: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data)),
   /** Clock the till holder out — ends their session so the till frees up.
@@ -2129,7 +2179,7 @@ export const bnb = {
   registerDrawings: (id: number, data: TillDrawingRegister[]) =>
     api.post<TillDrawing[]>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),
 
-  kioskItems: share(() => api.get<KioskItem[]>('/bnb/kiosk-items/').then((r) => r.data)),
+  kioskItems: share(() => api.get<KioskItem[]>('/bnb/kiosk-items/').then((r) => r.data), 15_000),
   /** `image` is the item picture — optional. */
   registerKioskItem: (data: KioskItemRegister, image: File | null) => {
     const form = new FormData()
@@ -2151,16 +2201,15 @@ export const bnb = {
 
   /** The kiosk stock ledger — `item`, `kind` and `reason` filter server-side. */
   kioskMovements: share((params: RangeQuery & { item?: number; kind?: KioskMoveKind; reason?: string; limit?: number } = {}) =>
-    api.get<KioskMovement[]>('/bnb/kiosk-movements/', { params }).then((r) => r.data),
-  ),
+    api.get<KioskMovement[]>('/bnb/kiosk-movements/', { params }).then((r) => r.data), 15_000),
   /** A manual stock adjustment — a restock or a non-sale stock out. */
   moveKioskStock: (data: KioskMoveRegister) => api.post<KioskMovement>('/bnb/kiosk-movements/', data).then((r) => r.data),
 
-  kioskReceipts: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/', { params }).then((r) => r.data)),
+  kioskReceipts: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskReceipt[]>('/bnb/kiosk-receipts/', { params }).then((r) => r.data), 15_000),
   /** Record a kiosk sale — issues a receipt and stocks the lines out atomically. */
   sellKiosk: (data: KioskSaleRegister) => api.post<KioskReceipt>('/bnb/kiosk-receipts/', data).then((r) => r.data),
 
-  kioskPurchases: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/', { params }).then((r) => r.data)),
+  kioskPurchases: share((params: RangeQuery & { branch?: number } = {}) => api.get<KioskPurchase[]>('/bnb/kiosk-purchases/', { params }).then((r) => r.data), 15_000),
   /** Record a supplier stock-in — writes restock ledger lines, lifts stock levels
    *  and remembers the supplier for autocomplete, all atomically. */
   buyKioskStock: (data: KioskPurchaseRegister) => api.post<KioskPurchase>('/bnb/kiosk-purchases/', data).then((r) => r.data),

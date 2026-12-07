@@ -85,15 +85,21 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
+  /** Period-touched and live stays ride along — money filed in the window on
+   *  an older stay still lists, and a long-occupied stay holding an advance
+   *  can't fall past the latest-500 cap. */
+  const touched = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
+  const activeStays = useApi(() => bnb.bookings({ active: '1', limit: 500, branch }), [branch])
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
 
   const report = useMemo(() => {
     /** Channels switched off in branch settings drop out — their rows and
      *  rollup buckets vanish; the legacy 'deposit' bucket always shows. */
-    const rows = rowsOf(bookings.data ?? [], inRange).filter((r) => methodOn(profile, r.methodKey))
+    const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
+    const rows = rowsOf(all, inRange).filter((r) => methodOn(profile, r.methodKey))
     /** Rollup per channel — cash/M-Pesa/… plus the legacy deposit bucket. */
     const byMethod = new Map<string, { method: string; key: string; n: number; total: number }>()
     for (const r of rows) {
@@ -106,7 +112,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
      *  this report, grouped by client key. `inSession` means one of their
      *  bookings is occupied right now, splitting the list into guests still
      *  in their rooms versus those with no stay in progress. */
-    const byId = new Map((bookings.data ?? []).map((b) => [b.id, b]))
+    const byId = new Map(all.map((b) => [b.id, b]))
     const byClient = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; balance: number }>()
     const counted = new Set<number>()
     for (const r of rows) {
@@ -130,7 +136,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
      *  every booking (not just those with advances in the period). A cancelled
      *  booking's money is all held — a refund due — so it counts too. */
     const byOver = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; balance: number }>()
-    for (const b of bookings.data ?? []) {
+    for (const b of all) {
       const over = checkoutRelease(b, +to)
       if (over <= 0) continue
       const c = byOver.get(clientKey(b)) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, balance: 0 }
@@ -161,11 +167,11 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
       overpaidTotal: sum(overpaid.map((c) => c.balance)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, fromD, toD])
+  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO])
 
-  const ready = Boolean(bookings.data)
-  const error = bookings.error
-  const loading = bookings.loading && !ready
+  const ready = Boolean(bookings.data && touched.data && activeStays.data)
+  const error = bookings.error || touched.error || activeStays.error
+  const loading = (bookings.loading || touched.loading || activeStays.loading) && !ready
 
   function buildCsv() {
     const lines: string[] = []
@@ -198,7 +204,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

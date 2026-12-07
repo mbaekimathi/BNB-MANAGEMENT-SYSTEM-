@@ -1,17 +1,17 @@
 import { Banknote, BedDouble, CalendarCheck, CreditCard, DoorOpen, HandCoins, TrendingUp } from 'lucide-react'
 import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup, StatPair } from '../../components/hr/ui'
-import { bnb, clientKey, methodOn, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, withdrawalAsCash, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, earnedAt, esc, fileTime, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, creditWindow, downloadCsv, earnedAt, esc, fileTime, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
-type ChanKey = 'cash' | 'mpesa' | 'visa' | 'bank'
+type ChanKey = 'cash' | 'mpesa' | 'visa' | 'bank' | 'withdrawal'
 
 /** The frozen room column — floats on the left edge while the rest of the
  *  ledger scrolls beneath it, the same way the sheet keeps its first column.
@@ -64,6 +64,10 @@ interface StayRow {
   used: number
   /** Credit still owed — the closing balance when it's against the guest. */
   credit: number
+  /** The dates the owed credit spans — the unpaid stretch of the bill,
+   *  from the day the charges outran the settled money to the stay's out
+   *  date (or period end). */
+  creditWin: { from: Date; to: Date } | null
 }
 
 /** A table line — either a stay's ledger row, or a room with nothing to
@@ -95,10 +99,13 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
-  const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
+  const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
+  /** Live stays ride along unbounded — a room must still read occupied when
+   *  its stay predates the window and moved no money inside it. */
+  const activeStays = useApi(() => bnb.bookings({ active: '1', limit: 500, branch }), [branch])
   const rooms = useApi(() => bnb.rooms({ branch }), [branch])
   const expenses = useApi(() => bnb.expenses({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
   const corrections = useApi(() => bnb.paymentCorrections({ branch, from: fromISO, to: toISO }), [branch, fromISO, toISO])
@@ -110,13 +117,30 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     return r ? Number(dayRest ? (r.day_rest_price ?? r.price) : r.price) : undefined
   }
 
+  /** Withdrawals folded into cash — the branch's "count withdrawals as cash"
+   *  switch. Off, the channel keeps its own column below. */
+  const wdCash = withdrawalAsCash(profile)
+
   const report = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled' && overlaps(b.start, b.end))
+    /** Period-touched stays plus every live booking — the activity window can
+     *  drop an occupied stay that predates the period and moved no money in
+     *  it, but its room must still read occupied. */
+    const all = [...new Map([...(bookings.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
+    const live = all.filter((b) => b.status !== 'cancelled' && overlaps(b.start, b.end))
+    /** Stays outside the window whose money still filed inside it — a past
+     *  stay's credit repayment or a future stay's prepayment landed in the
+     *  till, so the room's ledger lists them too (the general report's
+     *  "moneyed" rule; a cancelled booking's real receipts count the same). */
+    const stayIds = new Set(live.map((b) => b.id))
+    const moneyed = all.filter(
+      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p))),
+    )
+    const ledger = [...live, ...moneyed]
     /** Non-commission spending paid in the period — the Expense stat. */
     const spends = (expenses.data ?? []).filter(
       (e) => e.category !== 'commission' && e.payment_status === 'paid' && inRange(e.created_at),
     )
-    const rows: StayRow[] = live.map((b) => {
+    const rows: StayRow[] = ledger.map((b) => {
       /** Money filed inside the period — nulled payments count as no money.
        *  Buckets on the filing stamp (`created_at`), the till's own rule.
        *  `paysIn` holds the legs the till counts as received; refund legs
@@ -132,7 +156,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
       /** Deposit received inside the period — money in though it has no channel. */
       const depositIn = Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0
-      const chanSum = (m: PaymentMethod) => sum(paysIn.filter((p) => p.method === m).map((p) => Number(p.amount)))
+      const chanSum = (...ms: PaymentMethod[]) => sum(paysIn.filter((p) => ms.includes(p.method)).map((p) => Number(p.amount)))
       const eBefore = earnedAt(b, from, listed)
       const eTo = earnedAt(b, to, listed)
       const received = sum(paysIn.map((p) => Number(p.amount))) + depositIn
@@ -146,7 +170,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         opening: eBefore - payBefore,
         earnedIn: eTo - eBefore,
         beforePay: eTo - payBefore,
-        chans: { cash: chanSum('cash'), mpesa: chanSum('mpesa'), visa: chanSum('visa'), bank: chanSum('bank') },
+        chans: { cash: chanSum(...(wdCash ? ['cash', 'withdrawal'] as PaymentMethod[] : ['cash'] as PaymentMethod[])), mpesa: chanSum('mpesa'), visa: chanSum('visa'), bank: chanSum('bank'), withdrawal: chanSum('withdrawal') },
         received,
         /** Each payment keeps its slip — number plus reference when noted —
          *  so the table pairs money with its receipt instead of a loose list.
@@ -165,12 +189,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         creditPaid: sum(repaid.map((p) => Number(p.amount))),
         used: advanceUsed(b, from, to, listed),
         credit: Math.max(0, closing),
+        creditWin: closing > 0 ? creditWindow(b, payBefore + received + refunds, to, listed) : null,
       }
     })
     /** Who holds each room right now — an occupied room's cell opens that
      *  client's portal; a free one routes to check-in. */
     const occByRoom = new Map(
-      (bookings.data ?? [])
+      all
         .filter((b) => b.status === 'occupied' && b.room != null)
         .map((b) => [b.room as number, b]),
     )
@@ -214,7 +239,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       deposit: sum(rows.map((r) => Math.max(0, -r.closing))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, rooms.data, expenses.data, fromD, toD])
+  }, [bookings.data, activeStays.data, rooms.data, expenses.data, fromD, toD, fromISO, toISO, wdCash])
 
   /** Period length in days — nights sold ÷ room-nights available = occupancy. */
   const days = Math.max(1, Math.round((+new Date(`${toD}T00:00:00`) - +new Date(`${fromD}T00:00:00`)) / 86400000) + 1)
@@ -222,9 +247,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   /** Sales split — billed share of stays carrying referral commission vs not. */
   const commPct = report.billed ? Math.round((report.billedComm / report.billed) * 100) : 0
 
-  const ready = Boolean(bookings.data && rooms.data && expenses.data)
-  const error = bookings.error || rooms.error || expenses.error
-  const loading = (bookings.loading || rooms.loading || expenses.loading) && !ready
+  const ready = Boolean(bookings.data && activeStays.data && rooms.data && expenses.data)
+  const error = bookings.error || activeStays.error || rooms.error || expenses.error
+  const loading = (bookings.loading || activeStays.loading || rooms.loading || expenses.loading) && !ready
 
   const viewTotal = (pick: (r: StayRow) => number) => sum(report.rows.map(pick))
   /** The footer's Source · Comm. split — each referred row prints either a
@@ -241,13 +266,17 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     { dueCount: 0, dueAmt: 0, paidCount: 0, paidAmt: 0 },
   )
   /** Channel columns — a money channel switched off in branch settings drops
-   *  out of the table; 'other' and 'later' money still lands inside Total. */
+   *  out of the table; 'other' and 'later' money still lands inside Total.
+   *  Each column carries the payment methods it collects — withdrawal joins
+   *  cash when the branch counts it there, else it holds its own column
+   *  while the channel is switched on. */
   const chans = ([
-    { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash },
-    { key: 'visa' as const, label: 'Card', hue: CH_HUE.visa },
-    { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa },
-    { key: 'bank' as const, label: 'Bank', hue: CH_HUE.bank },
-  ]).filter((c) => methodOn(profile, c.key))
+    { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash, ms: (wdCash ? ['cash', 'withdrawal'] : ['cash']) as PaymentMethod[] },
+    { key: 'visa' as const, label: 'Card', hue: CH_HUE.visa, ms: ['visa'] as PaymentMethod[] },
+    { key: 'mpesa' as const, label: 'M-Pesa', hue: CH_HUE.mpesa, ms: ['mpesa'] as PaymentMethod[] },
+    { key: 'bank' as const, label: 'Bank', hue: CH_HUE.bank, ms: ['bank'] as PaymentMethod[] },
+    { key: 'withdrawal' as const, label: 'Withdrawal', hue: CH_HUE.withdrawal, ms: ['withdrawal'] as PaymentMethod[] },
+  ]).filter((c) => c.key === 'withdrawal' ? methodOn(profile, 'withdrawal') && !wdCash : methodOn(profile, c.key) || (c.key === 'cash' && wdCash))
 
   function buildCsv() {
     const lines: string[] = []
@@ -284,9 +313,10 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         `In ${formatDate(b.start)} · Out ${formatDate(b.actual_end ?? b.end)}`,
         line.stays, b.nights,
         Number(b.nightly).toFixed(2), b.tax_reference, Number(b.bill).toFixed(2), r.opening.toFixed(2),
-        ...chans.map((c) => r.payList.filter((p) => p.method === c.key).map((p) => `${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join('; ')),
-        r.received.toFixed(2) + r.payList.filter((p) => !chans.some((c) => c.key === p.method)).map((p) => ` · ${p.label} ${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join(''),
-        r.beforePay.toFixed(2), r.closing.toFixed(2), r.advIn.toFixed(2), r.creditPaid.toFixed(2), r.used.toFixed(2), r.credit.toFixed(2),
+        ...chans.map((c) => r.payList.filter((p) => c.ms.includes(p.method)).map((p) => `${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join('; ')),
+        r.received.toFixed(2) + r.payList.filter((p) => !chans.some((c) => c.ms.includes(p.method))).map((p) => ` · ${p.label} ${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join(''),
+        r.beforePay.toFixed(2), r.closing.toFixed(2), r.advIn.toFixed(2), r.creditPaid.toFixed(2), r.used.toFixed(2),
+        r.creditWin ? `${r.credit.toFixed(2)} unpaid ${formatDate(r.creditWin.from.toISOString())} to ${formatDate(r.creditWin.to.toISOString())}` : r.credit.toFixed(2),
       ].map(esc).join(','))
     })
     const num = (pick: (r: StayRow) => number) => viewTotal(pick).toFixed(2)
@@ -306,7 +336,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); activeStays.reload(); rooms.reload(); expenses.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>
@@ -451,7 +481,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </td>
                           <td className={`${TD} text-right`}>{bal(r.opening)}</td>
                           {chans.map((c) => {
-                            const slips = r.payList.filter((p) => p.method === c.key)
+                            const slips = r.payList.filter((p) => c.ms.includes(p.method))
                             return (
                               <td key={c.key} className={`${TD} text-right`}>
                                 {slips.length
@@ -467,7 +497,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           })}
                           <td className={`${TD} text-right`}>
                             {money(r.received, 'emerald')}
-                            {r.payList.filter((p) => !chans.some((c) => c.key === p.method)).map((p, k) => (
+                            {r.payList.filter((p) => !chans.some((c) => c.ms.includes(p.method))).map((p, k) => (
                               <span key={k} className="block text-[10px]">
                                 <span className={`font-semibold ${TXT.violet}`}>{formatMoney(p.amount)}</span>
                                 <span className={`block font-mono font-normal ${t.muted}`}>{[p.label, p.receipt].filter(Boolean).join(' · ')}</span>
@@ -479,7 +509,14 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           <td className={`${TD} text-right`}>{money(r.advIn, 'emerald')}</td>
                           <td className={`${TD} text-right`}>{money(r.creditPaid, 'emerald')}</td>
                           <td className={`${TD} text-right`}>{money(r.used, 'violet')}</td>
-                          <td className={`${TD} text-right`}>{money(r.credit, 'rose')}</td>
+                          <td className={`${TD} text-right`}>
+                            {money(r.credit, 'rose')}
+                            {r.creditWin && (
+                              <span className={`block whitespace-nowrap text-[10px] font-normal ${t.muted}`}>
+                                unpaid {shortD(r.creditWin.from)} → {shortD(r.creditWin.to)}
+                              </span>
+                            )}
+                          </td>
                         </tr>
                       )
                     })}
@@ -578,6 +615,10 @@ const rowTint = (r: StayRow): readonly [string, string, string] =>
     : r.closing < 0
       ? ['bg-emerald-100/70 hover:bg-emerald-200/70 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30', 'border-l-4 border-l-emerald-500 dark:border-l-emerald-400', 'bg-emerald-100 dark:bg-[#1a3b2a]']
       : ['odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]', '', 'bg-white dark:bg-[#111420]']
+
+/** Compact day-month for the credit window's sub-line — the window holds
+ *  Dates, not ISO strings, so `fmtD` doesn't apply. */
+const shortD = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short' })
 
 /** A signed ledger balance — owed amounts in rose, money the house holds for
  *  the guest parenthesised in emerald, a settled line left as a dash. */

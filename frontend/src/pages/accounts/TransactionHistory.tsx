@@ -47,7 +47,7 @@ interface Txn {
  *  one chronological ledger — filterable by kind and searchable by name,
  *  receipt, supplier or reason. */
 export default function TransactionHistory({ t, me, item }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange, sessionLabel, sessionFilter, rangeText } = useReportRange(me)
+  const { fromD, toD, setFromD, setToD, from, to, inRange, sessionLabel, sessionFilter, rangeText , tillsApi } = useReportRange(me)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ activity_from: fromISO, activity_to: toISO, limit: 500 }), [fromISO, toISO])
@@ -193,7 +193,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
     <div data-report-root className="space-y-5">
       <RangePanel
         t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD}
-        onCsv={buildCsv} ready={ready} title="Transaction history" me={me} item={item}
+        onCsv={buildCsv} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Transaction history" me={me} item={item}
         sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText}
       />
 

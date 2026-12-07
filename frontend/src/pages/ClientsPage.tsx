@@ -15,7 +15,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, checkoutRelease, clientKey, enabledMethods, stayLength, useBranchProfile, validMethod,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, checkoutRelease, clientKey, enabledMethods, methodNeedsRef, stayLength, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
   type ClientRow, type ConvertStayResult, type CreditTransfer, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
@@ -1867,7 +1867,7 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
    *  whose account the advance landed on. */
   onConfirm: (req: CheckoutRequest, movedTo?: string) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const due = Number(b.due)
   const held = checkoutRelease(b, useNow(60_000).getTime())
   const [settle, setSettle] = useState<'keep' | 'refund' | 'transfer'>('keep')
@@ -1900,9 +1900,9 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
   }, [busy, onClose])
 
   // Refunds leave through the open till — same gate collecting money has.
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
-  const tillBlock = tills.loading && !tills.data ? ''
+  const tillBlock = !tills.resolved ? ''
     : !open ? 'The till is closed — open it on the Counter page before handing money out.'
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
 
@@ -2396,7 +2396,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   onDone: (next: Booking) => void
 }) {
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const [room, setRoom] = useState<Room | null>(() => rooms.find((r) => r.id === b.room) ?? null)
   const [roomQ, setRoomQ] = useState('')
   const [err, setErr] = useState('')
@@ -2404,7 +2404,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   const [applyCredit, setApplyCredit] = useState(true)
   const due = Math.max(0, Number(b.balance))
   const [pay, setPay] = useState<CheckinPayState>(() => blankCheckinPay(due))
-  const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
+  const tillOpen = tills.data != null
   // A settled bill skips the pay form — there's simply nothing to collect.
   const collectable = due > 0
 
@@ -2644,7 +2644,7 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
   onClose: () => void
   onDone: (next: Booking, applied: ConvertStayResult['applied']) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
   const [room, setRoom] = useState<Room | null>(() => rooms.find((r) => r.id === b.room) ?? null)
   const [roomQ, setRoomQ] = useState('')
@@ -2700,7 +2700,7 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
   useEffect(() => {
     setPay((p) => (amtTouched.current || p.method === 'later' ? p : { ...p, amount: topupDue > 0 ? String(topupDue) : '' }))
   }, [topupDue])
-  const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
+  const tillOpen = tills.data != null
   // Nothing left to collect once credit covers the shortfall — no pay form.
   const collectable = topupDue > 0
   const ok = !!room && freeNow(room) && newEndMs > now && !(collectable && tillOpen && !checkinPayRequest(pay))
@@ -2956,7 +2956,7 @@ function CancelStay({ t, b, me, onClose, onDone }: {
   onClose: () => void
   onDone: (next: Booking, settle: CancelSettle, amount: number) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const paid = Number(b.paid)
   const [settle, setSettle] = useState<CancelSettle>('refund')
   const [method, setMethod] = useState<PaymentMethod>('cash')
@@ -2976,9 +2976,9 @@ function CancelStay({ t, b, me, onClose, onDone }: {
   }, [busy, onClose])
 
   // Refunds leave through the open till — same gate collecting money has.
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
-  const tillBlock = tills.loading && !tills.data ? ''
+  const tillBlock = !tills.resolved ? ''
     : !open ? 'The till is closed — open it on the Counter page before handing money out.'
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
 
@@ -3538,7 +3538,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
   onClose: () => void
   onDone: (next: Booking, applied: PayResult['applied']) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const live = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
   const [extra, setExtra] = useState(0)
   /** Hours past the booked checkout — prefilled from the clock, the desk can adjust. */
@@ -3580,7 +3580,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
 
   // 'later' and 'balance' move no money — both are marker rows.
   const marker = method === 'later' || method === 'balance'
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   // Money paid earlier files into the receptionist's till that held it — the
   // pick appears when the paid time falls outside the open till's window, and
@@ -3607,7 +3607,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
   }, [tillNeeded, shownPaidAt, till, open?.id, tillPicks.sessions])
   // A picked session stands in for an open till; only another receptionist's
   // live till still blocks collecting.
-  const tillBlock = tills.loading && !tills.data ? ''
+  const tillBlock = !tills.resolved ? ''
     : !open ? (till ? '' : 'The till is closed — pick the session this money was received in.')
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
 
@@ -3654,7 +3654,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
     if (method2 && !collectMethods.some((m) => m.value === method2)) setMethod2('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collectMethods, methods])
-  const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+  const needsRef = methodNeedsRef
   const legLabel = (m: PaymentMethod | '') => COLLECT_METHODS.find((o) => o.value === m)?.label ?? 'Amount'
   // Split legs — a leg the desk hasn't typed into auto-fills to the rest of
   // the target total; typing either side settles the other to the remainder.
@@ -4004,7 +4004,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
   onClose: () => void
   onDone: (next: Booking, applied: AddPackageResult['applied']) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const catalogue = useApi(bnb.packages)
   const [pkg, setPkg] = useState<ExtraPackage | null>(null)
   const [qty, setQty] = useState(1)
@@ -4031,16 +4031,16 @@ function AddPackage({ t, b, me, onClose, onDone }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
 
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
-  const tillBlock = tills.loading && !tills.data ? ''
+  const tillBlock = !tills.resolved ? ''
     : !open ? 'The till is closed — open it on the Counter page before collecting money.'
     : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
 
   const sellable = (catalogue.data ?? []).filter((p) => p.status === 'active')
   const party = [b.guest_name, ...(b.companions ?? []).map((c) => c.name)]
   const lineTotal = pkg ? Number(pkg.amount) * qty : 0
-  const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+  const needsRef = methodNeedsRef
   // "Pay later" collects nothing — the package just stays on the bill.
   const ok = !!pkg && (!payNow || (!!method && (method === 'later' || ((!needsRef(method) || !!ref.trim()) && !tillBlock))))
 

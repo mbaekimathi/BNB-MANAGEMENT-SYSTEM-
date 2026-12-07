@@ -8,6 +8,7 @@ import Counter from './accounts/Counter'
 import Drawings from './accounts/Drawings'
 import Expenses from './accounts/Expenses'
 import IncomeRecords from './accounts/IncomeRecords'
+import KraTransactions from './accounts/KraTransactions'
 import StockPurchases from './accounts/StockPurchases'
 import TransactionHistory from './accounts/TransactionHistory'
 import type { AccountPageProps } from './accounts/types'
@@ -21,6 +22,7 @@ const PAGES: Record<string, ComponentType<AccountPageProps>> = {
   drawings: Drawings,
   commissions: Commissions,
   history: TransactionHistory,
+  kra: KraTransactions,
 }
 
 export default function AccountsPage({ item, t, me, view }: { item: NavItem; t: WorkspaceTheme; me: Employee; view?: string }) {

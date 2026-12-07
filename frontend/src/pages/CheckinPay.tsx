@@ -3,7 +3,7 @@ import { AlertTriangle, CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucid
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, Select } from '../components/hr/ui'
 import { parseApiError } from '../lib/api'
-import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod, type TillSession } from '../lib/bnb'
+import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, methodNeedsRef, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod, type TillSession, type TillStatus } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import type { WorkspaceTheme } from '../lib/workspaces'
 
@@ -12,9 +12,7 @@ const localDT = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6000
 const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
 const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
-/** Cash moves no paper trail; card/mobile/bank payments do — their transaction
- *  code is compulsory. 'other' keeps it optional. */
-const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+const needsRef = methodNeedsRef
 
 /** What the desk captures when checking in a reservation — the method, what
  *  was received, its transaction code and when it moved. `split` adds a
@@ -76,20 +74,20 @@ export function checkinPayRequest(pay: CheckinPayState): CheckinRequest | null {
  *  branch's recent closed ones, fetched around the paid-at time so a backdated
  *  payment offers the sessions that were running then. */
 export function useTillPicks(paidAt: string | null | undefined) {
-  const openQ = useApi(() => bnb.tills({ open: '1' }))
+  const openQ = useApi(bnb.currentTill)
   const paidMs = paidAt ? new Date(paidAt).getTime() : NaN
   // Sessions overlapping the paid-at time — the window floored to a day so a
   // ticking "now" default doesn't refire the query every render.
   const from = new Date(Math.floor(Math.min(Number.isFinite(paidMs) ? paidMs : Date.now(), Date.now()) / 86_400_000) * 86_400_000 - 2 * 86_400_000).toISOString()
   const histQ = useApi(() => bnb.tills({ from }), [from])
-  const open = (openQ.data ?? []).find((s) => s.status === 'open') ?? null
+  const open = openQ.data
   const sessions = (histQ.data ?? []).filter((s) => s.id !== open?.id)
-  return { open, sessions, loading: (openQ.loading && !openQ.data) || (histQ.loading && !histQ.data) }
+  return { open, sessions, loading: !openQ.resolved || !histQ.resolved }
 }
 
 /** The session a paid-at time suggests — the closed session whose window
  *  contains it; '' when it lands inside the till open now. */
-export function suggestTill(open: TillSession | null, sessions: TillSession[], paidAt: string): string {
+export function suggestTill(open: TillStatus | null, sessions: TillSession[], paidAt: string): string {
   const ms = paidAt ? new Date(paidAt).getTime() : NaN
   if (!ms || !Number.isFinite(ms)) return ''
   if (open && ms >= new Date(open.opened_at).getTime()) return ''
@@ -101,13 +99,13 @@ export function suggestTill(open: TillSession | null, sessions: TillSession[], p
 
 /** Whether a paid-at time is backdated past the open till's start — the cue to
  *  offer the receptionist's-till pick (always offered while no till is open). */
-export const backdated = (open: TillSession | null, paidAt: string): boolean =>
+export const backdated = (open: TillStatus | null, paidAt: string): boolean =>
   !open || (!!paidAt && new Date(paidAt).getTime() < new Date(open.opened_at).getTime())
 
 /** The record stamp a payment carries when filed into `s` — the paid time
  *  clamped to just inside the session's window (mirrors the model's
  *  `TillSession.stamp_inside`, which the till report buckets on). */
-export function stampInside(s: TillSession, when: Date): Date {
+export function stampInside(s: { opened_at: string; closed_at: string | null }, when: Date): Date {
   const end = s.closed_at ? new Date(s.closed_at).getTime() : Date.now()
   return new Date(Math.min(Math.max(when.getTime(), new Date(s.opened_at).getTime()), end - 1))
 }
@@ -118,7 +116,7 @@ export function stampInside(s: TillSession, when: Date): Date {
 export function TillPick({ t, open, sessions, value, onChange, required, dayIso }: {
   t: WorkspaceTheme
   /** The session open now — its option reads "Current till". */
-  open: TillSession | null
+  open: TillStatus | null
   /** Past sessions to offer — the receptionist named on each held that till. */
   sessions: TillSession[]
   value: string
@@ -386,7 +384,7 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
   onClose: () => void
   onDone: (next: Booking) => void
 }) {
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   // The prop wins when the caller already knows the client's credit; the
   // rollup-key lookup fills it in otherwise.
   const creditQ = useApi(() => bnb.clientCredit(clientKey(b)))
@@ -402,7 +400,7 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [busy, onClose])
 
-  const tillOpen = (tills.data ?? []).some((s) => s.status === 'open')
+  const tillOpen = tills.data != null
   const creditTotal = credit ?? Number(creditQ.data?.total ?? 0)
   // Flagged on their account — a balance still owed on an earlier stay the
   // client checked out of on credit. The check-in goes ahead; the desk is told.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, parseApiError, share, type Employee, type Role } from './api'
+import { api, invalidateGetCache, parseApiError, share, type Employee, type Role } from './api'
 
 export interface EmployeeBrief {
   id: number
@@ -159,15 +159,15 @@ function memberForm(data: Record<string, unknown>, photo?: File | null) {
 }
 
 export const hr = {
-  summary: share(() => api.get<HRSummary>('/hr/summary/').then((r) => r.data)),
-  employees: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/employees/', { params }).then((r) => r.data)),
+  summary: share(() => api.get<HRSummary>('/hr/summary/').then((r) => r.data), 60_000),
+  employees: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/employees/', { params }).then((r) => r.data), 15_000),
   createEmployee: (data: EmployeeSignup, photo?: File | null) =>
     api.post<Employee>('/hr/employees/', memberForm({ ...data }, photo), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data),
   checkEmployeeCode: (code: string) =>
     api.get<{ code: string; available: boolean }>('/hr/employees/code-check/', { params: { code } }).then((r) => r.data),
   checkEmployeeEmail: (email: string) =>
     api.get<{ email: string; available: boolean }>('/hr/employees/email-check/', { params: { email } }).then((r) => r.data),
-  employeeChoices: share(() => api.get<EmployeeBrief[]>('/hr/employees/choices/').then((r) => r.data)),
+  employeeChoices: share(() => api.get<EmployeeBrief[]>('/hr/employees/choices/').then((r) => r.data), 120_000),
   /** `photo`: a File replaces the picture, `null` removes it, `undefined` keeps it. */
   updateEmployee: (id: number, data: EmployeeEdit, photo?: File | null) => {
     if (photo instanceof File) {
@@ -184,7 +184,7 @@ export const hr = {
   deleteEmployee: (id: number) => api.delete(`/hr/employees/${id}/`),
 
   /** Branch manager endpoints — scoped to the staff at their own branch. */
-  team: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/team/', { params }).then((r) => r.data)),
+  team: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/team/', { params }).then((r) => r.data), 15_000),
   registerMember: (data: MemberSignup, photo?: File | null) =>
     api.post<Employee>('/hr/team/', memberForm({ ...data }, photo), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data),
   updateMember: (id: number, data: EmployeeEdit, photo?: File | null) => {
@@ -198,29 +198,29 @@ export const hr = {
   suspendMember: (id: number) => api.post<Employee>(`/hr/team/${id}/suspend/`).then((r) => r.data),
   deleteMember: (id: number) => api.delete(`/hr/team/${id}/`),
 
-  attendance: share((date: string) => api.get<AttendanceRecord[]>('/hr/attendance/', { params: { date } }).then((r) => r.data)),
+  attendance: share((date: string) => api.get<AttendanceRecord[]>('/hr/attendance/', { params: { date } }).then((r) => r.data), 15_000),
   addAttendance: (data: Record<string, unknown>) => api.post<AttendanceRecord>('/hr/attendance/', data).then((r) => r.data),
   deleteAttendance: (id: number) => api.delete(`/hr/attendance/${id}/`),
 
-  myAttendance: share(() => api.get<MyAttendance>('/hr/my-attendance/').then((r) => r.data)),
+  myAttendance: share(() => api.get<MyAttendance>('/hr/my-attendance/').then((r) => r.data), 15_000),
   clock: (action: ClockAction) => api.post<AttendanceRecord>('/hr/my-attendance/', { action }).then((r) => r.data),
 
-  leave: share((status?: LeaveStatus) => api.get<LeaveRecord[]>('/hr/leave/', { params: status ? { status } : {} }).then((r) => r.data)),
+  leave: share((status?: LeaveStatus) => api.get<LeaveRecord[]>('/hr/leave/', { params: status ? { status } : {} }).then((r) => r.data), 15_000),
   addLeave: (data: Record<string, unknown>) => api.post<LeaveRecord>('/hr/leave/', data).then((r) => r.data),
   decideLeave: (id: number, decision: 'approve' | 'reject') => api.post<LeaveRecord>(`/hr/leave/${id}/${decision}/`).then((r) => r.data),
 
-  payroll: share((period: string) => api.get<PayrollRecord[]>('/hr/payroll/', { params: { period } }).then((r) => r.data)),
+  payroll: share((period: string) => api.get<PayrollRecord[]>('/hr/payroll/', { params: { period } }).then((r) => r.data), 15_000),
   addPayroll: (data: Record<string, unknown>) => api.post<PayrollRecord>('/hr/payroll/', data).then((r) => r.data),
   payPayroll: (id: number) => api.post<PayrollRecord>(`/hr/payroll/${id}/pay/`).then((r) => r.data),
   deletePayroll: (id: number) => api.delete(`/hr/payroll/${id}/`),
 
   /** Branch manager endpoints — task types and assignments scoped to their branch. */
-  taskTypes: share(() => api.get<TaskType[]>('/hr/task-types/').then((r) => r.data)),
+  taskTypes: share(() => api.get<TaskType[]>('/hr/task-types/').then((r) => r.data), 60_000),
   addTaskType: (data: { name: string; description: string }) => api.post<TaskType>('/hr/task-types/', data).then((r) => r.data),
   updateTaskType: (id: number, data: { name: string; description: string }) => api.patch<TaskType>(`/hr/task-types/${id}/`, data).then((r) => r.data),
   deleteTaskType: (id: number) => api.delete(`/hr/task-types/${id}/`),
 
-  tasks: share((params: Record<string, string> = {}) => api.get<TaskAssignment[]>('/hr/task-assignments/', { params }).then((r) => r.data)),
+  tasks: share((params: Record<string, string> = {}) => api.get<TaskAssignment[]>('/hr/task-assignments/', { params }).then((r) => r.data), 15_000),
   addTask: (data: Record<string, unknown>) => api.post<TaskAssignment>('/hr/task-assignments/', data).then((r) => r.data),
   updateTask: (id: number, data: Record<string, unknown>) => api.patch<TaskAssignment>(`/hr/task-assignments/${id}/`, data).then((r) => r.data),
   setTaskStatus: (id: number, action: TaskStatusAction) => api.post<TaskAssignment>(`/hr/task-assignments/${id}/${action}/`).then((r) => r.data),
@@ -232,6 +232,9 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  /** First answer received — a resolved `null` (e.g. "no open till") stays
+   *  distinguishable from not-yet-asked, unlike `data`-truthiness checks. */
+  const [resolved, setResolved] = useState(false)
   const [tick, setTick] = useState(0)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const run = useCallback(load, deps)
@@ -239,16 +242,24 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []) {
   useEffect(() => {
     let live = true
     setLoading(true)
-    run()
+    /** Deferred so a loader throwing synchronously lands in the same catch as a
+     *  rejected request — a crash in the loader can't wedge the page on its
+     *  loading state. */
+    Promise.resolve()
+      .then(run)
       .then((d) => live && (setData(d), setError('')))
       .catch((e) => live && setError(parseApiError(e).message))
-      .finally(() => live && setLoading(false))
+      .finally(() => live && (setLoading(false), setResolved(true)))
     return () => {
       live = false
     }
   }, [run, tick])
 
-  return { data, error, loading, reload: () => setTick((n) => n + 1), setData }
+  /** An explicit reload always means "ask the server" — drop the shared GET
+   *  cache first so the pull can't be answered from inside a freshness window
+   *  (error retries and poll ticks are the fresh paths). */
+  const reload = () => { invalidateGetCache(); setTick((n) => n + 1) }
+  return { data, error, loading, resolved, reload, setData }
 }
 
 const money = new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 2 })

@@ -24,7 +24,7 @@ const EMPTY_FORM: FormState = { category: 'supplies', name: '', amount: '', supp
 export default function Expenses({ t, me }: AccountPageProps) {
   const { data, error, loading, reload, setData } = useApi(bnb.expenses)
   const suppliers = useApi(bnb.suppliers)
-  const tills = useApi(() => bnb.tills({ open: '1' }))
+  const tills = useApi(bnb.currentTill)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [busy, setBusy] = useState(false)
@@ -39,7 +39,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
   const rows = data ?? []
   /** Records are tied to a till session — the popup only opens on a till this
    *  user holds (receptionists are locked to the session they opened). */
-  const open = (tills.data ?? []).find((s) => s.status === 'open')
+  const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const totals = {
     /** Commission payouts split off ordinary spending — they're expenses with
@@ -222,7 +222,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
               </Select>
             </div>
           </Dialog>
-        ) : tills.data ? (
+        ) : tills.resolved ? (
           <TillGateDialog t={t} onClose={close} owner={open && me.role === 'branch_receptionist' ? open.opened_by_name : null} />
         ) : null)}
       </AnimatePresence>
