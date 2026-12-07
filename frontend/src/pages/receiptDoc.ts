@@ -277,10 +277,43 @@ const paymentSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: strin
     </div>`
 }
 
-/** Print the receipt for a single payment — see `paymentSlip` for the slip. */
+/** A reprint's slip — trimmed to the audit essentials so re-running a
+ *  session's receipts feeds a fraction of the full slip's paper: the
+ *  company's name without the logo, the receipt number, amount, payer,
+ *  method, time, client and balance. */
+const reprintSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: string, n: number, of: number) => {
+  const rooms = roomsOf(b)
+  return `
+    <div class="rc-doc">
+      <div class="rc-brand">
+        <p class="rc-company">${escHtml(c.name)}</p>
+        ${c.code ? `<p class="rc-contact">Branch ${escHtml(c.code)}</p>` : ''}
+      </div>
+      ${dash}
+      ${docTitle('Payment receipt', [
+        refOf(b),
+        `Reprinted ${escHtml(generated)}${of > 1 ? ` · slip ${n} of ${of}` : ''}`,
+      ])}
+      <p class="rc-ref">${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)}` : refOf(b)}</p>
+      ${dash}
+      <div class="rc-amount"><span>Amount received</span><strong>${escHtml(formatMoney(p.amount))}</strong></div>
+      ${dash}
+      ${row('Received from', p.payer)}
+      ${row('Method', p.ref ? `${p.method} · ${p.ref}` : p.method)}
+      ${row('Time paid', fmtDT(p.when))}
+      ${row('Client', rooms ? `${b.guest_name} · ${rooms}` : b.guest_name)}
+      ${dash}
+      ${balanceRow(b)}
+      ${b.tax_reference ? `${dash}<p class="rc-note">Tax reference: ${escHtml(b.tax_reference)} · VAT 16% ${escHtml(formatMoney(b.tax))}</p>` : ''}
+    </div>`
+}
+
+/** Print the receipt for a single payment — the full slip for the desk's
+ *  first print, the trimmed one for a reprint. */
 export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: { reprint?: boolean } = {}) {
   const c = await companyOf()
-  printHost().innerHTML = paymentSlip(b, p, c, stamp(), !!opts.reprint)
+  const generated = stamp()
+  printHost().innerHTML = opts.reprint ? reprintSlip(b, p, c, generated, 0, 0) : paymentSlip(b, p, c, generated, false)
   await printDoc()
 }
 
@@ -290,6 +323,9 @@ export async function printPaymentReceipts(list: { b: Booking; p: ReceiptPayment
   if (!list.length) return
   const c = await companyOf()
   const generated = stamp()
-  printHost().innerHTML = list.map(({ b, p }, i) => paymentSlip(b, p, c, generated, !!opts.reprint, i + 1, list.length)).join('')
+  const reprint = !!opts.reprint
+  printHost().innerHTML = list
+    .map(({ b, p }, i) => reprint ? reprintSlip(b, p, c, generated, i + 1, list.length) : paymentSlip(b, p, c, generated, false, i + 1, list.length))
+    .join('')
   await printDoc()
 }

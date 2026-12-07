@@ -67,4 +67,23 @@ import{J as e,P as t}from"./notifications-DzhYPDdK.js";import{i as n,o as r,r as
       ${t.tax_reference?`<p class="rc-note">Tax reference: ${i(t.tax_reference)} · VAT 16% ${i(e(t.tax))}</p>`:``}
       <p class="rc-thanks">Thank you for staying with us</p>
       <p class="rc-meta">${i(r.name)}${r.code?` · Branch ${i(r.code)}`:``}</p>
-    </div>`};async function T(e,t,n={}){let i=await a();u().innerHTML=w(e,t,i,r(),!!n.reprint),await m()}async function E(e,t={}){if(!e.length)return;let n=await a(),i=r();u().innerHTML=e.map(({b:r,p:a},o)=>w(r,a,n,i,!!t.reprint,o+1,e.length)).join(``),await m()}export{o as a,C as i,T as n,E as r,s as t};
+    </div>`},T=(t,n,r,a,o,s)=>{let l=x(t);return`
+    <div class="rc-doc">
+      <div class="rc-brand">
+        <p class="rc-company">${i(r.name)}</p>
+        ${r.code?`<p class="rc-contact">Branch ${i(r.code)}</p>`:``}
+      </div>
+      ${d}
+      ${g(`Payment receipt`,[S(t),`Reprinted ${i(a)}${s>1?` · slip ${o} of ${s}`:``}`])}
+      <p class="rc-ref">${n.receipt===`—`?S(t):`Receipt ${i(n.receipt)}`}</p>
+      ${d}
+      <div class="rc-amount"><span>Amount received</span><strong>${i(e(n.amount))}</strong></div>
+      ${d}
+      ${_(`Received from`,n.payer)}
+      ${_(`Method`,n.ref?`${n.method} · ${n.ref}`:n.method)}
+      ${_(`Time paid`,c(n.when))}
+      ${_(`Client`,l?`${t.guest_name} · ${l}`:t.guest_name)}
+      ${d}
+      ${b(t)}
+      ${t.tax_reference?`${d}<p class="rc-note">Tax reference: ${i(t.tax_reference)} · VAT 16% ${i(e(t.tax))}</p>`:``}
+    </div>`};async function E(e,t,n={}){let i=await a(),o=r();u().innerHTML=n.reprint?T(e,t,i,o,0,0):w(e,t,i,o,!1),await m()}async function D(e,t={}){if(!e.length)return;let n=await a(),i=r(),o=!!t.reprint;u().innerHTML=e.map(({b:t,p:r},a)=>o?T(t,r,n,i,a+1,e.length):w(t,r,n,i,!1,a+1,e.length)).join(``),await m()}export{o as a,C as i,E as n,D as r,s as t};
