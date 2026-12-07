@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -234,7 +235,9 @@ class VoidPaymentTests(APITestCase):
         room = Room.objects.create(branch=self.branch, name="Suite 9", room_type=Room.Type.TWIN, price="5000", commission="500")
         b = self.referred(room)
         self.pay(b, amount="5000", method="cash")
-        self.pay(b, amount="5000", method="cash")
+        # A genuinely second payment lands past the double-tap window.
+        with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
+            self.pay(b, amount="5000", method="cash")
         legs = list(BookingPayment.objects.filter(booking=b).order_by("pk"))
         # Each half of the bill paid out 500 of the 1000 voucher.
         self.assertEqual(

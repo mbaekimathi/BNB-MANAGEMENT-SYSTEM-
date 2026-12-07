@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.db.models import Sum
 from django.utils import timezone
@@ -78,12 +79,26 @@ class ReferralPayoutTests(APITestCase):
         self.assertEqual(expense.amount, Decimal("500.00"))
         self.assertEqual(expense.method, "mpesa")
 
-        # The rest pays out as the client settles.
-        r = self.pay(b, amount="5000", method="cash")
+        # The rest pays out as the client settles — a genuinely second payment
+        # lands past the double-tap window.
+        with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
+            r = self.pay(b, amount="5000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(Expense.objects.filter(referral=ref).count(), 2)
         ref.refresh_from_db()
         self.assertEqual(ref.outstanding_commission, 0)
+
+    def test_not_paid_still_settles_what_was_collected(self):
+        """'not_paid' leaves the voucher to auto-pay — but money the client
+        already handed over settles what it matured on the spot."""
+        b = self.book(
+            payments=[{"guest": 0, "amount": "10000", "method": "cash"}],
+            referrer_payout_status="not_paid", referrer_payout_method="mpesa",
+        )
+        expense = Expense.objects.get(referral__booking=b)
+        # Two of three billed nights paid → two days' commission out via M-Pesa.
+        self.assertEqual(expense.amount, Decimal("1000.00"))
+        self.assertEqual(expense.method, "mpesa")
 
     def test_partial_payout(self):
         """'partial' pays a named amount now — the rest auto-pays later."""
@@ -310,6 +325,58 @@ class ReferralPayoutTests(APITestCase):
         self.assertEqual(r.json()["applied"]["commission_reverted"], "1000.00")
         expense = Expense.objects.get(referral=ref)
         self.assertEqual(expense.amount, Decimal("500.00"))
+
+    def test_proceed_pays_every_night_the_advance_covers(self):
+        """The stay proceeds on the client's held advance — every night that
+        money now buys matures its commission the same day and pays them all
+        out in one go."""
+        # A one-night stay whose checkout already passed — the 15000 prepay
+        # holds the next two nights in advance.
+        r = self.client.post("/api/bnb/bookings/", {
+            "room": self.room.id, "guest_name": "Referred Guest", "guest_phone": "0712345678",
+            "guests": 1, "kind": "stay",
+            "start": (timezone.now() - timedelta(hours=60)).isoformat(),
+            "end": (timezone.now() - timedelta(hours=36)).isoformat(),
+            "referrer_name": "JANE MWANGI",
+            "payments": [{"guest": 0, "amount": "15000", "method": "cash"}],
+            "referrer_payout_status": "paid",
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        b = Booking.objects.get(pk=r.json()["id"])
+        ref = Referral.objects.get(booking=b)
+        # Only the one billed night earned — its day's commission paid out.
+        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("500.00"))
+
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/proceed/", {}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        # The two nights the advance covered matured at once — 500 × 2 pays out.
+        self.assertEqual(r.json()["applied"]["commission_paid"], "1000.00")
+        expense = Expense.objects.filter(referral=ref).latest("created_at")
+        self.assertEqual(expense.amount, Decimal("1000.00"))
+        ref.refresh_from_db()
+        self.assertEqual(ref.outstanding_commission, 0)
+
+    def test_stay_extension_settles_the_new_nights(self):
+        """Pushing checkout out through Edit stay matures the extra nights'
+        commission on money the client already paid — it settles on the save."""
+        # The 25000 prepay covers two nights past the booked span in advance.
+        b = self.book(
+            payments=[{"guest": 0, "amount": "25000", "method": "cash"}],
+            referrer_payout_status="paid",
+        )
+        ref = Referral.objects.get(booking=b)
+        paid_so_far = Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"]
+
+        r = self.client.patch(f"/api/bnb/bookings/{b.pk}/", {
+            "end": (b.end + timedelta(days=2)).isoformat(),
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        ref.refresh_from_db()
+        self.assertEqual(ref.outstanding_commission, 0)
+        self.assertEqual(
+            Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"],
+            paid_so_far + Decimal("1000.00"),
+        )
 
     def test_redeemed_credit_matures_the_voucher(self):
         """House credit settling the room bill charges the commission like

@@ -1752,6 +1752,11 @@ class BookingSerializer(serializers.ModelSerializer):
                     auto_payout=True,
                 )
                 self._settle_payout(referral, ref_payout_status, ref_payout_amount)
+                # 'not_paid' (or a flow that sends no payout choice) leaves the
+                # voucher to auto-pay — money the client already handed over
+                # settles what it matured on the spot.
+                if not ref_payout_status or ref_payout_status == "not_paid":
+                    referral.auto_settle()
         return booking
 
     def update(self, instance, validated_data):
@@ -1767,6 +1772,9 @@ class BookingSerializer(serializers.ModelSerializer):
         ref_payout_amount = validated_data.pop("referrer_payout_amount", None)
         ref_note_sent = "referrer_note" in validated_data
         ref_note = validated_data.pop("referrer_note", None)
+        # The span before the edit — a pushed-out end (or an earlier start)
+        # matures commission on money the client already paid.
+        old_span = (instance.start, instance.end)
         for key, value in validated_data.items():
             setattr(instance, key, value)
         # Companion dicts, or the booking's existing companions as dict-shaped rows.
@@ -1793,9 +1801,11 @@ class BookingSerializer(serializers.ModelSerializer):
                 referral, ref_created = Referral.objects.update_or_create(booking=instance, defaults=defaults)
                 if ref_created:
                     # Like a referral named at registration — later payments
-                    # settle what's still owed automatically.
+                    # settle what's still owed automatically, and money the
+                    # client already paid settles what it matured on the spot.
                     referral.auto_payout = True
                     referral.save(update_fields=["auto_payout"])
+                    referral.auto_settle()
             # When companions or payments are sent, the whole list is replaced — payment
             # guests map onto the party that results (new or existing).
             if companions is not None:
@@ -1812,10 +1822,11 @@ class BookingSerializer(serializers.ModelSerializer):
                 self._save_payments(instance, people, payments or [])
                 self._save_packages(instance, people, packages or [])
             # A payout choice sent with the edit settles against whatever the
-            # client's payments matured; rewritten payments otherwise settle
-            # themselves through the referral's auto-pay.
+            # client's payments matured; rewritten payments or a stay whose
+            # span just grew otherwise settle themselves through auto-pay.
             referral = Referral.objects.filter(booking=instance).first()
-            if referral and (ref_payout_status or payments is not None):
+            span_changed = (instance.start, instance.end) != old_span
+            if referral and (ref_payout_status or payments is not None or span_changed):
                 if ref_payout_status:
                     self._settle_payout(referral, ref_payout_status, ref_payout_amount)
                 else:

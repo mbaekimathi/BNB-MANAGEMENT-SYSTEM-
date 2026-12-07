@@ -846,8 +846,15 @@ class BookingViewSet(
                 )
             booking.end = end + timedelta(days=nights)
             booking.save(update_fields=["end", "updated_at"])
+            # The nights the held advance just bought mature the referral's
+            # commission too — every covered night settles out at once.
+            referral = getattr(booking, "referral", None)
+            payout = referral.auto_settle(created_by=request.user) if referral else None
         _clear_prefetch(booking)
-        return Response(self.get_serializer(booking).data)
+        data = self.get_serializer(booking).data
+        if payout:
+            data["applied"] = {"commission_paid": str(payout.amount)}
+        return Response(data)
 
     @action(detail=True, methods=["post"])
     def cancel(self, request, pk=None):

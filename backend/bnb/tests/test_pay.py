@@ -263,8 +263,8 @@ class PayTests(APITestCase):
     def test_extend_from_held_balance(self):
         """An overpayment held on the booking covers extra nights — a
         'balance' marker records the stretch without money moving."""
-        b = self.book()
-        r = self.pay(b, amount="20000", method="cash")   # bill 15000 → holds 5000
+        b = self.book(end_offset_d=2)                    # bill 15000
+        r = self.pay(b, amount="20000", method="cash")   # holds 5000
         self.assertEqual(r.status_code, 200, r.content)
         end = b.end
         r = self.pay(b, amount="0", method="balance", extend_nights=1)
@@ -280,7 +280,7 @@ class PayTests(APITestCase):
     def test_balance_partial_leaves_rest_due(self):
         """Held balance covering only part of the stretch leaves the rest
         owing on the bill."""
-        b = self.book()                                   # bill 15000
+        b = self.book(end_offset_d=2)                     # bill 15000
         self.pay(b, amount="16000", method="cash")        # holds 1000
         r = self.pay(b, amount="0", method="balance", extend_nights=1)   # +5000
         self.assertEqual(r.status_code, 200, r.content)
@@ -289,7 +289,7 @@ class PayTests(APITestCase):
     def test_balance_marker_needs_no_till(self):
         """Settling from the held balance moves no money — it works while
         the counter is shut."""
-        b = self.book()
+        b = self.book(end_offset_d=2)
         r = self.pay(b, amount="20000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
         self.till.closed_at = timezone.now()
