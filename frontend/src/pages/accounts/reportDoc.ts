@@ -248,11 +248,20 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
     `<body style="margin:0"><div class="report-doc" style="width:${contentPx}px">${docHtml(doc, c, stamp(), clone.innerHTML)}</div></body></html>`
   document.body.appendChild(iframe)
   try {
-    const idoc = iframe.contentDocument!
     await loaded
+    /** The srcdoc document replaces the iframe's initial about:blank, so the
+     *  document must be read after load — a reference grabbed earlier goes
+     *  stale and every lookup misses. A short poll covers engines whose load
+     *  event fires ahead of the new document settling. */
+    let idoc = iframe.contentDocument
+    let host = idoc?.querySelector<HTMLElement>('.report-doc') ?? null
+    for (let i = 0; !host && i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 100))
+      idoc = iframe.contentDocument
+      host = idoc?.querySelector<HTMLElement>('.report-doc') ?? null
+    }
+    if (!idoc || !host) return
     await idoc.fonts?.ready
-    const host = idoc.querySelector<HTMLElement>('.report-doc')
-    if (!host) return
     await Promise.all(
       Array.from(host.querySelectorAll('img')).map((img) =>
         img.complete ? null : new Promise<void>((r) => { img.onload = img.onerror = () => r() }),
