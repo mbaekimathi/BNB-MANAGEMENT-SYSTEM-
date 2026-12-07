@@ -80,6 +80,9 @@ const balText = (n: number) => (n > 0 ? formatMoney(n) : n < 0 ? `Excess ${forma
 interface Txn {
   id: string
   date: string
+  /** The record's filing stamp (`created_at`) — the ledger sorts on it so a
+   *  just-entered row always tops the list even when the money moved earlier. */
+  at: string
   kind: string
   detail: string
   ref: string
@@ -171,6 +174,13 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
     ...(system ? { scope: 'all' as const } : {}),
   }
   const { data, error, loading, reload } = useApi(() => bnb.clientRollup(params), [params.from, params.to, system])
+  /** The directory's money columns read live — payments landing on another
+   *  screen refresh in on the client portal's poll cadence. */
+  useEffect(() => {
+    const id = setInterval(reload, 30_000)
+    return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const clients = data?.clients ?? []
   const selected = clients.find((c) => c.key === selKey)
@@ -455,8 +465,11 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
    *  to take a checkout's held advance; outgoing waits on the receiver and
    *  the desk can pull it back. */
   const transfers = useApi(() => bnb.creditTransfers({ status: 'pending' }), [c.key])
+  /** The ledger polls on the transfers cadence — a payment recorded on
+   *  another screen, tab or device reaches this open page on the next tick
+   *  instead of waiting on a manual refresh. */
   useEffect(() => {
-    const id = setInterval(transfers.reload, 30_000)
+    const id = setInterval(() => { reloadBookings(); houseStays.reload(); transfers.reload() }, 30_000)
     return () => clearInterval(id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -519,13 +532,13 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     const out: Txn[] = []
     for (const b of bookings ?? []) {
       const where = `Booking #${b.id} · ${b.room_name ?? 'Room'}`
-      if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
+      if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, at: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
       for (const p of b.payments ?? []) {
         // Only real money gets a receipt — pay-later markers carry no amount.
-        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 && !p.voided_at ? { b, p: receiptPayment(p) } : undefined, pay: { b, p }, voided: !!p.voided_at })
+        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, at: p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 && !p.voided_at ? { b, p: receiptPayment(p) } : undefined, pay: { b, p }, voided: !!p.voided_at })
       }
     }
-    return out.sort((a, b) => b.date.localeCompare(a.date))
+    return out.sort((a, b) => b.at.localeCompare(a.at))
   }, [bookings])
 
   // Live totals come from the booking ledger — the rollup row `c` only refreshes
@@ -1404,7 +1417,12 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
             const src = x.src
             return (
             <tr key={x.id} className={`border-b last:border-b-0 ${t.sidebarDivider} ${x.voided ? 'opacity-60' : ''}`}>
-              <td className="whitespace-nowrap px-3 py-2.5 text-xs">{fmtDT(x.date)}</td>
+              <td className="whitespace-nowrap px-3 py-2.5 text-xs">
+                {fmtDT(x.date)}
+                {x.at.slice(0, 16) !== x.date.slice(0, 16) && (
+                  <span className={`block text-[10px] ${t.muted}`}>rec. {fmtDT(x.at)}</span>
+                )}
+              </td>
               <td className="px-3 py-2.5 text-xs">
                 <span className="inline-flex items-center gap-1">
                   <Pill tone={x.kind === 'Deposit' ? 'amber' : 'green'}>{x.kind}</Pill>
@@ -3582,8 +3600,8 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
   const marker = method === 'later' || method === 'balance'
   const open = tills.data
   const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
-  // Money paid earlier files into the receptionist's till that held it — the
-  // pick appears when the paid time falls outside the open till's window, and
+  // Money paid earlier files into the till open now by default — the pick to
+  // a past session appears when the paid time falls outside its window, and
   // stands in for an open till entirely while the counter is shut.
   const tillPicks = useTillPicks(marker ? null : shownPaidAt)
   const tillNeeded = !!method && !marker && backdated(open ?? null, shownPaidAt)

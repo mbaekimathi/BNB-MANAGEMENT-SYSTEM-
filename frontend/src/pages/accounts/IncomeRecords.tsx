@@ -352,7 +352,9 @@ function Deposits({ t, me, bookings }: { t: WorkspaceTheme; me: Employee; bookin
 function AdvancePayments({ t, me, bookings }: { t: WorkspaceTheme; me: Employee; bookings: Booking[] }) {
   const rows = bookings
     .flatMap((b) => b.payments.map((p) => ({ b, p })))
-    .sort((a, z) => (z.p.paid_at ?? z.p.created_at).localeCompare(a.p.paid_at ?? a.p.created_at))
+    // Filing stamp order — a just-recorded row tops the list even when its
+    // paid-at is backdated, so late-entered money never looks missing.
+    .sort((a, z) => z.p.created_at.localeCompare(a.p.created_at))
   return (
     <Panel t={t} title="Advance payments received">
       {!rows.length ? (

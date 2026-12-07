@@ -58,33 +58,52 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     const all = bookings.data ?? []
     const live = all.filter((b) => b.status !== 'cancelled')
     const stays = live.filter((b) => overlaps(b.start, b.end))
-    /** Guest receipts inside the period — the actual money coming in. The
-     *  same legs the till counts: any booking status (a cancelled booking's
-     *  receipt really entered the drawer), live payments only, bucketed on
-     *  their filing stamp (`created_at`) so the channel totals always agree
-     *  with a session's `*_in` figures. */
-    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)))
-      .sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p)))
-    /** Refunds handed back in the period — negative legs, money out of the
-     *  till like a drawing. */
-    const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inRange(fileTime(p)))
-    const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
-    /** Branch spending inside the period. */
-    const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
-    const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at))
-    /** Kiosk takings in the period — held at the kiosk, never in the till. */
-    const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at))
-    /** Kiosk stock deliveries — `amount_paid` is what actually left the branch. */
-    const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at))
-    /** Money pulled out of the till mid-session, per channel. The session
-     *  filter's own list already applies the membership rule (a picked day
-     *  counts every session touching it; wider windows claim a session where
-     *  it ended — a 30th–1st till is the next month's). A picked session
-     *  narrows the figures to it alone. */
+    /** The period's till sessions — a till belongs to the day it opened, so
+     *  the filter's list already claims the ones this period owns. A picked
+     *  session narrows the figures to it alone. */
     const sessions = sessionFilter.selected == null
       ? sessionFilter.sessions
       : sessionFilter.sessions.filter((s) => s.id === sessionFilter.selected)
-    const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d }))).filter(({ d }) => inRange(d.created_at))
+    const sessionIds = new Set(sessions.map((s) => s.id))
+    /** Money only moves inside a till window — the desk can't collect or
+     *  spend with the till closed, and a `till` pick re-stamps the record
+     *  into the named session. So the flow rows count records stamped inside
+     *  a listed session's window, full span: money filed into a till that
+     *  opened before the period belongs to that session's own day — it
+     *  mustn't pad these sales while its balances stay outside the matrix.
+     *  The window isn't clipped to the period because the session's
+     *  expected/closing figures cover it whole — one set of books on both
+     *  sides is what lets a channel column foot to its closing balance. */
+    const inSession = (iso: string) => {
+      const d = new Date(iso)
+      return sessions.some((s) => d >= new Date(s.opened_at) && d < new Date(s.closed_at ?? Date.now()))
+    }
+    /** Session-owned records — expenses & stock buys carry the session id
+     *  straight, so it decides when recorded; a legacy row without one falls
+     *  back to the window test. */
+    const belongs = (sid: number | null | undefined, iso: string) => (sid != null ? sessionIds.has(sid) : inSession(iso))
+    /** Guest receipts filed inside the period's sessions — the actual money
+     *  coming in. The same legs the till counts: any booking status (a
+     *  cancelled booking's receipt really entered the drawer), live payments
+     *  only, bucketed on their filing stamp (`created_at`) so the channel
+     *  totals always agree with a session's `*_in` figures. */
+    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inSession(fileTime(p)))
+      .sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p)))
+    /** Refunds handed back through the period's sessions — negative legs,
+     *  money out of the till like a drawing. */
+    const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inSession(fileTime(p)))
+    const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
+    /** Branch spending filed under the period's sessions. */
+    const exp = (expenses.data ?? []).filter((e) => belongs(e.session, e.created_at))
+    const pur = (purchases.data ?? []).filter((p) => belongs(p.session, p.created_at))
+    /** Kiosk takings in the period — held at the kiosk, never in the till;
+     *  the kiosk needs no session, so its money keeps the calendar window. */
+    const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at))
+    /** Kiosk stock deliveries — `amount_paid` is what actually left the branch. */
+    const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at))
+    /** Money pulled out of the till mid-session, per channel — a drawing's
+     *  stamp sits inside its own session's window by construction. */
+    const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d })))
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest
      *  first. Commission rows carry their voucher (`ref`) so they can list the
      *  referred client, the house and the receipt in their own columns. */
@@ -136,8 +155,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       payments,
       /** Advance money taken on reservations — the prepaid slice of `payments`. */
       prepaid: sum(payments.filter(({ p }) => p.prepayment).map(({ p }) => Number(p.amount))),
-      /** Legacy deposits recorded inside the period — the other half of advances in. */
-      depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inRange(b.created_at)).map((b) => Number(b.deposit))),
+      /** Legacy deposits recorded inside the period's sessions — the other
+       *  half of advances in. A deposit can't be collected with the till
+       *  closed, so its stamp always lands inside a session window. */
+      depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at)).map((b) => Number(b.deposit))),
       /** Advance money still held at period end — everything collected on
        *  reservations yet to arrive, plus overpayments owed back to guests. */
       advHeld: sum(live.map((b) => {
@@ -147,11 +168,10 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** Advance utilised — earlier collections earned by this period's
        *  nights. Not a new sale; the money counted when it moved. */
       advUsed: sum(stays.map((b) => advanceUsed(b, from, to))),
-      deposits: sum(stays.map((b) => Number(b.deposit ?? 0))),
       /** VAT share of the period's collections — a memo figure: of the money
        *  in, how much is invoiced VAT on tax-referenced bookings. */
       taxIn: sum(payments.map(({ b, p }) => taxShare(b, Number(p.amount)))) +
-        sum(all.filter((b) => Number(b.deposit) > 0 && inRange(b.created_at)).map((b) => taxShare(b, Number(b.deposit)))),
+        sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at)).map((b) => taxShare(b, Number(b.deposit)))),
       /** VAT share handed back with the period's refunds — a negative memo. */
       taxRef: sum(refunds.map(({ b, p }) => taxShare(b, Number(p.amount)))),
       cashIn: by('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : [])),
@@ -207,7 +227,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       giftTotal: sum((referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at)).map((r) => Number(r.commission))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, expenses.data, purchases.data, tills.data, referrals.data, kioskSales.data, kioskBuys.data, fromD, toD, wdCash])
+  }, [bookings.data, expenses.data, purchases.data, tills.data, referrals.data, kioskSales.data, kioskBuys.data, fromD, toD, sessionFilter.selected, wdCash])
 
   /** Spending has no recorded channel — like the shift report, it's paid out of the
    *  cash drawer — unless the expense names the channel it left through (e.g. a
@@ -225,7 +245,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const commBank = expBy(['bank'], true)
   const commOther = report.commPaid - commCash - commMpesa - commVisa - commBank
   const spending = report.expPaid + report.purPaid
-  /** Till floats of the sessions overlapping the period — the opening row. */
+  /** Till floats of the period's sessions — the opening row. */
   const openBal = {
     cash: sum(report.sessions.map((s) => Number(s.opening_float))),
     mpesa: sum(report.sessions.map((s) => Number(s.opening_mpesa))),
@@ -287,7 +307,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const rowTotal = (r: MatrixRow) => sum([...chans.map((c) => r[c.key]), r.credits, r.kiosk].filter((c): c is number => c != null))
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
-  const totalIn = report.payments.reduce((s, { p }) => s + Number(p.amount), 0) + report.deposits + report.kioskIn
+  const totalIn = report.payments.reduce((s, { p }) => s + Number(p.amount), 0) + report.depIn + report.kioskIn
   const totalOut = spending + report.drawCash + report.drawMpesa + report.drawCard + report.refundCash + report.refundWd + report.refundMpesa + report.refundCard + report.kPurPaid
   const net = totalIn - totalOut
   const committed = report.expPending + report.purPending + report.kPurOwed + report.owed
@@ -419,6 +439,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
             </ListTable>
             <p className={`px-4 py-2 text-[10px] leading-relaxed ${t.muted}`}>
               Opening &amp; closing come from the till sessions in this period — a still-open till reads "Expected closing balance", and the variance row appears once its counted close is entered.
+              A till belongs to the day it opened, so the sales, spending and refund rows count the money filed inside these sessions' windows — anything stamped into a till that opened earlier stays on that session's own day.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
               Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
               Advance utilised = earlier collections earned by this period's nights — not a new sale.

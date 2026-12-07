@@ -85,12 +85,16 @@ export function useTillPicks(paidAt: string | null | undefined) {
   return { open, sessions, loading: !openQ.resolved || !histQ.resolved }
 }
 
-/** The session a paid-at time suggests — the closed session whose window
- *  contains it; '' when it lands inside the till open now. */
+/** The session a paid-at time suggests — a live till always takes the record
+ *  (''), so money entered now lands in today's till and reports; filing into
+ *  a closed session stays a deliberate pick, never the suggestion (auto-filing
+ *  there silently dropped payments out of the current till's report). With no
+ *  till open the closed session whose window holds the paid time is suggested —
+ *  a pick is required there for money to file at all. */
 export function suggestTill(open: TillStatus | null, sessions: TillSession[], paidAt: string): string {
   const ms = paidAt ? new Date(paidAt).getTime() : NaN
   if (!ms || !Number.isFinite(ms)) return ''
-  if (open && ms >= new Date(open.opened_at).getTime()) return ''
+  if (open) return ''
   const hit = sessions.find(
     (s) => s.closed_at && ms >= new Date(s.opened_at).getTime() && ms < new Date(s.closed_at).getTime(),
   )
@@ -139,20 +143,27 @@ export function TillPick({ t, open, sessions, value, onChange, required, dayIso 
   const picked = sessions.find((s) => String(s.id) === value)
   if (picked && !shown.includes(picked)) shown = [...shown, picked]
   return (
-    <Select
-      t={t} label="Received into" required={required} value={value} onChange={(e) => onChange(e.target.value)}
-    >
-      {open ? (
-        <option value="">Current till · {open.opened_by_name ?? 'open now'} · {fmtDT(open.opened_at)} – now</option>
-      ) : (
-        <option value="" disabled>Pick the receptionist's till</option>
+    <div>
+      <Select
+        t={t} label="Received into" required={required} value={value} onChange={(e) => onChange(e.target.value)}
+      >
+        {open ? (
+          <option value="">Current till · {open.opened_by_name ?? 'open now'} · {fmtDT(open.opened_at)} – now</option>
+        ) : (
+          <option value="" disabled>Pick the receptionist's till</option>
+        )}
+        {shown.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
+          </option>
+        ))}
+      </Select>
+      {picked && (
+        <p className={`mt-1.5 px-1 text-[11px] ${t.muted}`}>
+          Files into that closed till — the payment counts in its report, not the current till's.
+        </p>
       )}
-      {shown.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
-        </option>
-      ))}
-    </Select>
+    </div>
   )
 }
 
@@ -208,8 +219,8 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
 
   const splitTotal = (Number(pay.amount) || 0) + (Number(pay.amount2) || 0)
 
-  // Money paid earlier files into the till that held it — the session pick
-  // appears once the paid time falls outside the till open now.
+  // Money paid earlier defaults into the till open now — a past session
+  // appears as an opt-in pick once the paid time falls outside its window.
   const tillPicks = useTillPicks(pay.method === 'later' ? null : pay.paid_at)
   const tillNeeded = pay.method !== '' && pay.method !== 'later' && backdated(tillPicks.open, pay.paid_at)
   const tillSug = useRef<string | undefined>(undefined)
