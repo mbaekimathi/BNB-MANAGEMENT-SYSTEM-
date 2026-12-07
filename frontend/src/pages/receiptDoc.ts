@@ -161,6 +161,11 @@ const balanceRow = (b: Booking) => {
 const roomsOf = (b: Booking) =>
   [b.room_name, ...(b.companions ?? []).map((g) => g.room_name)].filter(Boolean).join(', ')
 
+/** The slip's document reference — the stay's kind named instead of a bare
+ *  'Booking', so it reads 'Check-in #4', 'Reservation #4' or 'Day rest #4'. */
+const refOf = (b: Booking) =>
+  `${b.kind === 'day_rest' ? 'Day rest' : b.kind === 'stay' ? 'Check-in' : 'Reservation'} #${b.id}`
+
 /** Print the guest's receipt for a booking — the bill lines, the money
  *  collected (with each payment's receipt number) and the balance — laid out
  *  like a till receipt so it fits A4, 80 mm and 58 mm paper alike. */
@@ -205,7 +210,7 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
         escHtml(b.kind_label),
         `Printed ${escHtml(generated)}`,
       ])}
-      <p class="rc-ref">Booking #${b.id}</p>
+      <p class="rc-ref">${refOf(b)}</p>
       ${dash}
       ${row('Client', b.guest_name)}
       ${roomRow(rooms)}
@@ -233,23 +238,20 @@ export async function printReceipt(b: Booking, lines: ReceiptLine[]) {
   await printDoc()
 }
 
-/** Print the receipt for a single payment — the transaction in a band of its
- *  own, then the booking's money position after it. `reprint` marks the copy
- *  as a reprint so duplicates read differently from the desk's first print. */
-export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: { reprint?: boolean } = {}) {
-  const c = await companyOf()
-  const generated = stamp()
+/** A payment slip's markup — the transaction in a band of its own, then the
+ *  booking's money position after it. `reprint` marks the copy as a reprint
+ *  so duplicates read differently from the desk's first print. */
+const paymentSlip = (b: Booking, p: ReceiptPayment, c: Company, generated: string, reprint: boolean) => {
   const rooms = roomsOf(b)
-
-  printHost().innerHTML = `
+  return `
     <div class="rc-doc">
       ${brand(c)}
       ${dash}
       ${docTitle('Payment receipt', [
-        `Booking #${b.id}`,
-        `${opts.reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}`,
+        refOf(b),
+        `${reprint ? 'Reprinted' : 'Printed'} ${escHtml(generated)}`,
       ])}
-      <p class="rc-ref">${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)}` : `Booking #${b.id}`}</p>
+      <p class="rc-ref">${p.receipt !== '—' ? `Receipt ${escHtml(p.receipt)}` : refOf(b)}</p>
       ${dash}
       <div class="rc-amount"><span>Amount received</span><strong>${escHtml(formatMoney(p.amount))}</strong></div>
       ${dash}
@@ -269,6 +271,21 @@ export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: {
       <p class="rc-thanks">Thank you for staying with us</p>
       <p class="rc-meta">${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</p>
     </div>`
+}
 
+/** Print the receipt for a single payment — see `paymentSlip` for the slip. */
+export async function printPaymentReceipt(b: Booking, p: ReceiptPayment, opts: { reprint?: boolean } = {}) {
+  const c = await companyOf()
+  printHost().innerHTML = paymentSlip(b, p, c, stamp(), !!opts.reprint)
+  await printDoc()
+}
+
+/** Print several payment receipts in one job — the picked slips follow each
+ *  other on the same roll feed, split by a tear-off rule. */
+export async function printPaymentReceipts(list: { b: Booking; p: ReceiptPayment }[], opts: { reprint?: boolean } = {}) {
+  if (!list.length) return
+  const c = await companyOf()
+  const generated = stamp()
+  printHost().innerHTML = `<div>${list.map(({ b, p }) => paymentSlip(b, p, c, generated, !!opts.reprint)).join('<div class="rc-cut"></div>')}</div>`
   await printDoc()
 }

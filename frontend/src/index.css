@@ -418,3 +418,7 @@ input:-webkit-autofill:focus {
 #report-print .rc-amount > strong { display: block; margin-top: 2px; font-size: 22px; font-weight: 800; }
 #report-print .rc-note { margin-top: 4px; text-align: center; font-size: 8.5px; color: #555; }
 #report-print .rc-thanks { margin-top: 2px; text-align: center; font-size: 9px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+/* Tear-off rule between slips batched onto one roll feed — a reprint run
+   prints continuously and the cutter only fires at the job's end, so each
+   slip's cut point is a wide dashed gap the operator tears through. */
+#report-print .rc-cut { margin: 8mm 0; border-top: 1px dashed #000; }

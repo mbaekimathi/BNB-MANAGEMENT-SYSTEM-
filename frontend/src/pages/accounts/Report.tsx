@@ -1,11 +1,15 @@
-import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Eye, EyeOff, HandCoins, Landmark, Smartphone, Wallet } from 'lucide-react'
+import { AnimatePresence } from 'framer-motion'
+import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Eye, EyeOff, HandCoins, Landmark, Printer, Smartphone, Wallet } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, checkoutRelease, clientKey, methodOn, withdrawalAsCash, type PaymentMethod } from '../../lib/bnb'
+import { bnb, checkoutRelease, clientKey, methodOn, withdrawalAsCash, type Booking, type BookingPayment, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import type { WorkspaceTheme } from '../../lib/workspaces'
+import { printPaymentReceipts, receiptPayment } from '../receiptDoc'
+import { Dialog, DialogFooter } from './Dialog'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
+  advanceUsed, clientDest, fileTime, fmtDT, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -214,6 +218,30 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     { key: 'withdrawal' as const, label: 'Withdrawal', hue: CH_HUE.withdrawal, icon: HandCoins, in: report.withdrawalIn, hint: '' },
   ]).filter((c) => c.key === 'withdrawal' ? methodOn(profile, 'withdrawal') && !wdCash : methodOn(profile, c.key) || (c.key === 'cash' && wdCash))
   const totCh = { cash: totCash, mpesa: totMpesa, visa: totVisa, bank: totBank, withdrawal: totWd }
+  /** The channel columns a reprint icon sits in — the desk methods that issue
+   *  a till receipt. */
+  const REPRINT = new Set(['cash', 'mpesa', 'visa'])
+  /** Methods folded into each channel column — cash absorbs withdrawals when
+   *  the branch counts them as cash, matching the column's own sum. */
+  const chanMethods: Record<(typeof chans)[number]['key'], PaymentMethod[]> = {
+    cash: ['cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : [])],
+    mpesa: ['mpesa'],
+    visa: ['visa'],
+    bank: ['bank'],
+    withdrawal: ['withdrawal'],
+  }
+  /** The live payments behind a room row's channel figure — the slips its
+   *  reprint reissues, filtered by the same in-range/money-in rule the
+   *  column sums on. */
+  const chanPays = (g: (typeof report.roomRows)[number], key: (typeof chans)[number]['key']) =>
+    g.rows.flatMap((r) =>
+      (r.b.payments ?? [])
+        .filter((p) => moneyIn(p) && inRange(fileTime(p)) && chanMethods[key].includes(p.method))
+        .map((p) => ({ b: r.b, p })),
+    )
+  /** The reprint picker's open cell — the channel's live payments behind it,
+   *  listed for the user to tick before one print job runs them all. */
+  const [reprintList, setReprintList] = useState<{ label: string; pays: { b: Booking; p: BookingPayment }[] } | null>(null)
   const totAdvIn = sum(report.rows.map((r) => r.advIn))
   const totAdvance = sum(report.rows.map((r) => r.advance))
   /** A row's collected total counts the channels on show plus 'other' — all
@@ -327,9 +355,27 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             )}
                             {billed.length ? <span className={`block text-[10px] ${t.muted}`}>billed {billed.map((n) => formatMoney(n)).join(' · ')}</span> : null}
                           </td>
-                          {chans.map((c) => (
-                            <td key={c.key} className={`${TD} text-right`}>{money(g[c.key], c.hue)}</td>
-                          ))}
+                          {chans.map((c) => {
+                            const pays = REPRINT.has(c.key) ? chanPays(g, c.key) : []
+                            return (
+                              <td key={c.key} className={`${TD} text-right whitespace-nowrap`}>
+                                <span className="inline-flex items-center justify-end gap-1">
+                                  {pays.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setReprintList({ label: `${c.label} · ${g.name}`, pays })}
+                                      title={pays.length === 1 ? `Reprint receipt ${pays[0].p.receipt_number}` : `Reprint ${pays.length} ${c.label} receipts`}
+                                      aria-label={pays.length === 1 ? `Reprint receipt ${pays[0].p.receipt_number}` : `Reprint ${pays.length} ${c.label} receipts`}
+                                      className={`inline-grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                                    >
+                                      <Printer className="size-3" />
+                                    </button>
+                                  )}
+                                  {money(g[c.key], c.hue)}
+                                </span>
+                              </td>
+                            )
+                          })}
                           <td className={`${TD} text-right`}>{money(g.advIn, 'emerald')}</td>
                           <td className={`${TD} text-right`}>{money(g.used, 'violet')}</td>
                           <td className={`${TD} text-right`}>{money(g.advance, 'green')}</td>
@@ -396,6 +442,91 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
           </SheetFrame>
         </>
       )}
+      <AnimatePresence>
+        {reprintList && (
+          <ReprintDialog t={t} label={reprintList.label} pays={reprintList.pays} onClose={() => setReprintList(null)} />
+        )}
+      </AnimatePresence>
     </>
+  )
+}
+
+/** The receipt picker a channel cell's print icon opens — every payment slip
+ *  behind the cell's figure, ticked and printed in one job. */
+function ReprintDialog({ t, label, pays, onClose }: {
+  t: WorkspaceTheme
+  label: string
+  pays: { b: Booking; p: BookingPayment }[]
+  onClose: () => void
+}) {
+  const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set(pays.map((x) => x.p.id)))
+  const [busy, setBusy] = useState(false)
+  const sel = pays.filter((x) => picked.has(x.p.id))
+  const all = sel.length === pays.length
+  const toggle = (id: number) =>
+    setPicked((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+
+  return (
+    <Dialog
+      t={t}
+      icon={Printer}
+      title="Reprint receipts"
+      text={label}
+      onClose={onClose}
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!sel.length || busy) return
+        setBusy(true)
+        try {
+          await printPaymentReceipts(sel.map((x) => ({ b: x.b, p: receiptPayment(x.p) })), { reprint: true })
+          onClose()
+        } finally {
+          setBusy(false)
+        }
+      }}
+      footer={<DialogFooter t={t} message="" onClose={onClose} busy={busy} submitLabel={`Print ${sel.length} ${sel.length === 1 ? 'receipt' : 'receipts'}`} />}
+    >
+      <div className="max-h-80 overflow-y-auto">
+        {pays.length > 1 && (
+          <label className={`flex cursor-pointer items-center gap-3 border-b ${GRID} px-5 py-2.5 text-xs font-semibold`}>
+            <input
+              type="checkbox"
+              checked={all}
+              onChange={() => setPicked(all ? new Set() : new Set(pays.map((x) => x.p.id)))}
+              className="size-4 shrink-0 accent-sky-600"
+            />
+            All receipts
+          </label>
+        )}
+        <ul>
+          {pays.map(({ b, p }) => (
+            <li key={p.id}>
+              <label className="flex cursor-pointer items-center gap-3 px-5 py-2.5 hover:bg-slate-500/5">
+                <input
+                  type="checkbox"
+                  checked={picked.has(p.id)}
+                  onChange={() => toggle(p.id)}
+                  className="size-4 shrink-0 accent-sky-600"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold">
+                    {p.receipt_number || `#${p.id}`} · {p.prepayment ? `${p.method_label} (Prepayment)` : p.method_label}
+                  </span>
+                  <span className={`block truncate text-[11px] ${t.muted}`}>
+                    {[b.room_name || b.guest_name, p.payer, fmtDT(p.paid_at ?? p.created_at)].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs font-semibold">{formatMoney(Number(p.amount))}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Dialog>
   )
 }
