@@ -909,6 +909,9 @@ function SuggestList({ t, items, onPick }: { t: WorkspaceTheme; items: GuestRef[
  *  and transaction code, each landing as its own payment row. */
 type PayEdit = {
   amount?: string; method?: PaymentMethod | ''; reference?: string; note?: string; paid_at?: string; rate?: string; till?: string
+  /** The split-payment box is ticked — the second leg's pick shows even before
+   *  a channel is chosen, and unticking folds every leg but the first away. */
+  split?: boolean
   chan?: Partial<Record<PaymentMethod, { amount?: string; reference?: string }>>
 }
 
@@ -2264,6 +2267,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               const paid = row.method === 'later' ? 0 : row.chans.reduce((s, c) => s + (Number(c.amount) || 0), 0)
               const bal = due - paid
               const used = new Set(row.chans.map((c) => c.method))
+              const leg1 = row.chans[0]
+              const split = !!payEdits[p.gi]?.split
               return (
                 <div key={p.gi} className={`overflow-hidden ${t.radius} ${t.chip}`}>
                   <p className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 text-xs font-semibold`}>
@@ -2289,7 +2294,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                             const cur = prev[p.gi] ?? {}
                             // Pay later moves no money — the picked channels
                             // drop and the row becomes a zero marker.
-                            if (m === 'later') return { ...prev, [p.gi]: { ...cur, method: 'later', chan: {} } }
+                            if (m === 'later') return { ...prev, [p.gi]: { ...cur, method: 'later', chan: {}, split: false } }
                             if (!m) return prev
                             // The pick becomes the first leg — extra split
                             // channels stay on the row with their own legs.
@@ -2324,50 +2329,75 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                           onChange={(e) => { setPay(p.gi, 'paid_at', e.target.value); clearErr(`p${p.gi}paid_at`) }}
                           error={errors[`p${p.gi}paid_at`]}
                         />
-                        {row.chans.map((c, i) => (
+                        {leg1 && (
+                          <>
+                            <Input
+                              t={t} label={`${legLabel(leg1.method)} amount`} type="number" min={0} step="0.01" required
+                              value={leg1.amount}
+                              onChange={(e) => { setChan(p.gi, leg1.method, 'amount', e.target.value); clearErr(`p${p.gi}${leg1.method}_amount`) }}
+                              error={errors[`p${p.gi}${leg1.method}_amount`]}
+                            />
+                            {leg1.method !== 'cash' ? (
+                              <Input
+                                t={t} label={needsRef(leg1.method) ? `${legLabel(leg1.method)} code` : `${legLabel(leg1.method)} code (optional)`} required={needsRef(leg1.method)}
+                                value={leg1.reference}
+                                onChange={(e) => { setChan(p.gi, leg1.method, 'reference', e.target.value.toUpperCase()); clearErr(`p${p.gi}${leg1.method}_reference`) }}
+                                error={errors[`p${p.gi}${leg1.method}_reference`]} placeholder="Transaction / M-Pesa code" autoComplete="off"
+                              />
+                            ) : <span />}
+                          </>
+                        )}
+                        {row.chans.length > 0 && (split || payMethods.some((o) => !used.has(o.value))) && (
+                          <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold sm:col-span-2 ${t.radius} ${t.chip}`}>
+                            <input
+                              type="checkbox" checked={split}
+                              onChange={(e) => {
+                                const on = e.target.checked
+                                setPayEdits((prev) => {
+                                  const cur = prev[p.gi] ?? {}
+                                  if (on) return { ...prev, [p.gi]: { ...cur, split: true } }
+                                  // Unticking folds the split away — only the
+                                  // first leg stays on the row.
+                                  const [first] = Object.entries(cur.chan ?? {})
+                                  return { ...prev, [p.gi]: { ...cur, split: false, chan: first ? { [first[0]]: first[1] } : {} } }
+                                })
+                                if (!on) for (const c of row.chans.slice(1)) {
+                                  clearErr(`p${p.gi}${c.method}_amount`); clearErr(`p${p.gi}${c.method}_reference`)
+                                }
+                              }}
+                              className="size-4 shrink-0 accent-sky-600"
+                            />
+                            Add another payment method — split the payment
+                          </label>
+                        )}
+                        {split && row.chans.slice(1).map((c, i) => (
                           <div key={c.method} className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
-                            {i > 0 && (
-                              <div className="flex items-end gap-2 sm:col-span-2">
-                                <div className="min-w-0 flex-1">
-                                  <Select
-                                    t={t} label={`Method ${i + 1}`} value={c.method} required
-                                    onChange={(e) => renameChan(p.gi, c.method, e.target.value as PaymentMethod)}
-                                  >
-                                    {payMethods.filter((o) => o.value === c.method || !used.has(o.value)).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                                  </Select>
-                                </div>
-                                <button
-                                  type="button" aria-label={`Remove ${legLabel(c.method)}`}
-                                  onClick={() => {
-                                    toggleChan(p.gi, c.method)
-                                    clearErr(`p${p.gi}${c.method}_amount`); clearErr(`p${p.gi}${c.method}_reference`)
-                                  }}
-                                  className={`grid h-10 w-10 shrink-0 place-items-center transition ${t.radius} ${t.chip} ${t.cardHover}`}
-                                >
-                                  <X className="size-4" />
-                                </button>
-                              </div>
-                            )}
+                            <Select
+                              t={t} label={`Method ${i + 2}`} value={c.method} required
+                              onChange={(e) => renameChan(p.gi, c.method, e.target.value as PaymentMethod)}
+                            >
+                              {payMethods.filter((o) => o.value === c.method || !used.has(o.value)).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                            </Select>
                             <Input
                               t={t} label={`${legLabel(c.method)} amount`} type="number" min={0} step="0.01" required
                               value={c.amount}
                               onChange={(e) => { setChan(p.gi, c.method, 'amount', e.target.value); clearErr(`p${p.gi}${c.method}_amount`) }}
                               error={errors[`p${p.gi}${c.method}_amount`]}
                             />
-                            {c.method !== 'cash' ? (
+                            {c.method !== 'cash' && (
                               <Input
                                 t={t} label={needsRef(c.method) ? `${legLabel(c.method)} code` : `${legLabel(c.method)} code (optional)`} required={needsRef(c.method)}
                                 value={c.reference}
                                 onChange={(e) => { setChan(p.gi, c.method, 'reference', e.target.value.toUpperCase()); clearErr(`p${p.gi}${c.method}_reference`) }}
                                 error={errors[`p${p.gi}${c.method}_reference`]} placeholder="Transaction / M-Pesa code" autoComplete="off"
                               />
-                            ) : <span />}
+                            )}
                           </div>
                         ))}
-                        {row.chans.length > 0 && payMethods.some((o) => !used.has(o.value)) && (
-                          <div className="sm:col-span-2">
+                        {split && row.chans.length === 1 && (
+                          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
                             <Select
-                              t={t} label="Add another method — split the payment (optional)" value=""
+                              t={t} label="Method 2" value="" required
                               onChange={(e) => {
                                 const m = e.target.value as PaymentMethod | ''
                                 if (m) toggleChan(p.gi, m)
