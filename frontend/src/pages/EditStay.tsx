@@ -66,6 +66,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const [refNote, setRefNote] = useState(b.referral?.note ?? '')
   // The commission payout — on pays the referrer through their channel; a
   // smaller amount leaves the rest owed (a partial payout). Off pays nothing.
+  // It pre-checks itself once the client has paid in full (see payoutDue).
   const [payoutOn, setPayoutOn] = useState(false)
   const [payoutMethod, setPayoutMethod] = useState<ExpenseMethod>(b.referral?.payout_method ?? 'cash')
   const [payoutAmount, setPayoutAmount] = useState('')
@@ -222,6 +223,15 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const payoutBad = payoutOn && (payoutNow <= 0 || payoutNow > payout)
   /** A payout queued for save — counts toward the form's "has changes" test. */
   const payoutChange = payoutOn && !payoutBad && payoutNow > 0
+  /** A client who's settled the room bill in full pre-checks the payout — the
+   *  matured commission is payable, so saving hands it over unless the desk
+   *  opts out. Fires when the condition turns true, so a payment recorded
+   *  inside this sheet that clears the balance checks it too — but once true
+   *  it leaves the desk's own untick alone. */
+  const payoutDue = !!referral && !refLocked && referral.maturity === 'matured' && payout > 0
+  useEffect(() => {
+    if (payoutDue) setPayoutOn(true)
+  }, [payoutDue])
 
   const endOk = !!start && !!end && new Date(end) > new Date(start)
   const guestsOk = Number(guests) >= 1 && Number(guests) <= 30

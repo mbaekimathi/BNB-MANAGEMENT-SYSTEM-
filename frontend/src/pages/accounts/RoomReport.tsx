@@ -7,7 +7,7 @@ import { rolePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, creditWindow, downloadCsv, earnedAt, esc, fileTime, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
+  advanceUsed, clientDest, creditWindow, earnedAt, fileTime, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -278,65 +278,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     { key: 'withdrawal' as const, label: 'Withdrawal', hue: CH_HUE.withdrawal, ms: ['withdrawal'] as PaymentMethod[] },
   ]).filter((c) => c.key === 'withdrawal' ? methodOn(profile, 'withdrawal') && !wdCash : methodOn(profile, c.key) || (c.key === 'cash' && wdCash))
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Room stay report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push([
-      'No', 'Room · Client', 'Source · Commission', 'In / Out', 'Stays in period', 'Nights',
-      'Rate', 'Invoice ref', 'Amount invoiced', 'Opening balance', ...chans.map((c) => c.label), 'Total received',
-      'Balance before payment', 'Closing balance',
-      'Advance in', 'Credit paid', 'Advance used', 'Credit owed',
-    ].map(esc).join(','))
-    report.lines.forEach((line, i) => {
-      if (line.kind === 'room') {
-        const occ = line.occ
-        lines.push([
-          i + 1,
-          [
-            [line.room.name, line.room.type_label, occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'].filter(Boolean).join(' · '),
-            occ ? [occ.guest_name, occ.guest_phone || occ.guest_email].filter(Boolean).join(' · ') : '',
-          ].filter(Boolean).join(' — '),
-        ].map(esc).join(','))
-        return
-      }
-      const r = line.s
-      const b = r.b
-      const v = b.referral
-      const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
-      lines.push([
-        i + 1,
-        [
-          [r.room?.name ?? b.room_name ?? '', r.room?.type_label, b.status_label].filter(Boolean).join(' · '),
-          [b.guest_name, b.guest_phone || b.guest_email].filter(Boolean).join(' · '),
-        ].filter(Boolean).join(' — '),
-        v ? `${v.referrer_name} · comm ${Number(v.commission).toFixed(2)} · ${commDue > 0 ? `due ${commDue.toFixed(2)}` : `paid ${Number(v.paid_out).toFixed(2)}`}` : 'Direct',
-        `In ${formatDate(b.start)} · Out ${formatDate(b.actual_end ?? b.end)}`,
-        line.stays, b.nights,
-        Number(b.nightly).toFixed(2), b.tax_reference, Number(b.bill).toFixed(2), r.opening.toFixed(2),
-        ...chans.map((c) => r.payList.filter((p) => c.ms.includes(p.method)).map((p) => `${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join('; ')),
-        r.received.toFixed(2) + r.payList.filter((p) => !chans.some((c) => c.ms.includes(p.method))).map((p) => ` · ${p.label} ${p.amount.toFixed(2)}${p.receipt ? ` ${p.receipt}` : ''}`).join(''),
-        r.beforePay.toFixed(2), r.closing.toFixed(2), r.advIn.toFixed(2), r.creditPaid.toFixed(2), r.used.toFixed(2),
-        r.creditWin ? `${r.credit.toFixed(2)} unpaid ${formatDate(r.creditWin.from.toISOString())} to ${formatDate(r.creditWin.to.toISOString())}` : r.credit.toFixed(2),
-      ].map(esc).join(','))
-    })
-    const num = (pick: (r: StayRow) => number) => viewTotal(pick).toFixed(2)
-    lines.push([
-      'Total', '', `${comms.dueCount} due ${comms.dueAmt.toFixed(2)} · ${comms.paidCount} paid ${comms.paidAmt.toFixed(2)}`, '', report.rows.length, viewTotal((r) => r.b.nights), num((r) => Number(r.b.nightly)), '', num((r) => Number(r.b.bill)), num((r) => r.opening),
-      ...chans.map((c) => num((r) => r.chans[c.key])), num((r) => r.received),
-      num((r) => r.beforePay), num((r) => r.closing),
-      num((r) => r.advIn), num((r) => r.creditPaid), num((r) => r.used), num((r) => r.credit),
-    ].map(esc).join(','))
-    lines.push('')
-    lines.push(`Expected total (nights x agreed rate),${report.expected.toFixed(2)}`)
-    lines.push(`Charged in period (invoiced slice of nights),${viewTotal((r) => r.earnedIn).toFixed(2)}`)
-    lines.push(`Commissions on referred stays,${viewTotal((r) => (r.b.referral ? Number(r.b.referral.commission) : 0)).toFixed(2)}`)
-    lines.push(`Expenses paid in period (excl. commissions),${report.expenseCount},${report.expenses.toFixed(2)}`)
-    downloadCsv(`room-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); activeStays.reload(); rooms.reload(); expenses.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); activeStays.reload(); rooms.reload(); expenses.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>

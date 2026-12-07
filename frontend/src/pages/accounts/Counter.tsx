@@ -2,7 +2,7 @@ import axios from 'axios'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ArrowDownToLine, ArrowUpFromLine, Calculator, ChevronDown,
-  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Pencil, Scale, Smartphone, Store, Trash2, Wallet,
+  CreditCard, DoorClosed, DoorOpen, HandCoins, Lock, Pencil, Scale, Smartphone, Store, Wallet,
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -14,8 +14,8 @@ import type { WorkspaceTheme } from '../../lib/workspaces'
 import { Dialog, DialogFooter, TillGateDialog } from './Dialog'
 import type { AccountPageProps } from './types'
 
-const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** The kind a commission payout lists under in a session's spend — the
  *  'commission' expense category's display label. */
@@ -364,7 +364,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
 
 /* ---------------- Past sessions — expandable rows, each with its report ---------------- */
 
-export function HistoryRow({ t, s, i, open, onToggle, showOwner = false, onEdit, onDelete }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean; onEdit?: (s: TillSession) => void; onDelete?: (s: TillSession) => void }) {
+export function HistoryRow({ t, s, i, open, onToggle, showOwner = false, onEdit }: { t: WorkspaceTheme; s: TillSession; i: number; open: boolean; onToggle: () => void; showOwner?: boolean; onEdit?: (s: TillSession) => void }) {
   const profile = useBranchProfile().data
   /** The summary line names only the channels still switched on. */
   const chanBits = ([
@@ -411,21 +411,11 @@ export function HistoryRow({ t, s, i, open, onToggle, showOwner = false, onEdit,
             transition={{ duration: 0.22 }}
           >
             <div className="border-t border-slate-900/10 pb-3 dark:border-white/10">
-              {(onEdit || onDelete) && (
-                <div className="flex justify-end gap-2 px-3 pt-3">
-                  {/* Only an untouched session may be removed — the server
-                      flags `deletable` and hides the action once the till
-                      saw any room sale or transaction. */}
-                  {onDelete && s.deletable && (
-                    <Button t={t} variant="danger" onClick={() => onDelete(s)}>
-                      <Trash2 className="size-3.5" /> Delete till
-                    </Button>
-                  )}
-                  {onEdit && (
-                    <Button t={t} variant="ghost" onClick={() => onEdit(s)}>
-                      <Pencil className="size-3.5" /> Edit details
-                    </Button>
-                  )}
+              {onEdit && (
+                <div className="flex justify-end px-3 pt-3">
+                  <Button t={t} variant="ghost" onClick={() => onEdit(s)}>
+                    <Pencil className="size-3.5" /> Edit details
+                  </Button>
                 </div>
               )}
               <TillReport t={t} s={s} />

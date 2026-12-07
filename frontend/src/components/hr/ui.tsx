@@ -138,7 +138,7 @@ export function StatGroup({ t, children, cols = 'lg:grid-cols-4' }: T & { childr
       <section className={`divide-y divide-slate-900/10 sm:hidden dark:divide-white/10 ${t.radius} ${t.card}`}>
         {items.map((c) => (isValidElement(c) ? cloneElement(c as ReactElement<{ flat?: boolean }>, { flat: true }) : c))}
       </section>
-      <div className={`hidden gap-3 sm:grid sm:grid-cols-2 sm:gap-4 ${cols}`}>{items}</div>
+      <div className={`stat-cards hidden gap-3 sm:grid sm:grid-cols-2 sm:gap-4 ${cols}`}>{items}</div>
     </>
   )
 }

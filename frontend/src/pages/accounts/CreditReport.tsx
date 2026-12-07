@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
+  clientDest, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -127,25 +127,9 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error || touched.error || activeStays.error
   const loading = (bookings.loading || touched.loading || activeStays.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Credit payments report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('BALANCES OUTSTANDING PER CLIENT')
-    lines.push('No,Client,Phone,Session,Bookings,Rooms,Booking status,Billed,Paid,Balance due')
-    report.clients.forEach((c, i) =>
-      lines.push([i + 1, c.name, c.phone, c.inSession ? 'In session' : 'Not in session', c.stays, c.rooms, c.status, c.billed.toFixed(2), c.paid.toFixed(2), c.balance.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', '', report.clients.reduce((s, c) => s + c.stays, 0), '', '', report.billed.toFixed(2), report.paid.toFixed(2), report.outstanding.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('CREDIT CHECK-OUTS LOG')
-    lines.push('No,Checked out,Client,Phone,Room,Type,Billed,Paid,Balance due')
-    report.rows.forEach((r, i) =>
-      lines.push([i + 1, r.when, r.guest, r.phone, r.room, r.kind, r.billed.toFixed(2), r.paid.toFixed(2), r.balance.toFixed(2)].map(esc).join(',')))
-    downloadCsv(`credit-payments-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); tillsApi.reload() }} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); tillsApi.reload() }} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

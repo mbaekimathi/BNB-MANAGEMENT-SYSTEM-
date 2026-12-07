@@ -5,7 +5,7 @@ import { bnb, clientKey } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, roomDest, sum, useReportRange,
+  clientDest, fmtDT, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -70,24 +70,9 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error || catalogue.error
   const loading = (bookings.loading || catalogue.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Extra packages report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('BY PACKAGE')
-    lines.push('No,Package,Category,Times sold,Total billed')
-    report.items.forEach((a, i) => lines.push([i + 1, a.name, a.category, a.qty, a.total.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', report.units, report.total.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('SALES LOG')
-    lines.push('No,Date,Package,Amount,Guest,Room,Booking status')
-    report.sales.forEach(({ b, p }, i) =>
-      lines.push([i + 1, p.created_at, p.name, p.amount, `${p.payer} — ${b.guest_name}`, b.room_name ?? '', b.status_label].map(esc).join(',')))
-    downloadCsv(`package-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); catalogue.reload(); tillsApi.reload() }} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); catalogue.reload(); tillsApi.reload() }} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>

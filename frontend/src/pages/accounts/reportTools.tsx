@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Check, ChevronDown, Clock, Download, FileDown, Printer, RefreshCw, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, type LucideIcon } from 'lucide-react'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -64,7 +64,7 @@ export const GRID = 'border-slate-900/10 dark:border-white/10'
 export const TH = `border-b border-r ${GRID} px-2 py-2 text-left text-[10px] font-bold uppercase tracking-wider last:border-r-0`
 export const TD = `border-b border-r ${GRID} px-2 py-2 last:border-r-0`
 
-export const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+export const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
 /** A payment's effective money time — when it actually moved (`paid_at`),
  *  else the record stamp. A correction rewrites the record itself, so an
@@ -148,7 +148,7 @@ export function creditWindow(
   return from < end ? { from: new Date(from), to: new Date(end) } : null
 }
 
-export const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+
 export const initials = (name: string | null | undefined) =>
   (name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('')
 
@@ -471,8 +471,8 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
     }
   }, [open])
   const dmy = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short' })
-  const hm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  /** "6 Dec, 09:19 PM → 7 Dec, 12:08 AM" — a running till ends at "now". */
+  const hm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  /** "6 Dec, 21:19 → 7 Dec, 00:08" — a running till ends at "now". */
   const span = (s: TillSession) => {
     const a = new Date(s.opened_at)
     const start = `${dmy(a)}, ${hm(a)}`
@@ -563,15 +563,14 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
   )
 }
 
-/** Report banner + period picker + Print/PDF/CSV — the single compact header
+/** Report banner + period picker + Print/PDF — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
   setFromD: (d: string) => void
   setToD: (d: string) => void
-  onCsv?: () => void
   ready: boolean
   /** Document title used on the printed letterhead and the PDF header. */
   title: string
@@ -680,11 +679,6 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onCsv, onPrint, on
             <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
               <FileDown className="size-3.5" /> Download PDF
             </Button>
-            {onCsv && (
-              <Button t={t} variant="primary" className="flex-1 sm:flex-none" onClick={onCsv} disabled={!ready}>
-                <Download className="size-3.5" /> Download CSV
-              </Button>
-            )}
           </div>
         </div>
         <div className={`mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t ${GRID} pt-3`}>
@@ -967,16 +961,6 @@ export function CorrectionsPanel({ t, me, rows, multi = false }: {
       </ListTable>
     </>
   )
-}
-
-/** Download an array of CSV lines as a file. */
-export function downloadCsv(name: string, lines: string[]) {
-  const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = name
-  a.click()
-  URL.revokeObjectURL(a.href)
 }
 
 /** Shows the real error instead of blanking the whole app when a report render throws. */

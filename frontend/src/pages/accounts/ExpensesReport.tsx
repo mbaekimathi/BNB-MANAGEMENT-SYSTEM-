@@ -6,7 +6,7 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { isBranchRole } from '../../lib/roles'
 import {
   BAND, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  downloadCsv, esc, fmtDT, sum, useReportRange,
+  fmtDT, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -84,31 +84,9 @@ function ExpensesReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const loading = (expenses.loading || kiosk.loading) && !ready
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Expenses report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('')
-    lines.push('SPENDING PER CATEGORY')
-    lines.push('Category,Records,Paid,Pending,Total')
-    report.cats.forEach((c) => lines.push([c.label, c.rows, c.paid.toFixed(2), c.pending.toFixed(2), (c.paid + c.pending).toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', report.rows.length, totalPaid.toFixed(2), totalPending.toFixed(2), total.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('EXPENSE LOG')
-    lines.push('No,Date,Category,Expense,Paid to,Phone,Channel,Status,Amount')
-    report.rows.forEach((e, i) =>
-      lines.push([i + 1, e.created_at, e.category_label, e.name, e.supplier_name, e.supplier_phone, e.method_label ?? '', e.payment_status_label, Number(e.amount).toFixed(2)].map(esc).join(',')))
-    lines.push('')
-    lines.push('KIOSK STOCK PURCHASES')
-    lines.push('No,Date,Purchase,Supplier,Phone,Items,Status,Paid,Total')
-    report.kioskRows.forEach((p, i) =>
-      lines.push([i + 1, p.created_at, p.number, p.supplier_name, p.supplier_phone, p.lines.map((l) => `${l.item_name} x${l.quantity}`).join('; '), p.payment_status_label, Number(p.amount_paid).toFixed(2), Number(p.total).toFixed(2)].map(esc).join(',')))
-    lines.push(`Owed to kiosk suppliers,,,,,,,${report.kioskOwed.toFixed(2)}`)
-    downloadCsv(`expenses-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { expenses.reload(); kiosk.reload(); tillsApi.reload() }} ready={ready} title="Expenses report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { expenses.reload(); kiosk.reload(); tillsApi.reload() }} ready={ready} title="Expenses report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { expenses.reload(); kiosk.reload() }} /></Panel>

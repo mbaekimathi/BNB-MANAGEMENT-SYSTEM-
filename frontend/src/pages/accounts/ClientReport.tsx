@@ -5,7 +5,7 @@ import { bnb, checkoutRelease, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, CorrectionsPanel, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fileTime, fmtD, initials, referralDest, sum, useReportRange,
+  advanceUsed, clientDest, fileTime, fmtD, initials, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -132,30 +132,9 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error || touched.error || activeStays.error || referrals.error
   const loading = (bookings.loading || touched.loading || activeStays.loading || referrals.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Client summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Client,Phone,Email,Stays,Nights,Rate,Billed,Paid,Advance,Advance used,Credit,Referrals,Credit vouchers,Extra packages')
-    report.rows.forEach((r, i) => {
-      lines.push([
-        i + 1, r.name, r.phone, r.email, r.stays, r.nights, r.rates.map((n) => n.toFixed(2)).join(', '), r.billed.toFixed(2), r.paid.toFixed(2),
-        r.advance.toFixed(2), r.used.toFixed(2), r.credit.toFixed(2),
-        [
-          ...r.referredBy.map((v) => v.referrer_name),
-          ...r.earned.map((v) => v.guest_name),
-        ].join(' '),
-        r.creditV.map((v) => `${v.code} (${v.amount})`).join(' '),
-        r.packs.map((p) => `${p.name} (${p.amount})`).join(' '),
-      ].map(esc).join(','))
-    })
-    lines.push(['Total', '', '', '', report.rows.reduce((s, r) => s + r.stays, 0), report.rows.reduce((s, r) => s + r.nights, 0), '',
-      report.billed.toFixed(2), report.paid.toFixed(2), report.advance.toFixed(2), report.used.toFixed(2), report.credit.toFixed(2), '', '', ''].map(esc).join(','))
-    downloadCsv(`client-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload() }} /></Panel>

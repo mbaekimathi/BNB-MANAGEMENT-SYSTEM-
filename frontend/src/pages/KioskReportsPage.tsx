@@ -5,7 +5,7 @@ import type { Employee } from '../lib/api'
 import { bnb, type KioskItem, type KioskMethod, type KioskMovement, type KioskReceipt } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
-import { BAND, CH_HUE, downloadCsv, esc, fmtDT, RangePanel, SheetBoundary, SheetFrame, SheetHead, sum, TD, TableScroll, TH, TXT, useRange, type Hue } from './accounts/reportTools'
+import { BAND, CH_HUE, fmtDT, RangePanel, SheetBoundary, SheetFrame, SheetHead, sum, TD, TableScroll, TH, TXT, useRange, type Hue } from './accounts/reportTools'
 
 type KioskTab = 'cash' | 'stock' | 'analytics'
 
@@ -105,39 +105,6 @@ export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: Wo
     }
   }, [items.data, inRangeMoves])
 
-  function buildCsv() {
-    const lines: string[] = [`${active.title},${esc(fromD)} to ${esc(toD)}`, '']
-    if (tab === 'cash') {
-      lines.push('Receipt,Date,Items,Method,Served by,Total')
-      for (const r of inRangeReceipts)
-        lines.push([r.number, r.created_at, r.lines.map((l) => `${l.item_name} x${l.quantity}`).join('; '), r.method_label, r.created_by_name ?? '', r.total].map(esc).join(','))
-      lines.push(['', '', '', '', 'Total', sum(inRangeReceipts.map((r) => Number(r.total))).toFixed(2)].map(esc).join(','))
-      lines.push('')
-      for (const m of Object.keys(METHOD_META) as KioskMethod[]) {
-        const rs = inRangeReceipts.filter((r) => r.method === m)
-        lines.push([METHOD_META[m].label, `${rs.length} receipts`, sum(rs.map((r) => Number(r.total))).toFixed(2)].map(esc).join(','))
-      }
-    } else if (tab === 'stock') {
-      lines.push('Item,Category,Price,Stock in,Sold,Other out,On hand,Stock value')
-      for (const r of stock.rows)
-        lines.push([r.item.name, r.item.category_label, r.item.price, r.in, r.sold, r.otherOut, r.item.quantity, r.value.toFixed(2)].map(esc).join(','))
-      lines.push(['Total', '', '', '', '', '', stock.units, stock.value.toFixed(2)].map(esc).join(','))
-      lines.push('')
-      lines.push('Date,Item,Direction,Reason,Qty,Cost/price,Balance,Ref,By,Note')
-      for (const m of inRangeMoves)
-        lines.push([m.created_at, m.item_name, m.kind_label, m.reason_label, `${m.kind === 'in' ? '+' : '-'}${m.quantity}`, m.unit_price ?? '', m.balance_after, m.receipt_number ?? m.purchase_number ?? '', m.created_by_name ?? '', m.note].map(esc).join(','))
-    } else {
-      lines.push('Item,Category,Units sold,Avg price,Revenue,Share')
-      for (const r of analytics.rows)
-        lines.push([r.name, r.category, r.qty, (r.qty ? r.revenue / r.qty : 0).toFixed(2), r.revenue.toFixed(2), analytics.revenue ? `${((r.revenue / analytics.revenue) * 100).toFixed(1)}%` : '0%'].map(esc).join(','))
-      lines.push(['Total', '', analytics.units, '', analytics.revenue.toFixed(2), '100%'].map(esc).join(','))
-      lines.push('')
-      lines.push('Category,Units sold,Revenue')
-      for (const c of analytics.cats) lines.push([c.category, c.qty, c.revenue.toFixed(2)].map(esc).join(','))
-    }
-    downloadCsv(`kiosk-${tab}-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <div className="space-y-5">
       {!me.branch ? (
@@ -155,7 +122,7 @@ export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: Wo
       ) : (
         <SheetBoundary t={t}>
           <div data-report-root className="space-y-5">
-            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title={active.title} me={me} item={item} />
+            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title={active.title} me={me} item={item} />
 
             <div data-report-toolbar className="flex flex-wrap gap-1.5">
               {TABS.map((x) => (

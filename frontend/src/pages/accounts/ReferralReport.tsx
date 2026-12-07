@@ -8,7 +8,7 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import {
   CellLink, GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, initials, referralDest, sum, useReportRange,
+  clientDest, fmtDT, initials, referralDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -101,24 +101,9 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const ready = Boolean(referrals.data)
   const loading = referrals.loading && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Referral summary report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Voucher,Commission,Commission to be paid,Paid to referrer,Referrer balance,Referrer,Referrer phone,Referred client,Client phone,Room,Booking status,Created,Client paid,Client billed,Client balance,Maturity,Redeemed at,Redeemed by')
-    report.rows.forEach((r, i) => {
-      lines.push([
-        i + 1, r.voucher_code, r.commission, r.matured, r.paid_out, outstanding(r).toFixed(2), r.referrer_name, r.referrer_phone, r.guest_name, r.guest_phone,
-        r.room_name ?? '', r.booking_status_label, r.created_at, r.paid, r.billed,
-        Math.max(0, Number(r.billed) - Number(r.paid)).toFixed(2), r.maturity_label, r.redeemed_at ?? '', r.redeemed_by_name ?? '',
-      ].map(esc).join(','))
-    })
-    lines.push(['Total', '', report.commission.toFixed(2), report.maturedTotal.toFixed(2), report.paidOut.toFixed(2), report.balance.toFixed(2), '', '', '', '', '', '', '', report.paid.toFixed(2), report.billed.toFixed(2), Math.max(0, report.billed - report.paid).toFixed(2), '', '', ''].map(esc).join(','))
-    downloadCsv(`referral-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { referrals.reload(); tillsApi.reload() }} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { referrals.reload(); tillsApi.reload() }} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {referrals.error ? (
         <Panel t={t}><ErrorNote t={t} message={referrals.error} onRetry={referrals.reload} /></Panel>

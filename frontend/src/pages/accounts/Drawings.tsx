@@ -9,7 +9,7 @@ import { DrawingDialog } from './Counter'
 import { TillGateDialog } from './Dialog'
 import type { AccountPageProps } from './types'
 
-const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 const METHOD_ICON: Record<DrawingMethod, typeof Wallet> = { cash: Wallet, mpesa: Smartphone, visa: CreditCard }
 

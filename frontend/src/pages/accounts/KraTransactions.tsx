@@ -14,7 +14,7 @@ import type { WorkspaceTheme } from '../../lib/workspaces'
 import { Dialog, DialogFooter } from './Dialog'
 import { printReport, type ReportDocMeta } from './reportDoc'
 import {
-  CellLink, clientDest, downloadCsv, esc, fmtDT, ListTable, RangePanel,
+  CellLink, clientDest, fmtDT, ListTable, RangePanel,
   SheetBoundary, SheetFrame, SheetHead, TD, TH, TXT, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
@@ -209,25 +209,11 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
     }
   }
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`KRA transactions,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Time,Type,Details,Channel,Recorded by,KRA code,Amount')
-    list.forEach((x, i) =>
-      lines.push(
-        [i + 1, x.at, KIND_META[x.kind].label, `${x.title} — ${x.sub}`, x.channel, x.by ?? '', codeOf(x), x.amount == null ? '' : x.amount]
-          .map(esc)
-          .join(','),
-      ),
-    )
-    downloadCsv(`kra-transactions-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <div data-report-root className="space-y-5">
       <RangePanel
         t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD}
-        onCsv={buildCsv} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); codes.reload(); tillsApi.reload() }} onPrint={(doc) => setPrintDoc(doc)} ready={ready}
+        onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); codes.reload(); tillsApi.reload() }} onPrint={(doc) => setPrintDoc(doc)} ready={ready}
         title="KRA transactions" me={me} item={item}
         sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText}
       />

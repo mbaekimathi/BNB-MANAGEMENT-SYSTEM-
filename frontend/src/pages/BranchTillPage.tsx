@@ -1,15 +1,22 @@
-import { AnimatePresence } from 'framer-motion'
-import { Building2, Calculator, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { ArrowDownToLine, Building2, Calculator, ChevronDown, LogIn, LogOut, Pencil, ReceiptText, RefreshCw, Search, Trash2, type LucideIcon } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Button, Empty, ErrorNote, Flash, Loading, Panel, Pill } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
 import { bnb, type TillSession } from '../lib/bnb'
-import { useApi } from '../lib/hr'
+import { formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
-import { EditTillDialog, HistoryRow } from './accounts/Counter'
+import { EditTillDialog, TillReport } from './accounts/Counter'
 import { Dialog, DialogFooter } from './accounts/Dialog'
 
-const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const fmtT = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
+
+/** Everything the session moved — booking payments in plus every
+ *  money-out row (drawings, expenses, stock buys and payouts). */
+const txCount = (s: TillSession) =>
+  s.cash_in_count + s.mpesa_in_count + s.card_in_count + s.drawings.length + s.spend.length
 
 /** The branch's whole till history — every cashier's sessions, each expanding
  *  into the same per-channel report the counter shows. Oversight with a fix
@@ -110,7 +117,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
           ) : (
             <ul className="space-y-2">
               {list.map((s, i) => (
-                <HistoryRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} showOwner onEdit={setEditing} onDelete={setDeleting} />
+                <SessionRow key={s.id} t={t} s={s} i={i} open={open.has(s.id)} onToggle={() => toggle(s.id)} onEdit={setEditing} onDelete={setDeleting} />
               ))}
             </ul>
           )}
@@ -144,6 +151,89 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
         )}
       </AnimatePresence>
     </div>
+  )
+}
+
+/* ---------------- A session card — who held it, start → end, activity at a glance ---------------- */
+
+function SessionRow({ t, s, i, open, onToggle, onEdit, onDelete }: {
+  t: WorkspaceTheme; s: TillSession; i: number; open: boolean
+  onToggle: () => void; onEdit: (s: TillSession) => void; onDelete: (s: TillSession) => void
+}) {
+  const overShort = s.over_short === null ? null : Number(s.over_short)
+  const cells: { label: string; icon: LucideIcon; main: string; sub: string }[] = [
+    { label: 'Start', icon: LogIn, main: fmtT(s.opened_at), sub: fmtD(s.opened_at) },
+    s.closed_at
+      ? { label: 'End', icon: LogOut, main: fmtT(s.closed_at), sub: fmtD(s.closed_at) }
+      : { label: 'End', icon: LogOut, main: 'Open now', sub: 'still running' },
+    { label: 'Transactions', icon: ReceiptText, main: String(txCount(s)), sub: 'payments & money out' },
+    { label: 'Received', icon: ArrowDownToLine, main: formatMoney(Number(s.cash_in) + Number(s.mpesa_in) + Number(s.card_in)), sub: 'across all channels' },
+  ]
+  return (
+    <motion.li
+      initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3) }}
+      className={`overflow-hidden ${t.radius} ${t.card}`}
+    >
+      <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full p-3 text-left sm:p-4">
+        <div className="flex items-center gap-3">
+          <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+            <Calculator className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold">{s.opened_by_name ?? 'Till session'}</p>
+            <p className={`truncate text-[11px] ${t.muted}`}>
+              {s.closed_by_name ? `Closed by ${s.closed_by_name}` : s.note ? `“${s.note}”` : `Session #${s.id}`}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {s.status === 'open' ? (
+              <Pill tone="green">Open</Pill>
+            ) : overShort !== null && (
+              <Pill tone={overShort === 0 ? 'green' : overShort > 0 ? 'blue' : 'red'}>
+                {overShort === 0 ? 'Balanced' : overShort > 0 ? 'Over' : 'Short'}
+              </Pill>
+            )}
+            <ChevronDown className={`size-4 transition-transform ${t.muted} ${open ? 'rotate-180' : ''}`} />
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {cells.map((c) => (
+            <div key={c.label} className={`px-3 py-2 ${t.radius} ${t.chip}`}>
+              <p className={`flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider ${t.muted}`}>
+                <c.icon className="size-3" /> {c.label}
+              </p>
+              <p className="mt-0.5 truncate text-sm font-semibold">{c.main}</p>
+              <p className={`truncate text-[10px] ${t.muted}`}>{c.sub}</p>
+            </div>
+          ))}
+        </div>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22 }}
+          >
+            <div className="border-t border-slate-900/10 pb-3 dark:border-white/10">
+              <div className="flex justify-end gap-2 px-3 pt-3">
+                {/* Only an untouched session may be removed — the server
+                    flags `deletable` and hides the action once the till
+                    saw any room sale or transaction. */}
+                {s.deletable && (
+                  <Button t={t} variant="danger" onClick={() => onDelete(s)}>
+                    <Trash2 className="size-3.5" /> Delete till
+                  </Button>
+                )}
+                <Button t={t} variant="ghost" onClick={() => onEdit(s)}>
+                  <Pencil className="size-3.5" /> Edit details
+                </Button>
+              </div>
+              <TillReport t={t} s={s} />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.li>
   )
 }
 

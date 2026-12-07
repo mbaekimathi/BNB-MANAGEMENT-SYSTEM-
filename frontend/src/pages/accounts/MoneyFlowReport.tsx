@@ -1,12 +1,12 @@
 import { ArrowDownToLine, ArrowLeftRight, Banknote, Eye, EyeOff, HandCoins, Scale, TrendingUp, Wallet } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup, type Tone } from '../../components/hr/ui'
-import { bnb, DRAWING_LABEL, methodOn, withdrawalAsCash, type Expense, type PaymentMethod } from '../../lib/bnb'
+import { bnb, clientKeyOf, DRAWING_LABEL, methodOn, withdrawalAsCash, type Expense, type PaymentMethod, type TillSession } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { isBranchRole } from '../../lib/roles'
 import {
-  BAND, CH_HUE, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
-  advanceUsed, downloadCsv, esc, fileTime, fmtDT, money, moneyIn, refundLeg, sum, taxShare, useReportRange, type Hue,
+  BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
+  advanceUsed, clientDest, fileTime, fmtDT, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -85,38 +85,50 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       ? sessionFilter.sessions
       : sessionFilter.sessions.filter((s) => s.id === sessionFilter.selected)
     const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d }))).filter(({ d }) => inRange(d.created_at))
-    /** Unified money-out ledger — expenses, stock buys and till drawings, oldest first. */
+    /** Unified money-out ledger — expenses, stock buys and till drawings, oldest
+     *  first. Commission rows carry their voucher (`ref`) so they can list the
+     *  referred client, the house and the receipt in their own columns. */
     const out = [
       ...exp.map((e) => ({
         id: `e${e.id}`, at: e.created_at, kind: e.category === 'commission' ? 'Commission' : 'Expense', branch: e.branch_name,
-        detail: `${e.category_label} — ${e.name}`, payee: e.supplier_name || '—',
+        detail: `${e.category_label} — ${e.name}`, payee: e.supplier_name || '—', payeePhone: e.supplier_phone || '',
         status: e.payment_status_label, tone: PAY_TONE[e.payment_status] ?? 'slate' as Tone,
         amount: Number(e.amount), counted: e.payment_status === 'paid',
+        refId: e.referral, ref: e.referral_detail,
+        session: e.session, by: e.created_by_name,
       })),
       ...pur.map((p) => ({
         id: `p${p.id}`, at: p.created_at, kind: 'Stock', branch: p.branch_name,
-        detail: `${p.item} ×${p.quantity}`, payee: p.supplier_name || '—',
+        detail: `${p.item} ×${p.quantity}`, payee: p.supplier_name || '—', payeePhone: p.supplier_phone || '',
         status: p.payment_status_label, tone: PAY_TONE[p.payment_status] ?? 'slate' as Tone,
         amount: Number(p.total), counted: p.payment_status === 'paid',
+        refId: null as number | null, ref: null as Expense['referral_detail'],
+        session: p.session, by: p.created_by_name,
       })),
       ...drawings.map(({ s, d }) => ({
         id: `d${d.id}`, at: d.created_at, kind: 'Drawing', branch: s.branch_name,
-        detail: d.reason || 'Till drawing', payee: d.given_to || '—',
+        detail: d.reason || 'Till drawing', payee: d.given_to || '—', payeePhone: '',
         status: DRAWING_LABEL[d.method], tone: 'blue' as Tone,
         amount: Number(d.amount), counted: true,
+        refId: null as number | null, ref: null as Expense['referral_detail'],
+        session: s.id, by: d.created_by_name,
       })),
       ...kPur.map((p) => ({
         id: `k${p.id}`, at: p.created_at, kind: 'Kiosk', branch: p.branch_name,
         detail: `${p.number} — ${p.lines.map((l) => `${l.item_name} ×${l.quantity}`).join(', ')}${p.payment_status === 'partial' ? ` · paid ${p.amount_paid}` : ''}`,
-        payee: p.supplier_name || '—',
+        payee: p.supplier_name || '—', payeePhone: p.supplier_phone || '',
         status: p.payment_status_label, tone: KIOSK_PAY_TONE[p.payment_status] ?? 'slate' as Tone,
         amount: Number(p.total), counted: p.payment_status === 'paid',
+        refId: null as number | null, ref: null as Expense['referral_detail'],
+        session: null as number | null, by: null as string | null,
       })),
       ...refunds.map(({ b, p }) => ({
         id: `r${p.id}`, at: fileTime(p), kind: 'Refund', branch: b.branch_name,
-        detail: p.reference || 'Guest refund', payee: b.guest_name || '—',
+        detail: p.reference || 'Guest refund', payee: b.guest_name || '—', payeePhone: b.guest_phone || '',
         status: p.method_label, tone: 'teal' as Tone,
         amount: -Number(p.amount), counted: true,
+        refId: null as number | null, ref: null as Expense['referral_detail'],
+        session: null as number | null, by: null as string | null,
       })),
     ].sort((a, b) => a.at.localeCompare(b.at))
     return {
@@ -174,6 +186,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       refundMpesa: sum(refunds.filter(({ p }) => p.method === 'mpesa').map(({ p }) => -Number(p.amount))),
       refundCard: sum(refunds.filter(({ p }) => p.method === 'visa').map(({ p }) => -Number(p.amount))),
       out,
+      /** The money-out ledger split — referral payouts ride their own table
+       *  with client, house and receipt columns; everything else keeps the
+       *  plain spending ledger. */
+      comms: out.filter((r) => r.kind === 'Commission'),
+      spends: out.filter((r) => r.kind !== 'Commission'),
       kiosk,
       kioskIn: sum(kiosk.map((r) => Number(r.total))),
       kPur,
@@ -281,48 +298,39 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error || expenses.error || purchases.error || tills.error || referrals.error || kioskSales.error || kioskBuys.error
   const loading = (bookings.loading || expenses.loading || purchases.loading || tills.loading || referrals.loading || kioskSales.loading || kioskBuys.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`General money flow report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('')
-    lines.push('MONEY FLOW BY CHANNEL')
-    lines.push(['', ...chans.map((c) => c.label), 'Credits', 'Advances', 'Tax', 'Kiosk', 'Total'].map(esc).join(','))
-    const csvNum = (n: number | null) => (n == null ? '' : n.toFixed(2))
-    matrix.forEach((r) => lines.push([r.label, ...chans.map((c) => csvNum(r[c.key])), csvNum(r.credits), csvNum(r.advances), csvNum(r.tax), csvNum(r.kiosk), rowTotal(r).toFixed(2)].map(esc).join(',')))
-    lines.push(['Net change', ...chans.map((c) => netCh[c.key]?.toFixed(2) ?? ''), '', '', '', '', chans.reduce((n, c) => n + (netCh[c.key] ?? 0), 0).toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('SALES')
-    lines.push('Date,Guest,Room,Receipt#,Method,Prepayment,Amount')
-    report.payments.forEach(({ b, p }) => lines.push([fileTime(p), b.guest_name, b.room_name ?? '', p.receipt_number, p.method_label, p.prepayment ? 'Yes' : '', p.amount].map(esc).join(',')))
-    lines.push(`Booking deposits (unallocated),${report.deposits.toFixed(2)}`)
-    lines.push('')
-    lines.push('KIOSK SALES')
-    lines.push('Date,Receipt,Method,Items,Served by,Total')
-    report.kiosk.forEach((r) => lines.push([r.created_at, r.number, r.method_label, r.lines.map((l) => `${l.item_name} x${l.quantity}`).join('; '), r.created_by_name ?? '', r.total].map(esc).join(',')))
-    lines.push(`Kiosk sales total,${report.kioskIn.toFixed(2)}`)
-    lines.push('')
-    lines.push('EXPENSES')
-    lines.push('Date,Type,Detail,Paid to,Status,Amount')
-    report.out.forEach((r) => lines.push([r.at, r.kind, r.detail, r.payee, r.status, r.amount.toFixed(2)].map(esc).join(',')))
-    lines.push(`of which referral commissions paid,${report.commPaid.toFixed(2)}`)
-    lines.push('')
-    lines.push('COMMITMENTS, CREDITS & ADVANCES')
-    lines.push(`Pending expenses,${report.expPending.toFixed(2)}`)
-    lines.push(`Pending commission payouts,${report.commPending.toFixed(2)}`)
-    lines.push(`Pending stock purchases,${report.purPending.toFixed(2)}`)
-    lines.push(`Kiosk stock still owed to suppliers,${report.kPurOwed.toFixed(2)}`)
-    lines.push(`Outstanding guest balances,${report.owed.toFixed(2)}`)
-    lines.push(`Credit vouchers issued,${report.credits.toFixed(2)}`)
-    lines.push(`Advances collected this period,${advIn.toFixed(2)}`)
-    lines.push(`Advance money still held,${report.advHeld.toFixed(2)}`)
-    lines.push(`Gift vouchers redeemed,${report.gifts.length},${report.giftTotal.toFixed(2)}`)
-
-    downloadCsv(`money-flow-report-${fromD}-to-${toD}.csv`, lines)
+  /** "6 Dec, 09:19 → 7 Dec, 00:08" — a running session ends at "now". */
+  const sessionSpan = (s: TillSession) => {
+    const dmy = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short' })
+    const hm = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    const a = new Date(s.opened_at)
+    return `${dmy(a)}, ${hm(a)} → ${s.closed_at ? `${dmy(new Date(s.closed_at))}, ${hm(new Date(s.closed_at))}` : 'now'}`
   }
+  const sessionById = new Map(sessionFilter.sessions.map((s) => [s.id, s]))
+  /** The commission ledger laid out on the user-session timeline — each block
+   *  is the till session that paid the vouchers under it, so the sheet reads
+   *  who held the till when the money went out, then who received it. `comms`
+   *  is already chronological, so groups fall out in timeline order. */
+  const commGroups = (() => {
+    const groups = new Map<string, { label: string; at: string; rows: typeof report.comms; total: number }>()
+    for (const r of report.comms) {
+      const s = r.session != null ? sessionById.get(r.session) : undefined
+      const key = s ? `s${s.id}` : r.session != null ? `x${r.session}` : 'none'
+      const label = s
+        ? `${s.opened_by_name ?? 'Till'} · ${sessionSpan(s)}`
+        : r.session != null
+          ? `Session #${r.session}${r.by ? ` · ${r.by}` : ''}`
+          : r.by ? `Recorded by ${r.by}` : 'No till session'
+      const g = groups.get(key) ?? { label, at: s?.opened_at ?? r.at, rows: [], total: 0 }
+      g.rows.push(r)
+      if (r.counted) g.total += r.amount
+      groups.set(key, g)
+    }
+    return [...groups.entries()].map(([key, g]) => ({ key, ...g })).sort((a, b) => a.at.localeCompare(b.at))
+  })()
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); corrections.reload(); kioskSales.reload(); kioskBuys.reload() }} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); corrections.reload(); kioskSales.reload(); kioskBuys.reload() }} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); kioskSales.reload(); kioskBuys.reload() }} /></Panel>
@@ -421,50 +429,133 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               {report.otherIn ? ` Other-method collections this period: ${formatMoney(report.otherIn)}.` : ''}
             </p>
 
-            {/* ---- Expenses ledger ---- */}
+            {/* ---- Money out — commissions and expenses ledgers ---- */}
             <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Money out — spending, commissions, stock, drawings &amp; refunds</p>
             {!report.out.length ? (
               <div className="p-5">
                 <Empty t={t} icon={Banknote} title="Nothing went out in this period" text="Paid expenses, commission payouts, stock purchases, kiosk stock, till drawings and refunds in the selected dates appear here." />
               </div>
             ) : (
-              <ListTable>
-                <table className="sticky-col-2 w-full min-w-[44rem] border-collapse text-left text-[11px]">
-                  <thead>
-                    <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
-                      <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
-                      <th className={`${TH} ${t.muted}`}>Date</th>
-                      <th className={`${TH} ${t.muted}`}>Type</th>
-                      <th className={`${TH} ${t.muted}`}>Details</th>
-                      <th className={`${TH} ${t.muted}`}>Paid to</th>
-                      <th className={`${TH} ${t.muted}`}>Status</th>
-                      <th className={`${TH} text-right ${TXT.rose}`}>Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.out.map((r, i) => (
-                      <tr key={r.id} className={`odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04] ${r.counted ? '' : 'opacity-60'}`}>
-                        <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
-                        <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.at)}</td>
-                        <td className={`${TD} font-semibold ${TXT[OUT_HUE[r.kind] ?? 'slate']}`}>{r.kind}</td>
-                        <td className={`${TD} font-medium`}>
-                          {r.detail}
-                          {multi && r.branch && <span className={`block text-[10px] ${t.muted}`}>{r.branch}</span>}
-                        </td>
-                        <td className={TD}>{r.payee}</td>
-                        <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
-                        <td className={`${TD} text-right font-semibold ${TXT.rose}`}>{formatMoney(r.amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
-                      <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total expenses</td>
-                      <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut)}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </ListTable>
+              <>
+                {commGroups.map((g) => (
+                  <Fragment key={g.key}>
+                    {/* One block per till session — the header names who held the
+                        till (the user session timeline); the rows name who was paid. */}
+                    <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.fuchsia} ${TXT.fuchsia}`}>
+                      Referral commissions · {g.label}
+                    </p>
+                    <ListTable>
+                      <table className="sticky-col-2 w-full min-w-[56rem] border-collapse text-left text-[11px]">
+                        <thead>
+                          <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                            <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+                            <th className={`${TH} ${t.muted}`}>Date</th>
+                            <th className={`${TH} ${t.muted}`}>Receipt</th>
+                            <th className={`${TH} ${t.muted}`}>Client details</th>
+                            <th className={`${TH} ${t.muted}`}>House</th>
+                            <th className={`${TH} ${t.muted}`}>Paid to</th>
+                            <th className={`${TH} ${t.muted}`}>Status</th>
+                            <th className={`${TH} text-right ${TXT.fuchsia}`}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {g.rows.map((r, i) => (
+                            <tr key={r.id} className={`odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04] ${r.counted ? '' : 'opacity-60'}`}>
+                              <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                              <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.at)}</td>
+                              <td className={`${TD} font-mono font-semibold ${TXT.fuchsia}`}>
+                                {r.ref ? (
+                                  <>
+                                    <CellLink to={referralDest(me, r.refId)} title="Open voucher">{r.ref.voucher_code}</CellLink>
+                                    <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>Booking #{r.ref.booking}</span>
+                                    {multi && r.branch && <span className={`block font-sans text-[10px] font-normal ${t.muted}`}>{r.branch}</span>}
+                                  </>
+                                ) : dash}
+                              </td>
+                              <td className={TD}>
+                                {r.ref ? (
+                                  <>
+                                    <CellLink
+                                      to={clientDest(me, clientKeyOf({ name: r.ref.guest_name, phone: r.ref.guest_phone, email: '', id_number: '' }))}
+                                      title="Open client portal"
+                                      className="block font-medium"
+                                    >
+                                      {r.ref.guest_name}
+                                    </CellLink>
+                                    <span className={t.muted}>{r.ref.guest_phone}</span>
+                                  </>
+                                ) : <span className={t.muted}>{r.detail}</span>}
+                              </td>
+                              <td className={`${TD} font-medium`}>
+                                {r.ref ? <CellLink to={roomDest(me, r.ref.room)} title="Open room">{r.ref.room_name ?? dash}</CellLink> : dash}
+                              </td>
+                              <td className={TD}>
+                                {r.payee}
+                                {r.payeePhone && <span className={`block text-[10px] ${t.muted}`}>{r.payeePhone}</span>}
+                              </td>
+                              <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
+                              <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>{formatMoney(r.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
+                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={7}>Session total — {g.rows.length} {g.rows.length === 1 ? 'payout' : 'payouts'}</td>
+                            <td className={`px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(g.total)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </ListTable>
+                  </Fragment>
+                ))}
+                {commGroups.length > 1 && (
+                  <p className={`border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.fuchsia} ${TXT.fuchsia}`}>
+                    Total commissions — {formatMoney(report.commPaid)}
+                  </p>
+                )}
+                {report.spends.length > 0 && (
+                  <>
+                    <p className={`${report.comms.length ? `border-t ${GRID} ` : ''}border-b px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider ${GRID} ${BAND.rose} ${TXT.rose}`}>Expenses — spending, stock, drawings &amp; refunds</p>
+                    <ListTable>
+                      <table className="sticky-col-2 w-full min-w-[44rem] border-collapse text-left text-[11px]">
+                        <thead>
+                          <tr className="bg-slate-100/90 dark:bg-white/[0.06]">
+                            <th className={`${TH} w-8 text-center ${t.muted}`}>#</th>
+                            <th className={`${TH} ${t.muted}`}>Date</th>
+                            <th className={`${TH} ${t.muted}`}>Type</th>
+                            <th className={`${TH} ${t.muted}`}>Details</th>
+                            <th className={`${TH} ${t.muted}`}>Paid to</th>
+                            <th className={`${TH} ${t.muted}`}>Status</th>
+                            <th className={`${TH} text-right ${TXT.rose}`}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.spends.map((r, i) => (
+                            <tr key={r.id} className={`odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04] ${r.counted ? '' : 'opacity-60'}`}>
+                              <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
+                              <td className={`${TD} whitespace-nowrap ${t.muted}`}>{fmtDT(r.at)}</td>
+                              <td className={`${TD} font-semibold ${TXT[OUT_HUE[r.kind] ?? 'slate']}`}>{r.kind}</td>
+                              <td className={`${TD} font-medium`}>
+                                {r.detail}
+                                {multi && r.branch && <span className={`block text-[10px] ${t.muted}`}>{r.branch}</span>}
+                              </td>
+                              <td className={TD}>{r.payee}</td>
+                              <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
+                              <td className={`${TD} text-right font-semibold ${TXT.rose}`}>{formatMoney(r.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
+                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total expenses</td>
+                            <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut - report.commPaid)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </ListTable>
+                  </>
+                )}
+              </>
             )}
             <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
           </section>

@@ -5,7 +5,7 @@ import { bnb, checkoutRelease, clientKey, methodOn, type Booking } from '../../l
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, GUEST_HUES, RangePanel, SOFT, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fileTime, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
+  clientDest, fileTime, fmtDT, initials, roomDest, sum, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -173,38 +173,11 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
   const error = bookings.error || touched.error || activeStays.error
   const loading = (bookings.loading || touched.loading || activeStays.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Advances report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('BY METHOD')
-    lines.push('No,Method,Payments,Total collected')
-    report.methods.forEach((m, i) => lines.push([i + 1, m.method, m.n, m.total.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', report.rows.length, (report.collected - report.refunded).toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('OVERDUE PER CLIENT')
-    lines.push('No,Client,Phone,Session,Bookings,Rooms,Booking status,Overdue amount')
-    report.clients.forEach((c, i) =>
-      lines.push([i + 1, c.name, c.phone, c.inSession ? 'In session' : 'Not in session', c.stays, c.rooms, c.status, c.balance.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', '', report.clients.reduce((s, c) => s + c.stays, 0), '', '', report.overdue.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('ADVANCE HELD PER CLIENT')
-    lines.push('No,Client,Phone,Session,Bookings,Rooms,Booking status,Held amount')
-    report.overpaid.forEach((c, i) =>
-      lines.push([i + 1, c.name, c.phone, c.inSession ? 'In session' : 'Not in session', c.stays, c.rooms, c.status, c.balance.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', '', report.overpaid.reduce((s, c) => s + c.stays, 0), '', '', report.overpaidTotal.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('ADVANCE PAYMENTS LOG')
-    lines.push('No,Date,Guest,Paid by,Room,Method,Receipt,Reference,Booking status,Amount')
-    report.rows.forEach((r, i) =>
-      lines.push([i + 1, r.when, r.guest, r.payer, r.room, r.method, r.receipt, r.reference, r.statusLabel, r.amount.toFixed(2)].map(esc).join(',')))
-    downloadCsv(`advances-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   const hue = (key: string): Hue => (CH_HUE as Record<string, Hue>)[key] ?? 'slate'
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

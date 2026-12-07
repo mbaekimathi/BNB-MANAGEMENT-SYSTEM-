@@ -13,7 +13,7 @@ import {
 import { formatMoney, useApi } from '../lib/hr'
 import { clientPath } from '../lib/roles'
 import { EditStay } from './EditStay'
-import { RangePanel, downloadCsv, esc, useRange } from './accounts/reportTools'
+import { RangePanel, useRange } from './accounts/reportTools'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
 const fmtDT = (iso: string) =>
@@ -75,20 +75,6 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
   const error = bookings.error
   const loading = bookings.loading && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Branch transactions,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Registered,Guest,Phone,Type,Room,Start,End,Billed,Paid,Balance,Status')
-    list.forEach((b, i) =>
-      lines.push(
-        [i + 1, b.created_at, b.guest_name, b.guest_phone, b.kind_label, b.room_name ?? 'Not allocated', b.start, b.end, b.bill, b.paid, b.balance, b.status_label]
-          .map(esc)
-          .join(','),
-      ),
-    )
-    downloadCsv(`branch-transactions-${fromD}-to-${toD}.csv`, lines)
-  }
-
   /** A saved booking replaces its row — the edit sheet stays on the fresh copy. */
   const saved = (next: Booking) => {
     bookings.setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -110,7 +96,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
         </Panel>
       ) : (
         <div data-report-root className="space-y-5">
-          <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Branch transactions" me={me} item={item} allowFuture />
+          <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title="Branch transactions" me={me} item={item} allowFuture />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Receipt} label="Transactions" value={bookings.data ? list.length : '—'} hint="stays, reservations & day rests" />

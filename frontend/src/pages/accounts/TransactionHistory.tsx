@@ -8,7 +8,7 @@ import { Button, Empty, ErrorNote, Loading, Panel, Pill, Stat, type Tone } from 
 import { bnb, clientKey, DRAWING_LABEL } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
-import { CellLink, clientDest, downloadCsv, esc, fmtDT, RangePanel, useReportRange } from './reportTools'
+import { CellLink, clientDest, fmtDT, RangePanel, useReportRange } from './reportTools'
 import type { AccountPageProps } from './types'
 
 /** The transaction kinds the history merges — payments and deposits coming
@@ -175,25 +175,11 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
   const reload = () => { bookings.reload(); expenses.reload(); purchases.reload(); corrections.reload() }
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Transaction history,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('No,Time,Type,Details,Channel,Recorded by,Amount')
-    list.forEach((x, i) =>
-      lines.push(
-        [i + 1, x.at, KIND_META[x.kind].label, `${x.title} — ${x.sub}`, x.channel, x.by ?? '', x.amount == null ? '' : x.amount]
-          .map(esc)
-          .join(','),
-      ),
-    )
-    downloadCsv(`transaction-history-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <div data-report-root className="space-y-5">
       <RangePanel
         t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD}
-        onCsv={buildCsv} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Transaction history" me={me} item={item}
+        onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Transaction history" me={me} item={item}
         sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText}
       />
 

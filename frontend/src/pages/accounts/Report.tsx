@@ -5,7 +5,7 @@ import { bnb, checkoutRelease, clientKey, methodOn, withdrawalAsCash, type Payme
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, downloadCsv, esc, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
+  advanceUsed, clientDest, fileTime, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -195,7 +195,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const paidOut = report.drawCash + report.expPaid + report.purPaid + report.refundCash
   const netCash = report.cashIn - paidOut
   const mpesaNow = report.prevMpesa + report.mpesaIn - report.drawMpesa
-  const mpesaDiff = mpesaNow - report.prevMpesa
   const cardNow = report.prevCard + report.visaIn - report.drawCard
   const totCash = report.rows.reduce((s, r) => s + r.cash, 0)
   const totMpesa = report.rows.reduce((s, r) => s + r.mpesa, 0)
@@ -230,76 +229,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error || rooms.error || expenses.error || purchases.error || referrals.error || tills.error
   const loading = (bookings.loading || rooms.loading || expenses.loading || purchases.loading || referrals.loading || tills.loading) && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Branch report,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('')
-    lines.push('ROOM LEDGER')
-    lines.push(['No', 'Room', 'Room type', 'Branch', 'Stays', 'Nights', 'Rate', ...chans.map((c) => c.label), 'Advance in', 'Advance used', 'Advance held', 'Collected', 'Tax', 'Receipt#', 'Commission voucher', 'Credit vouchers'].map(esc).join(','))
-    report.roomRows.forEach((g, i) => {
-      const room = g.room != null ? roomById.get(g.room) : undefined
-      lines.push([
-        i + 1, g.name, room?.type_label ?? '', g.branch ?? '', g.stays, g.nights,
-        room ? Number(room.price).toFixed(2) : g.rates.map((n) => n.toFixed(2)).join(' '),
-        ...chans.map((c) => g[c.key].toFixed(2)),
-        g.advIn.toFixed(2), g.used.toFixed(2), g.advance.toFixed(2), rowCollected(g).toFixed(2), g.tax.toFixed(2), g.receipts,
-        g.rows.map((r) => (r.b.referral ? `${r.b.referral.voucher_code} (${r.b.referral.commission})` : '')).filter(Boolean).join(' '),
-        g.rows.flatMap((r) => (r.b.vouchers ?? []).map((v) => `${v.code} (${v.amount})`)).join(' '),
-      ].map(esc).join(','))
-    })
-    if (report.shopTotal) lines.push(['', 'Mini shop', '', '', `${report.shop.length} sales`, '', '', ...chans.map(() => ''), '', '', '', `billed ${report.shopTotal.toFixed(2)}`, '', '', '', ''].map(esc).join(','))
-    lines.push(['Total', `${report.roomRows.length} rooms`, '', '', report.rows.length, '', '', ...chans.map((c) => totCh[c.key].toFixed(2)), totAdvIn.toFixed(2), totUsed.toFixed(2), totAdvance.toFixed(2), totCollected.toFixed(2), totTax.toFixed(2), '', '', ''].map(esc).join(','))
-    lines.push('')
-    if (methodOn(profile, 'mpesa')) {
-      lines.push('M-PESA SUMMARY')
-      lines.push(`Previous balance (before shift),${report.prevMpesa.toFixed(2)}`)
-      lines.push(`Current balance (end of shift),${mpesaNow.toFixed(2)}`)
-      lines.push(`Difference (float claimable),${mpesaDiff.toFixed(2)}`)
-      lines.push(`Total M-Pesa (real sales),${report.mpesaIn.toFixed(2)}`)
-      lines.push('')
-    }
-    if (methodOn(profile, 'cash')) {
-      lines.push('CASH SUMMARY')
-      lines.push(`Total cash collected,${report.cashIn.toFixed(2)}`)
-      lines.push(`Gift vouchers redeemed (commission),${report.gifts.length},${report.giftTotal.toFixed(2)}`)
-      lines.push(`Commission payouts paid,${report.commPaid.toFixed(2)}`)
-      lines.push(`Cash refunds handed back,${report.refundCash.toFixed(2)}`)
-      lines.push(`PCV (total amount paid for),${paidOut.toFixed(2)}`)
-      lines.push(`Cash - commission - PCV,${netCash.toFixed(2)}`)
-      lines.push(`Short (acknowledged),${report.short.toFixed(2)}`)
-      lines.push(`Actual money (banked amount),${report.counted.toFixed(2)}`)
-      lines.push(`Credits in my shift,${report.creditTotal.toFixed(2)}`)
-      lines.push(`Advances received in my shift,${totAdvIn.toFixed(2)}`)
-      lines.push(`Advance utilised in my shift,${totUsed.toFixed(2)}`)
-      lines.push('')
-    }
-    if (methodOn(profile, 'visa')) {
-      lines.push('VISA SUMMARY')
-      lines.push(`Total Visa collected,${report.visaIn.toFixed(2)}`)
-      lines.push(`Card balance (end of shift),${cardNow.toFixed(2)}`)
-      lines.push('')
-    }
-    if (methodOn(profile, 'withdrawal') && !wdCash) {
-      lines.push('WITHDRAWAL SUMMARY')
-      lines.push(`Total withdrawals collected,${report.withdrawalIn.toFixed(2)}`)
-      lines.push('')
-    }
-    lines.push('EXPENSES')
-    lines.push('Date,Category,Expense,Supplier,Phone,Amount,Status')
-    for (const e of report.exp)
-      lines.push([e.created_at, e.category_label, e.name, e.supplier_name, e.supplier_phone, e.amount, e.payment_status_label].map(esc).join(','))
-    lines.push('')
-    lines.push('STOCK PURCHASES')
-    lines.push('Date,Supplier,Phone,Item,Qty,Price each,Total,Status')
-    for (const p of report.pur)
-      lines.push([p.created_at, p.supplier_name, p.supplier_phone, p.item, p.quantity, p.unit_price, p.total, p.payment_status_label].map(esc).join(','))
-
-    downloadCsv(`branch-report-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); corrections.reload(); tills.reload() }} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); corrections.reload(); tills.reload() }} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>

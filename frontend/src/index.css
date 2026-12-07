@@ -161,9 +161,152 @@ input:-webkit-autofill:focus {
 }
 
 /* ---------- Printable report document ----------
-   reportDoc.ts snapshots the report area into #report-print, then prints —
-   everything else on the page is hidden so the output is a clean document. */
+   reportDoc.ts snapshots the report area into #report-print for printing and
+   stages the same markup in a .report-doc host for PDF downloads — both share
+   the rules below, so the two documents look identical. @media print then
+   hides everything but the print host so the output is a clean document. */
 #report-print { display: none; }
+
+#report-print,
+.report-doc {
+  width: 100%;
+  max-width: 100%;
+  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  color: #0f172a;
+  background: #fff;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+#report-print *,
+.report-doc * { box-shadow: none !important; text-shadow: none !important; }
+#report-print button,
+#report-print input,
+#report-print select,
+#report-print textarea,
+.report-doc button,
+.report-doc input,
+.report-doc select,
+.report-doc textarea { display: none !important; }
+/* Scroll/clip containers release their content so nothing is cut off. */
+#report-print .overflow-x-auto,
+#report-print .overflow-auto,
+#report-print .overflow-hidden,
+#report-print .overflow-clip,
+#report-print .sheet-scroll,
+.report-doc .overflow-x-auto,
+.report-doc .overflow-auto,
+.report-doc .overflow-hidden,
+.report-doc .overflow-clip,
+.report-doc .sheet-scroll { overflow: visible !important; }
+/* The floatHead box and its slack wrapper release their scripted heights. */
+#report-print .sheet-scroll,
+#report-print .sheet-wrap,
+.report-doc .sheet-scroll,
+.report-doc .sheet-wrap { max-height: none !important; height: auto !important; }
+/* Tables shrink to the paper width and cells wrap instead of overflowing. */
+#report-print table,
+.report-doc table { min-width: 0 !important; width: 100% !important; table-layout: auto !important; }
+#report-print .whitespace-nowrap,
+.report-doc .whitespace-nowrap { white-space: normal !important; }
+#report-print td,
+#report-print th,
+.report-doc td,
+.report-doc th { overflow-wrap: break-word; }
+#report-print .grid,
+.report-doc .grid { min-width: 0 !important; }
+#report-print thead,
+.report-doc thead { display: table-header-group; }
+/* Totals stay at the end of the table — table-footer-group would repeat them on every page. */
+#report-print tfoot,
+.report-doc tfoot { display: table-row-group; }
+#report-print tr,
+#report-print td,
+#report-print th,
+.report-doc tr,
+.report-doc td,
+.report-doc th { break-inside: avoid; }
+#report-print .fixed,
+#report-print .sticky,
+.report-doc .fixed,
+.report-doc .sticky { position: static !important; }
+/* Floated header bands (TableScroll floatHead) print back in place. */
+#report-print thead th,
+.report-doc thead th { transform: none !important; }
+/* Pinned report columns release in the flat print layout. */
+#report-print .sticky-col tr > :is(td, th):first-child,
+#report-print .sticky-col-2 tr > :is(td, th):nth-child(2),
+#report-print .sticky-col-3 tr > :is(td, th):nth-child(3),
+.report-doc .sticky-col tr > :is(td, th):first-child,
+.report-doc .sticky-col-2 tr > :is(td, th):nth-child(2),
+.report-doc .sticky-col-3 tr > :is(td, th):nth-child(3) { position: static !important; }
+#report-print .rp-body > * + *,
+.report-doc .rp-body > * + * { margin-top: 14px; }
+#report-print .rp-body section,
+.report-doc .rp-body section { break-inside: auto; }
+
+/* Compact stat strip — every figure sits in one slim horizontal row instead
+   of the big cards, so the summary takes a fraction of the page. */
+@media (min-width: 640px) {
+  #report-print .stat-cards,
+  .report-doc .stat-cards { display: flex !important; flex-wrap: nowrap; gap: 6px !important; }
+}
+#report-print .stat-card,
+.report-doc .stat-card {
+  flex: 1 1 0; min-width: 0;
+  padding: 5px 7px !important; gap: 6px !important;
+  border-radius: 8px !important;
+}
+#report-print .stat-card > span,
+.report-doc .stat-card > span { display: none !important; }
+#report-print .stat-card p,
+.report-doc .stat-card p { font-size: 7px !important; line-height: 1.25 !important; }
+#report-print .stat-card p:nth-of-type(2),
+.report-doc .stat-card p:nth-of-type(2) { font-size: 10.5px !important; font-weight: 700; }
+#report-print .stat-card p:nth-of-type(3),
+.report-doc .stat-card p:nth-of-type(3) { font-size: 7px !important; }
+
+/* ---- Company letterhead ---- */
+#report-print .rp-head,
+.report-doc .rp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-bottom: 12px;
+}
+#report-print .rp-brand,
+.report-doc .rp-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+#report-print .rp-logo,
+.report-doc .rp-logo {
+  width: 52px; height: 52px; flex: none;
+  border-radius: 12px; object-fit: cover;
+  border: 1px solid #e2e8f0; background: #fff;
+}
+#report-print .rp-mono,
+.report-doc .rp-mono {
+  display: grid; place-items: center;
+  background: #0b1020; color: #e9b964;
+  font-size: 18px; font-weight: 800; letter-spacing: 0.06em;
+}
+#report-print .rp-company,
+.report-doc .rp-company { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+#report-print .rp-contact,
+.report-doc .rp-contact { margin-top: 2px; font-size: 9.5px; color: #64748b; }
+#report-print .rp-meta,
+.report-doc .rp-meta { flex: none; text-align: right; }
+#report-print .rp-title,
+.report-doc .rp-title { font-size: 12.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+#report-print .rp-sub,
+.report-doc .rp-sub { margin-top: 2px; font-size: 9.5px; color: #64748b; }
+#report-print .rp-rule,
+.report-doc .rp-rule { height: 3px; background: #c8913a; margin: 0 0 16px; }
+#report-print .rp-foot,
+.report-doc .rp-foot {
+  display: flex; justify-content: space-between; gap: 16px;
+  margin-top: 20px; padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 8.5px; color: #94a3b8;
+}
 
 @media print {
   /* Portrait on whatever paper is picked in the print dialog — no fixed
@@ -171,87 +314,7 @@ input:-webkit-autofill:focus {
      Small margins keep 58/80 mm receipts printable. */
   @page { size: portrait; margin: 5mm; }
   body > :not(#report-print) { display: none !important; }
-
-  #report-print {
-    display: block !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
-    color: #0f172a;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  #report-print * { box-shadow: none !important; text-shadow: none !important; }
-  #report-print button,
-  #report-print input,
-  #report-print select,
-  #report-print textarea { display: none !important; }
-  /* Scroll/clip containers release their content so nothing is cut off. */
-  #report-print .overflow-x-auto,
-  #report-print .overflow-auto,
-  #report-print .overflow-hidden,
-  #report-print .sheet-scroll { overflow: visible !important; }
-  /* The floatHead box and its slack wrapper release their scripted heights. */
-  #report-print .sheet-scroll,
-  #report-print .sheet-wrap { max-height: none !important; height: auto !important; }
-  /* Tables shrink to the paper width and cells wrap instead of overflowing. */
-  #report-print table { min-width: 0 !important; width: 100% !important; table-layout: auto !important; }
-  #report-print .whitespace-nowrap { white-space: normal !important; }
-  #report-print td, #report-print th { overflow-wrap: break-word; }
-  #report-print .grid { min-width: 0 !important; }
-  #report-print thead { display: table-header-group; }
-  /* Totals stay at the end of the table — table-footer-group would repeat them on every page. */
-  #report-print tfoot { display: table-row-group; }
-  #report-print tr, #report-print td, #report-print th { break-inside: avoid; }
-  #report-print .fixed, #report-print .sticky { position: static !important; }
-  /* Floated header bands (TableScroll floatHead) print back in place. */
-  #report-print thead th { transform: none !important; }
-  /* Pinned report columns release in the flat print layout. */
-  #report-print .sticky-col tr > :is(td, th):first-child,
-  #report-print .sticky-col-2 tr > :is(td, th):nth-child(2),
-  #report-print .sticky-col-3 tr > :is(td, th):nth-child(3) { position: static !important; }
-  #report-print .rp-body > * + * { margin-top: 14px; }
-  #report-print .rp-body section { break-inside: auto; }
-
-  /* Compact stat cards — a slim strip of figures instead of the big cards. */
-  #report-print .rp-body > .grid { gap: 8px !important; }
-  #report-print .stat-card { padding: 7px 12px !important; gap: 8px !important; }
-  #report-print .stat-card > span { display: none !important; }
-  #report-print .stat-card p { font-size: 8px !important; }
-  #report-print .stat-card p:nth-of-type(2) { font-size: 12px !important; font-weight: 700; }
-  #report-print .stat-card p:nth-of-type(3) { font-size: 7.5px !important; }
-
-  /* ---- Company letterhead ---- */
-  #report-print .rp-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 24px;
-    padding-bottom: 12px;
-  }
-  #report-print .rp-brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
-  #report-print .rp-logo {
-    width: 52px; height: 52px; flex: none;
-    border-radius: 12px; object-fit: cover;
-    border: 1px solid #e2e8f0; background: #fff;
-  }
-  #report-print .rp-mono {
-    display: grid; place-items: center;
-    background: #0b1020; color: #e9b964;
-    font-size: 18px; font-weight: 800; letter-spacing: 0.06em;
-  }
-  #report-print .rp-company { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
-  #report-print .rp-contact { margin-top: 2px; font-size: 9.5px; color: #64748b; }
-  #report-print .rp-meta { flex: none; text-align: right; }
-  #report-print .rp-title { font-size: 12.5px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
-  #report-print .rp-sub { margin-top: 2px; font-size: 9.5px; color: #64748b; }
-  #report-print .rp-rule { height: 3px; background: #c8913a; margin: 0 0 16px; }
-  #report-print .rp-foot {
-    display: flex; justify-content: space-between; gap: 16px;
-    margin-top: 20px; padding-top: 8px;
-    border-top: 1px solid #e2e8f0;
-    font-size: 8.5px; color: #94a3b8;
-  }
+  #report-print { display: block !important; }
 
   /* ---- Guest lists (guestListDoc.ts) ----
      A plain numbered table — the simple client list the boards print. */

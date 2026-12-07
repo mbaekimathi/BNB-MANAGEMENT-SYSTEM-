@@ -5,7 +5,7 @@ import { bnb, clientKey, methodOn, withdrawalAsCash, type Booking } from '../../
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fileTime, fmtDT, initials, roomDest, sum, useReportRange,
+  clientDest, fileTime, fmtDT, initials, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -105,25 +105,9 @@ function WithdrawalStatementBody({ t, me, item, branch, scope }: AccountPageProp
   const error = bookings.error
   const loading = bookings.loading && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`Withdrawal statement,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('WITHDRAWALS PER CLIENT')
-    lines.push('No,Client,Phone,Payments,References,Total')
-    report.clients.forEach((c, i) =>
-      lines.push([i + 1, c.name, c.phone, c.payments, c.refs, c.total.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', report.rows.length, '', (report.collected - report.refunded).toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('WITHDRAWAL PAYMENTS LOG')
-    lines.push('No,Date,Client,Paid by,Room,Receipt,Transaction code,Booking status,Amount')
-    report.rows.forEach((r, i) =>
-      lines.push([i + 1, r.when, r.guest, r.payer, r.room, r.receipt, r.reference, r.statusLabel, r.amount.toFixed(2)].map(esc).join(',')))
-    downloadCsv(`withdrawal-statement-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} ready={ready} title="Withdrawal statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title="Withdrawal statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

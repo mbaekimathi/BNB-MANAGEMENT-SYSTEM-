@@ -73,27 +73,13 @@ function reportClone(root: HTMLElement) {
   return clone
 }
 
-/** Print: snapshot the report into a clean document (company letterhead +
- *  report + footer) and print only that — the app chrome is hidden by the
- *  print stylesheet in index.css. Dark mode is lifted so the printout is light. */
-export async function printReport(doc: ReportDocMeta) {
-  const root = reportRoot()
-  if (!root) {
-    window.print()
-    return
-  }
-  const c = await companyOf(doc.me)
-  const generated = stamp()
+/** The document markup shared by print and PDF — company letterhead, the
+ *  report snapshot and the footer — so both outputs are the same page. The
+ *  classes are styled by the shared #report-print/.report-doc rules in
+ *  index.css. */
+function docHtml(doc: ReportDocMeta, c: Company, generated: string, bodyHtml: string) {
   const prepared = doc.me ? `by ${doc.me.full_name} · ${doc.me.role_label}` : ''
-  const clone = reportClone(root)
-
-  let host = document.getElementById('report-print')
-  if (!host) {
-    host = document.createElement('div')
-    host.id = 'report-print'
-    document.body.appendChild(host)
-  }
-  host.innerHTML = `
+  return `
     <header class="rp-head">
       <div class="rp-brand">
         ${c.photo
@@ -111,11 +97,32 @@ export async function printReport(doc: ReportDocMeta) {
       </div>
     </header>
     <div class="rp-rule"></div>
-    <main class="rp-body">${clone.innerHTML}</main>
+    <main class="rp-body">${bodyHtml}</main>
     <footer class="rp-foot">
       <span>${escHtml(c.name)}${c.code ? ` · Branch ${escHtml(c.code)}` : ''}</span>
       <span>Haven Stays · Generated ${escHtml(generated)}</span>
     </footer>`
+}
+
+/** Print: snapshot the report into a clean document (company letterhead +
+ *  report + footer) and print only that — the app chrome is hidden by the
+ *  print stylesheet in index.css. Dark mode is lifted so the printout is light. */
+export async function printReport(doc: ReportDocMeta) {
+  const root = reportRoot()
+  if (!root) {
+    window.print()
+    return
+  }
+  const c = await companyOf(doc.me)
+  const clone = reportClone(root)
+
+  let host = document.getElementById('report-print')
+  if (!host) {
+    host = document.createElement('div')
+    host.id = 'report-print'
+    document.body.appendChild(host)
+  }
+  host.innerHTML = docHtml(doc, c, stamp(), clone.innerHTML)
 
   const htmlEl = document.documentElement
   const dark = htmlEl.classList.contains('dark')
@@ -128,272 +135,182 @@ export async function printReport(doc: ReportDocMeta) {
   window.print()
 }
 
-async function loadImage(url: string): Promise<string | null> {
-  try {
-    const res = await fetch(url)
-    if (!res.ok) return null
-    const blob = await res.blob()
-    return await new Promise((resolve) => {
-      const fr = new FileReader()
-      fr.onload = () => resolve(typeof fr.result === 'string' ? fr.result : null)
-      fr.onerror = () => resolve(null)
-      fr.readAsDataURL(blob)
-    })
-  } catch {
-    return null
+const MM_TO_PX = 96 / 25.4
+const MM_TO_PT = 72 / 25.4
+
+/** Colours html2canvas can't parse (Tailwind v4 emits oklch() and
+ *  color-mix()) get a canvas-rendered rgba() equivalent inlined, and CSS
+ *  grids (unsupported) flatten to fixed-width flex rows. Runs on the staged
+ *  PDF document inside its iframe — the live page is untouched. `var(--x)`
+ *  and `currentcolor` inside a colour are resolved against the element first,
+ *  so opacity utilities like `bg-slate-800/50` keep their real tone. */
+function compatForCanvas(frameDoc: Document) {
+  const win = frameDoc.defaultView
+  if (!win) return
+  const probe = document.createElement('canvas')
+  probe.width = probe.height = 1
+  const ctx = probe.getContext('2d', { willReadFrequently: true })
+  const HAS_FN = /\b(?:oklch|oklab|color-mix|lch|lab|hwb|color)\(/i
+  const FN = /\b(?:oklch|oklab|color-mix|lch|lab|hwb|color)\((?:[^()"']|\([^()]*\))*\)/gi
+  const rgbOf = (css: string, cs: CSSStyleDeclaration): string => {
+    if (!ctx) return 'rgb(0, 0, 0)'
+    const resolved = css
+      .replace(/var\((--[\w-]+)(?:\s*,[^)]*)?\)/g, (_m, name: string) => cs.getPropertyValue(name).trim())
+      .replace(/currentcolor/gi, cs.color)
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillStyle = '#010203'
+    ctx.fillStyle = resolved
+    if (ctx.fillStyle === '#010203') return 'rgb(0, 0, 0)'
+    ctx.fillRect(0, 0, 1, 1)
+    const d = ctx.getImageData(0, 0, 1, 1).data
+    return `rgba(${d[0]}, ${d[1]}, ${d[2]}, ${(d[3] / 255).toFixed(3)})`
+  }
+  const PROPS = [
+    'color', 'background-color', 'background-image',
+    'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+    'outline-color', 'text-decoration-color', 'caret-color', 'column-rule-color',
+    'fill', 'stroke', 'stop-color', 'box-shadow', 'text-shadow',
+  ]
+  const grids: {
+    el: HTMLElement
+    kids: { el: HTMLElement; w: string }[]
+    row: string
+    col: string
+    jc: string
+    ai: string
+  }[] = []
+  const flexPos = (v: string) => (v === 'center' ? 'center' : v === 'end' || v === 'flex-end' ? 'flex-end' : 'flex-start')
+  for (const el of Array.from(frameDoc.querySelectorAll<HTMLElement>('.report-doc *'))) {
+    const cs = win.getComputedStyle(el)
+    for (const p of PROPS) {
+      const v = cs.getPropertyValue(p)
+      if (v && HAS_FN.test(v)) {
+        FN.lastIndex = 0
+        el.style.setProperty(p, v.replace(FN, (m) => rgbOf(m, cs)))
+      }
+    }
+    if (cs.display === 'grid' || cs.display === 'inline-grid') {
+      grids.push({
+        el,
+        kids: Array.from(el.children).map((k) => ({ el: k as HTMLElement, w: win.getComputedStyle(k).width })),
+        row: cs.rowGap,
+        col: cs.columnGap,
+        jc: flexPos(cs.justifyContent === 'normal' ? cs.justifyItems : cs.justifyContent),
+        ai: cs.alignItems === 'normal' ? '' : cs.alignItems,
+      })
+    }
+  }
+  for (const g of grids) {
+    g.el.style.display = 'flex'
+    g.el.style.flexWrap = 'wrap'
+    g.el.style.justifyContent = g.jc
+    if (g.ai) g.el.style.alignItems = g.ai
+    if (g.row !== 'normal') g.el.style.rowGap = g.row
+    if (g.col !== 'normal') g.el.style.columnGap = g.col
+    for (const k of g.kids) {
+      k.el.style.flex = '0 0 auto'
+      k.el.style.width = k.w
+    }
   }
 }
 
-const imgFormat = (dataUrl: string) =>
-  dataUrl.startsWith('data:image/png') ? 'PNG' : dataUrl.startsWith('data:image/webp') ? 'WEBP' : 'JPEG'
-
-type Block = { kind: 'table'; el: HTMLTableElement } | { kind: 'text'; lines: string[] }
-
-/** Ordered content blocks of a node: every table becomes a real PDF table,
- *  leaf blocks (stat cards, summary boxes, empty states) become line lists. */
-function blocksOf(el: Element, out: Block[] = []): Block[] {
-  for (const child of Array.from(el.children)) {
-    if (child.matches('table')) {
-      out.push({ kind: 'table', el: child as HTMLTableElement })
-      continue
-    }
-    if (child.matches('[data-report-toolbar], [data-sheet-head]')) continue
-    if (child.querySelector('table')) {
-      blocksOf(child, out)
-      continue
-    }
-    const lines = ((child as HTMLElement).innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
-    if (lines.length) out.push({ kind: 'text', lines })
-  }
-  return out
-}
-
-const NAVY: [number, number, number] = [11, 16, 32]
-const GOLD: [number, number, number] = [200, 145, 58]
-const INK: [number, number, number] = [30, 41, 59]
-const GRAY: [number, number, number] = [100, 116, 139]
-const LINE: [number, number, number] = [226, 232, 240]
-const HEAD_FILL: [number, number, number] = [241, 245, 249]
-const HEAD_TEXT: [number, number, number] = [71, 85, 105]
-const ALT_FILL: [number, number, number] = [248, 250, 252]
-
-/** PDF: rebuild the report as a vector document — navy letterhead with the
- *  company details, section bands, striped tables and numbered page footers. */
+/** PDF: render the very document Print produces — same letterhead, same
+ *  report snapshot, same compact stat strip — staged off-screen in an iframe
+ *  sized to the paper so media queries resolve exactly as they do when
+ *  printing. The staged page is rasterised and sliced into A4 pages, with
+ *  each cut snapped to a blank row so no text line is split. */
 export async function downloadReportPdf(doc: ReportDocMeta) {
   const root = reportRoot()
   if (!root) return
-  const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
-  const pdf = new jsPDF({ orientation: doc.landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
-  const W = pdf.internal.pageSize.getWidth()
-  const H = pdf.internal.pageSize.getHeight()
-  const MX = 34
-  const TOP = 36
-  const BOTTOM = 32
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')])
   const c = await companyOf(doc.me)
-  const generated = stamp()
-  const prepared = doc.me ? `Prepared by ${doc.me.full_name} — ${doc.me.role_label}` : ''
-  const period = (doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`) + (doc.session ? ` · ${doc.session}` : '')
-  const logo = c.photo ? await loadImage(c.photo) : null
-  const lastY = () => (pdf as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 0
-  let y = 90
+  const clone = reportClone(root)
 
-  const slimHeader = () => {
-    pdf.setFillColor(...NAVY)
-    pdf.rect(0, 0, W, 22, 'F')
-    pdf.setFont('helvetica', 'bold')
-    pdf.setFontSize(7.5)
-    pdf.setTextColor(255, 255, 255)
-    pdf.text(c.name, MX, 14)
-    pdf.setFont('helvetica', 'normal')
-    pdf.text(`${doc.title} · ${period}`, W - MX, 14, { align: 'right' })
+  /** Paper at 96 dpi: A4 portrait is 794×1123 px, landscape 1123×794 px.
+   *  The 5 mm margin mirrors the print stylesheet's @page rule. */
+  const landscape = !!doc.landscape
+  const pagePx = {
+    w: Math.round((landscape ? 297 : 210) * MM_TO_PX),
+    h: Math.round((landscape ? 210 : 297) * MM_TO_PX),
   }
+  const marginPx = Math.round(5 * MM_TO_PX)
+  const contentPx = pagePx.w - marginPx * 2
 
-  const fullHeader = () => {
-    pdf.setFillColor(...NAVY)
-    pdf.rect(0, 0, W, 66, 'F')
-    pdf.setFillColor(...GOLD)
-    pdf.rect(0, 66, W, 2.5, 'F')
-    let tx = MX
-    if (logo) {
-      pdf.setFillColor(255, 255, 255)
-      pdf.roundedRect(MX, 13, 40, 40, 6, 6, 'F')
-      try {
-        pdf.addImage(logo, imgFormat(logo), MX + 3, 16, 34, 34)
-      } catch { /* logo is decorative — ignore decode failures */ }
-      tx = MX + 52
-    } else {
-      pdf.setFillColor(...GOLD)
-      pdf.circle(MX + 20, 33, 18, 'F')
-      pdf.setTextColor(...NAVY)
-      pdf.setFont('helvetica', 'bold')
-      pdf.setFontSize(13)
-      pdf.text(mono(c.name) || 'HS', MX + 20, 38, { align: 'center' })
-      tx = MX + 46
-    }
-    pdf.setTextColor(255, 255, 255)
-    pdf.setFont('helvetica', 'bold')
-    pdf.setFontSize(16)
-    pdf.text(c.name, tx, 31)
-    pdf.setFont('helvetica', 'normal')
-    pdf.setFontSize(8)
-    pdf.setTextColor(203, 213, 225)
-    const contact = [c.contact, c.code && `Branch ${c.code}`].filter(Boolean).join('   ·   ')
-    if (contact) pdf.text(contact, tx, 45)
+  const iframe = document.createElement('iframe')
+  iframe.style.cssText = `position:fixed; left:${-pagePx.w - 64}px; top:0; width:${pagePx.w}px; height:${pagePx.h}px; border:0; visibility:hidden;`
+  const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map((el) => el.outerHTML).join('')
+  const loaded = new Promise<void>((resolve) => {
+    iframe.addEventListener('load', () => resolve(), { once: true })
+    setTimeout(resolve, 4000)
+  })
+  iframe.srcdoc =
+    `<!doctype html><html><head><base href="${location.href}">${styles}</head>` +
+    `<body style="margin:0"><div class="report-doc" style="width:${contentPx}px">${docHtml(doc, c, stamp(), clone.innerHTML)}</div></body></html>`
+  document.body.appendChild(iframe)
+  try {
+    const idoc = iframe.contentDocument!
+    await loaded
+    await idoc.fonts?.ready
+    const host = idoc.querySelector<HTMLElement>('.report-doc')
+    if (!host) return
+    await Promise.all(
+      Array.from(host.querySelectorAll('img')).map((img) =>
+        img.complete ? null : new Promise<void>((r) => { img.onload = img.onerror = () => r() }),
+      ),
+    )
+    compatForCanvas(idoc)
 
-    pdf.setTextColor(...GOLD)
-    pdf.setFont('helvetica', 'bold')
-    pdf.setFontSize(10)
-    pdf.text(doc.title.toUpperCase(), W - MX, 26, { align: 'right' })
-    pdf.setTextColor(255, 255, 255)
-    pdf.setFontSize(9.5)
-    pdf.text(period, W - MX, 40, { align: 'right' })
-    pdf.setFont('helvetica', 'normal')
-    pdf.setFontSize(7.5)
-    pdf.setTextColor(203, 213, 225)
-    pdf.text(`Generated ${generated}${prepared ? `  ·  ${prepared}` : ''}`, W - MX, 52, { align: 'right' })
-  }
+    /** Raster height is capped so very long reports stay inside the
+     *  browser's canvas limits — scale drops before the canvas does. */
+    const scale = Math.min(2, Math.sqrt(80_000_000 / (host.offsetWidth * Math.max(host.scrollHeight, 1))), 30_000 / Math.max(host.scrollHeight, 1))
+    const canvas = await html2canvas(host, { scale, useCORS: true, backgroundColor: '#ffffff', logging: false })
 
-  const need = (h: number) => {
-    if (y + h > H - BOTTOM) {
-      pdf.addPage()
-      slimHeader()
-      y = TOP
-    }
-  }
+    const pdf = new jsPDF({ orientation: landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
+    const PW = pdf.internal.pageSize.getWidth()
+    const PH = pdf.internal.pageSize.getHeight()
+    const M = 5 * MM_TO_PT
+    const imgW = PW - M * 2
+    const pxPerPt = canvas.width / imgW
+    const sliceH = (PH - M * 2) * pxPerPt
 
-  const sheetTitle = (sheet: Element) => {
-    const head = sheet.querySelector('[data-sheet-head]')
-    const title = head?.querySelector('h2')?.textContent?.trim() ?? ''
-    const sub = head?.querySelector('p')?.textContent?.trim() ?? ''
-    need(34)
-    pdf.setFillColor(...GOLD)
-    pdf.rect(MX, y - 8, 3, 13, 'F')
-    pdf.setTextColor(...NAVY)
-    pdf.setFont('helvetica', 'bold')
-    pdf.setFontSize(10.5)
-    pdf.text(title, MX + 9, y + 2)
-    y += 10
-    if (sub) {
-      pdf.setFont('helvetica', 'normal')
-      pdf.setFontSize(7.5)
-      pdf.setTextColor(...GRAY)
-      pdf.text(sub, MX + 9, y + 4)
-      y += 12
-    }
-    y += 6
-  }
-
-  const onPage = (d: { pageNumber: number }) => {
-    if (d.pageNumber > 1) slimHeader()
-  }
-
-  const emitTable = (el: HTMLTableElement) => {
-    autoTable(pdf, {
-      html: el,
-      startY: y,
-      margin: { left: MX, right: MX, top: TOP, bottom: BOTTOM },
-      theme: 'grid',
-      styles: {
-        font: 'helvetica', fontStyle: 'bold', fontSize: 7, cellPadding: 3, lineColor: LINE, lineWidth: 0.5,
-        textColor: INK, overflow: 'linebreak', valign: 'top',
-      },
-      headStyles: { fillColor: HEAD_FILL, textColor: HEAD_TEXT, fontStyle: 'bold', fontSize: 6.6 },
-      footStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold' },
-      alternateRowStyles: { fillColor: ALT_FILL },
-      showFoot: 'lastPage',
-      didParseCell(d) {
-        const raw = d.cell.raw
-        if (!(raw instanceof HTMLElement)) return
-        const lines = (raw.innerText ?? '').split('\n').map((s) => s.trim()).filter(Boolean)
-        if (lines.length > 1) d.cell.text = lines
-        const align = window.getComputedStyle(raw).textAlign
-        if (align === 'right' || align === 'end') d.cell.styles.halign = 'right'
-        else if (align === 'center') d.cell.styles.halign = 'center'
-      },
-      didDrawPage: onPage,
-    })
-    y = lastY() + 14
-  }
-
-  const isVal = (s: string) => /^(KES|KSH|—|–|-|\+|\(|\d)/i.test(s)
-  const isBand = (s: string) => s === s.toUpperCase() && /[A-Z]/.test(s)
-
-  type CellStyle = {
-    halign?: 'left' | 'center' | 'right'
-    fontStyle?: 'normal' | 'bold' | 'italic' | 'bolditalic'
-    fontSize?: number
-    fillColor?: [number, number, number]
-    textColor?: [number, number, number]
-  }
-  type CellDef = { content: string; colSpan?: number; styles?: CellStyle }
-
-  /** Label/value lists (stat cards, summary boxes) — pairs a label line with a
-   *  following value line so it prints like the on-screen boxes. */
-  const emitText = (lines: string[]) => {
-    const body: CellDef[][] = []
-    for (let i = 0; i < lines.length; i++) {
-      const a = lines[i]
-      const b = lines[i + 1]
-      if (b !== undefined && isVal(b) && !isVal(a)) {
-        body.push([{ content: a, styles: { textColor: GRAY } }, { content: b, styles: { halign: 'right', fontStyle: 'bold', textColor: INK } }])
-        i++
-      } else {
-        body.push([{
-          content: a,
-          colSpan: 2,
-          styles: isBand(a)
-            ? { fontStyle: 'bold', fontSize: 6.6, fillColor: HEAD_FILL, textColor: HEAD_TEXT }
-            : { textColor: GRAY },
-        }])
+    /** Fully-blank rows of the render — page cuts snap to the nearest one so
+     *  a page never ends mid-text or mid-row. */
+    const blankRow = (() => {
+      const g = canvas.getContext('2d')
+      if (!g) return () => false
+      const { data, width } = g.getImageData(0, 0, canvas.width, canvas.height)
+      const blank = new Uint8Array(canvas.height)
+      for (let y = 0; y < canvas.height; y++) {
+        let ok = 1
+        for (let x = Math.floor(width * 0.02); x < Math.floor(width * 0.98); x += 3) {
+          const i = (y * width + x) * 4
+          if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) { ok = 0; break }
+        }
+        blank[y] = ok
       }
-    }
-    autoTable(pdf, {
-      body,
-      startY: y,
-      margin: { left: MX, right: MX, top: TOP, bottom: BOTTOM },
-      theme: 'grid',
-      styles: { font: 'helvetica', fontStyle: 'bold', fontSize: 7, cellPadding: { top: 2.5, bottom: 2.5, left: 5, right: 5 }, lineColor: LINE, lineWidth: 0.4, textColor: INK },
-      didDrawPage: onPage,
-    })
-    y = lastY() + 14
-  }
+      return (y: number) => blank[y] === 1
+    })()
 
-  fullHeader()
-  let pending: string[] = []
-  const flush = () => {
-    if (pending.length) {
-      emitText(pending)
-      pending = []
-    }
-  }
-  for (const child of Array.from(root.children)) {
-    if (child.matches('[data-report-toolbar]')) continue
-    if (child.matches('[data-report-sheet]')) {
-      flush()
-      sheetTitle(child)
-    }
-    for (const block of blocksOf(child)) {
-      if (block.kind === 'table') {
-        flush()
-        emitTable(block.el)
-      } else {
-        pending.push(...block.lines)
+    let start = 0
+    while (start < canvas.height) {
+      if (start) pdf.addPage()
+      let end = Math.min(canvas.height, start + Math.round(sliceH))
+      if (end < canvas.height) {
+        let y = end - 1
+        const earliest = start + Math.round(sliceH * 0.55)
+        while (y > earliest && !blankRow(y)) y--
+        if (y > earliest) end = y
       }
+      const h = end - start
+      const pc = document.createElement('canvas')
+      pc.width = canvas.width
+      pc.height = h
+      pc.getContext('2d')!.drawImage(canvas, 0, start, canvas.width, h, 0, 0, canvas.width, h)
+      pdf.addImage(pc.toDataURL('image/png'), 'PNG', M, M, imgW, h / pxPerPt)
+      start = end
     }
+    pdf.save(`${slug(doc.title)}-${doc.fromD}-to-${doc.toD}.pdf`)
+  } finally {
+    iframe.remove()
   }
-  flush()
-
-  const pages = pdf.getNumberOfPages()
-  for (let i = 1; i <= pages; i++) {
-    pdf.setPage(i)
-    pdf.setDrawColor(...LINE)
-    pdf.setLineWidth(0.5)
-    pdf.line(MX, H - 20, W - MX, H - 20)
-    pdf.setFont('helvetica', 'normal')
-    pdf.setFontSize(7)
-    pdf.setTextColor(...GRAY)
-    pdf.text(`${c.name}${c.code ? ` · Branch ${c.code}` : ''} — generated ${generated}`, MX, H - 9)
-    pdf.text(`Page ${i} of ${pages}`, W - MX, H - 9, { align: 'right' })
-  }
-  pdf.save(`${slug(doc.title)}-${doc.fromD}-to-${doc.toD}.pdf`)
 }

@@ -5,7 +5,7 @@ import { bnb, clientKey, type Booking } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import {
   CellLink, GUEST_HUES, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, downloadCsv, esc, fmtDT, initials, roomDest, sum, useReportRange,
+  clientDest, fmtDT, initials, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -110,26 +110,9 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
   const error = bookings.error
   const loading = bookings.loading && !ready
 
-  function buildCsv() {
-    const lines: string[] = []
-    lines.push(`KRA statement,${esc(fromD)} to ${esc(toD)}`)
-    lines.push('CLIENTS WITH KRA REFERENCES')
-    lines.push('No,Client,Phone,Bookings,KRA references,Billed')
-    report.clients.forEach((c, i) =>
-      lines.push([i + 1, c.name, c.phone, c.bookings, c.refs, c.billed.toFixed(2)].map(esc).join(',')))
-    lines.push(['Total', '', '', report.rows.length, '', report.billed.toFixed(2)].map(esc).join(','))
-    lines.push('')
-    lines.push('KRA REFERENCES LOG')
-    lines.push('No,Registered,Client,Phone,Room,Booking,KRA reference,Billed,VAT 16%,Paid,Booking status')
-    report.rows.forEach((r, i) =>
-      lines.push([i + 1, r.when, r.guest, r.phone, r.room, r.booking, r.reference, r.billed.toFixed(2), r.tax.toFixed(2), r.paid.toFixed(2), r.statusLabel].map(esc).join(',')))
-    lines.push(['Total', '', '', '', '', '', '', report.billed.toFixed(2), report.tax.toFixed(2), report.paid.toFixed(2), ''].map(esc).join(','))
-    downloadCsv(`kra-statement-${fromD}-to-${toD}.csv`, lines)
-  }
-
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onCsv={buildCsv} onRefresh={() => { bookings.reload(); tillsApi.reload() }} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); tillsApi.reload() }} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
