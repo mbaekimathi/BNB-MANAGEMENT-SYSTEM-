@@ -287,7 +287,7 @@ export function useRange(
 }
 
 /** The sessions filter every report carries — `sessions` are the till
- *  sessions overlapping the picked period, `selected` narrows the report's
+ *  sessions opened inside the picked period, `selected` narrows the report's
  *  window to one session's real bounds (null = All sessions). */
 export interface SessionFilter {
   sessions: TillSession[]
@@ -365,20 +365,17 @@ export function useReportRange(me: Employee, branch?: number) {
    *  it's theirs — so their report defaults to their own figures rather than
    *  every session's. Other users follow the desk's open till. Picking any
    *  option — 'All sessions' included — ends the follow. */
-  /** Sessions overlapping the period — a still-open session's window runs to
-   *  now, so it overlaps whatever its open time. A picked DAY keeps every
-   *  session the day touches — a "5–6" till lists under both dates. Wider
-   *  windows claim a session where it ENDED: an overnight till crossing a
-   *  boundary counts once, complete, in the next month — a 30th–1st session
-   *  is the new month's, not the old one's. */
+  /** Sessions the picker can narrow to — a till belongs to the day it
+   *  OPENED: an overnight "5–6" session is the 5th's, so a 6–7 filter lists
+   *  only tills started inside the picked days (one may still close past the
+   *  period's end). The endpoint's overlap bounds already guarantee a
+   *  superset, so this is a pure containment check on the open date. */
   const dayStart = new Date(`${r.fromD}T00:00:00`)
   const dayEnd = new Date(`${r.toD}T23:59:59.999`)
   const sessions = (tills.data ?? [])
     .filter((s) => {
-      const end = s.closed_at ? new Date(s.closed_at) : new Date()
-      return r.fromD === r.toD
-        ? new Date(s.opened_at) <= r.to && end >= dayStart
-        : end >= dayStart && end <= dayEnd
+      const opened = new Date(s.opened_at)
+      return opened >= dayStart && opened <= dayEnd
     })
     .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
   const pickKey = sessionPickKey(me.id)
