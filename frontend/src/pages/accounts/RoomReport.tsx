@@ -351,7 +351,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                        *  client's portal, free routes to check-in. */
                       if (line.kind === 'room') {
                         const occ = line.occ
-                        const status = occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Vacant'
+                        const status = occ ? 'Occupied' : line.room.status !== 'active' ? line.room.status_label : 'Empty'
                         return (
                           <tr key={`room-${line.room.id}`} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                             <td className={`${TD} text-center font-semibold ${t.muted}`}>{i + 1}</td>
@@ -378,19 +378,29 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       const v = b.referral
                       const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
                       /** The room cell opens the room itself, the guest cell
-                       *  this stay's client — linking the room to the live
-                       *  occupant landed an earlier stay's row on a different
-                       *  client's portal. */
+                       *  this stay's client — but only while that client is
+                       *  actually in the room. Once the stay ends the slot
+                       *  reads the room's live state (Empty, or Occupied when
+                       *  a later stay holds it) instead of keeping a departed
+                       *  guest's name on show. A roomless line keeps its
+                       *  guest — there is no room to be empty. */
                       const [rowBg, edge, pinBg] = rowTint(r)
+                      const occNow = r.room ? report.occByRoom.get(r.room.id) : undefined
+                      const guestIn = r.room == null || occNow?.id === b.id
+                      const roomNow = r.room == null ? null : occNow ? 'Occupied' : r.room.status !== 'active' ? r.room.status_label : 'Empty'
                       return (
                         <tr key={b.id} className={rowBg}>
                           <td className={`${TD} text-center font-semibold ${t.muted} ${edge}`}>{i + 1}</td>
                           <td className={`${TD} ${PIN} ${pinBg}`}>
                             <CellLink to={roomDest(me, r.room?.id)} title="Open room" className="text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
                             <span className={`text-xs ${t.muted}`}> — </span>
-                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
+                            {guestIn ? (
+                              <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
+                            ) : (
+                              <span className={`text-xs font-medium ${t.muted}`}>{roomNow}</span>
+                            )}
                             <span className={`block text-[10px] ${t.muted}`}>
-                              {[r.room?.type_label, b.status_label, b.guest_phone || b.guest_email].filter(Boolean).join(' · ') || '—'}
+                              {[r.room?.type_label, b.status_label, guestIn && (b.guest_phone || b.guest_email)].filter(Boolean).join(' · ') || '—'}
                             </span>
                           </td>
                           <td className={TD}>
