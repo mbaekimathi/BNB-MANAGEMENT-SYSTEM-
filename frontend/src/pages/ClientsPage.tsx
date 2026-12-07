@@ -3209,13 +3209,18 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         { id: 'switch', icon: ArrowLeftRight, title: 'Switch rooms', detail: `Same nightly rate — nothing to settle. Still out ${fmtDT(b.end)}.` },
       ]
     : diff > 0 ? (() => {
-        const extra = Math.floor(diff / newRate)
+        const extra = newRate > 0 ? Math.floor(diff / newRate) : 0
         const extendedEnd = endMs + extra * DAY
+        /** A cleared/zero rate leaves newRate 0 — the balance can't buy a
+         *  night, and an unpriceable one (too tiny) lands past the date
+         *  range; either way Extend drops off with a reason instead of
+         *  formatting an invalid date. */
+        const checksOut = Number.isFinite(extendedEnd) ? fmtDT(new Date(extendedEnd).toISOString()) : null
         return [
           { id: 'refund', icon: Banknote, title: 'Refund the balance', detail: `Hand ${formatMoney(diff)} back to the guest — pick the channel below.` },
           { id: 'extend', icon: CalendarPlus, title: 'Extend the stay',
-            detail: `The balance buys ${extra} extra ${extra === 1 ? 'night' : 'nights'} — checks out ${fmtDT(new Date(extendedEnd).toISOString())}.${left(diff - extra * newRate)}`,
-            off: extra < 1
+            detail: `The balance buys ${extra} extra ${extra === 1 ? 'night' : 'nights'} — checks out ${checksOut}.${left(diff - extra * newRate)}`,
+            off: extra < 1 || !checksOut
               ? `The balance can't buy one night in ${room.name} — refund it or take a voucher.`
               : busyRooms(extendedEnd).has(room.id) ? `${room.name} is booked during the extra nights.` : undefined },
           { id: 'voucher', icon: Ticket, title: 'Take a voucher', detail: `Issue a ${formatMoney(diff)} voucher — the guest redeems it on a future stay. It never expires.` },
@@ -3408,6 +3413,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                       </p>
                     )}
                   </div>
+                  {!rateOk ? (
+                    <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>Enter a nightly rate above zero — the move's quote prices the unused nights off it.</p>
+                  ) : (
+                    <>
                   {/* The quote — the server re-runs the same math before applying. */}
                   <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                     <p className="flex justify-between"><span className={t.muted}>Remaining credit · {nightsLeft} {nightsLeft === 1 ? 'night' : 'nights'} × {formatMoney(oldRate)}</span><b>{formatMoney(credit)}</b></p>
@@ -3481,6 +3490,8 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                         ? `${formatMoney(shortfall - Number(topupShown))} of the shortfall stays owing on the bill.`
                         : `${formatMoney(Number(topupShown) - shortfall)} over the shortfall stays on the booking as advance credit.`}
                     </p>
+                  )}
+                    </>
                   )}
                 </>
               )}

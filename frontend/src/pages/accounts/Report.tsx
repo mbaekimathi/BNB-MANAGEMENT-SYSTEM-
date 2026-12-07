@@ -242,6 +242,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   /** The reprint picker's open cell — the channel's live payments behind it,
    *  listed for the user to tick before one print job runs them all. */
   const [reprintList, setReprintList] = useState<{ label: string; pays: { b: Booking; p: BookingPayment }[] } | null>(null)
+  /** Every real receipt the period's till took in — the sheet-head picker's
+   *  list, sorted on the filing stamp like the till ledger. */
+  const allPays = useMemo(
+    () => report.payments.filter(({ p }) => Number(p.amount) > 0).sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p))),
+    [report.payments],
+  )
   const totAdvIn = sum(report.rows.map((r) => r.advIn))
   const totAdvance = sum(report.rows.map((r) => r.advance))
   /** A row's collected total counts the channels on show plus 'other' — all
@@ -283,6 +289,17 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
               sub={`${scope ? `${scope} · ` : ''}${rangeText}`}
               right={
                 <span className="flex items-center gap-2 text-[11px] text-white/70">
+                  {allPays.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setReprintList({ label: rangeText, pays: allPays })}
+                      title="Reprint receipts"
+                      aria-label="Reprint receipts"
+                      className="grid size-5 place-items-center rounded hover:bg-white/10 hover:text-white"
+                    >
+                      <Printer className="size-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowTax((v) => !v)}
