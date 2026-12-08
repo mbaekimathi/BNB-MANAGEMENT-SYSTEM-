@@ -101,7 +101,7 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
@@ -130,9 +130,15 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const all = [...new Map([...(bookings.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
     /** A stay lists on the day it STARTED — an overnight check-in departing
      *  inside the window belongs to the day it opened, like a till session,
-     *  so a one-day pick doesn't list the previous evening's entries. Money
-     *  filed inside the window on an older stay still lists via `moneyed`. */
-    const live = all.filter((b) => b.status !== 'cancelled' && inRange(b.start))
+     *  so a one-day pick doesn't list the previous evening's entries. One
+     *  exception: a stay still OCCUPYING its room lists whenever its booked
+     *  span covers the pick — the guest is physically in the room through
+     *  it, so the room's line shows the stay rather than an empty
+     *  "Occupied" cell. Money filed inside the window on an older stay
+     *  still lists via `moneyed`. */
+    const live = all.filter(
+      (b) => b.status !== 'cancelled' && (inRange(b.start) || (b.status === 'occupied' && overlaps(b.start, b.end))),
+    )
     /** Stays outside the window whose money still filed inside it — a past
      *  stay's credit repayment or a future stay's prepayment landed in the
      *  till, so the room's ledger lists them too (the general report's
