@@ -70,13 +70,15 @@ interface StayRow {
   creditWin: { from: Date; to: Date } | null
 }
 
-/** A table line — either a stay's ledger row, or a room with nothing to
- *  report in the period (kept so every room shows, like the sheet's list).
+/** A table line — either a stay's ledger row, or a room with nothing live
+ *  to show at its position (kept so every room shows, like the sheet's list).
  *  `stays` is how many stays the room hosted in the period — repeated on each
  *  of its stay rows so a row reads its room's turnover; loose stays count 1.
  *  `repeat` marks an earlier entry of a multi-stay room — it lists at the
  *  bottom of the sheet with stars counting the room's entries (latest
- *  first), while the room's latest stay keeps its live position. */
+ *  first), while the room's latest stay keeps its live position. A room
+ *  whose stays all checked out drops every entry to the bottom instead, so
+ *  its live position reads empty and ready for the next entry. */
 type Line =
   | { kind: 'stay'; s: StayRow; stays: number; repeat?: { n: number; of: number } }
   | { kind: 'room'; room: Room; occ?: Booking }
@@ -212,14 +214,25 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     /** Every room appears at its live position — its latest stay, or an
      *  empty line while it holds none. A multi-stay room's earlier entries
      *  collect in `repeats` and list at the bottom of the sheet, starred —
-     *  the most recent of them first. */
+     *  the most recent of them first. A room holding nobody now, whose
+     *  latest entry already checked out, keeps the empty line at its
+     *  position instead — ready for the next entry — and drops every stay
+     *  to the bottom with the other past entries. */
     const repeats: Extract<Line, { kind: 'stay' }>[] = []
     const lines: Line[] = (rooms.data ?? [])
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
       .flatMap((room): Line[] => {
         const rs = byRoom.get(room.id)
-        if (!rs?.length) return [{ kind: 'room' as const, room, occ: occByRoom.get(room.id) }]
+        const occ = occByRoom.get(room.id)
+        if (!rs?.length) return [{ kind: 'room' as const, room, occ }]
+        if (!occ && rs[rs.length - 1].b.status !== 'reserved') {
+          rs.forEach((s, i) => repeats.push({
+            kind: 'stay' as const, s, stays: rs.length,
+            ...(rs.length > 1 ? { repeat: { n: i + 1, of: rs.length } } : {}),
+          }))
+          return [{ kind: 'room' as const, room }]
+        }
         rs.slice(0, -1).forEach((s, i) => repeats.push({ kind: 'stay' as const, s, stays: rs.length, repeat: { n: i + 1, of: rs.length } }))
         return [{ kind: 'stay' as const, s: rs[rs.length - 1], stays: rs.length }]
       })
@@ -532,7 +545,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <span className="mr-auto inline-flex items-center gap-3">
                   <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-300 dark:bg-rose-500/50" /><span className={t.muted}>balance due</span></span>
                   <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-300 dark:bg-emerald-500/50" /><span className={t.muted}>excess — advance held</span></span>
-                  <span className="inline-flex items-center gap-1"><span className="text-[10px] leading-none text-amber-500 dark:text-amber-400">★★</span><span className={t.muted}>multi-stay room — stars count the period's entries; earlier entries at the bottom (latest first), latest stay at the room</span></span>
+                  <span className="inline-flex items-center gap-1"><span className="text-[10px] leading-none text-amber-500 dark:text-amber-400">★★</span><span className={t.muted}>multi-stay room — stars count the period's entries; earlier entries and checked-out stays list at the bottom (latest first), the room keeps an empty line</span></span>
                 </span>
                 <span className={t.muted}>Expected total — nights × agreed rates</span>
                 <span className={`text-sm font-bold ${TXT.teal}`}>{formatMoney(viewTotal((r) => r.b.nights * Number(r.b.nightly)))}</span>
