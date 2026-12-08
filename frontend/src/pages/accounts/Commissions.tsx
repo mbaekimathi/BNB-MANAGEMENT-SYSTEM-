@@ -53,7 +53,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
   return (
     <>
       <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
-        <Stat t={t} i={0} icon={Award} label="Commission matured" value={data ? formatMoney(totals.earned) : '—'} hint="earned from client payments" />
+        <Stat t={t} i={0} icon={Award} label="Commission matured" value={data ? formatMoney(totals.earned) : '—'} hint="earned on fully settled bills" />
         <Stat t={t} i={1} icon={Wallet} label="Paid out" value={data ? formatMoney(totals.paidOut) : '—'} hint="handed to referrers" />
         <Stat t={t} i={2} icon={Hourglass} label="Outstanding" value={data ? formatMoney(totals.outstanding) : '—'} hint="matured, still owed" />
         <Stat t={t} i={3} icon={CheckCircle2} label="Gifts redeemed" value={data ? totals.redeemed : '—'} />
@@ -69,7 +69,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
             t={t}
             icon={Users}
             title="No commissions or gifts yet"
-            text="When a new client names a referrer, a gift voucher is generated here automatically — its commission matures as the client pays."
+            text="When a new client names a referrer, a gift voucher is generated here automatically — its commission matures once the client settles the room bill in full."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -139,7 +139,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
         )}
         {rows.length > 0 && (
           <p className={`mt-3 text-[11px] ${t.muted}`}>
-            Commission matures as the client pays for the room while they're in house — paying for one day matures one day's commission — and stops earning at checkout. Pay the referrer from here; each payout is recorded as an expense on the open till.
+            Commission matures all at once — the whole voucher pays out once the client has settled the room bill in full, partial payments earn nothing. Pay the referrer from here; each payout is recorded as an expense on the open till.
           </p>
         )}
       </Panel>
@@ -213,8 +213,8 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
           value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" error={errors.amount}
         />
         <p className={`text-[11px] leading-snug ${t.muted}`}>
-          {formatMoney(due)} is payable now — the voucher matures further as {r.guest_name} keeps paying
-          ({Number(r.days_matured)} of {r.days_total} days matured). The payout is recorded as a commission expense on the open till.
+          {formatMoney(due)} is payable now — {r.guest_name} has settled the room bill in full.
+          The payout is recorded as a commission expense on the open till.
         </p>
       </div>
     </Dialog>

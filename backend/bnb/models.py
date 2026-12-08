@@ -917,10 +917,12 @@ class BookingPaymentCorrection(models.Model):
 
 class Referral(models.Model):
     """A new client brought in by someone — usually a returning guest. The referrer
-    earns a gift voucher, whose commission matures with the referred client's room
-    payments while they're in house — paying for one day matures one day's
-    commission, paying the room bill in full matures it all — and stops earning
-    at checkout. A cancelled booking voids the referral."""
+    earns a gift voucher, whose commission matures all at once: only once the
+    referred client's room payments cover the room bill in full — advances and
+    deposit included — does the whole voucher become payable. A partial or
+    unpaid bill matures nothing. The bill is cross-checked whenever money
+    lands, so a balance settled after checkout releases it too; a stay not
+    yet in house earns nothing, and a cancelled booking voids the referral."""
 
     class Maturity(models.TextChoices):
         PARTIAL = "partial", "Partial — awaiting full payment"
@@ -974,17 +976,15 @@ class Referral(models.Model):
 
     @property
     def paid_amount(self):
-        """Deposit + every room payment the client made while in house —
-        the commission only earns on the room's money up to checkout: package
-        sales and payments recorded after the guest left don't count. A
-        referenced bill's VAT share counts as room-settled too."""
+        """Deposit + every room payment the client made — the commission
+        cross-checks all the room's money whenever it lands: advances and
+        prepayments count, package sales never do, and a balance settled
+        after the guest left counts too. A referenced bill's VAT share
+        counts as room-settled."""
         booking = self.booking
-        checkout = booking.actual_end
         money = (booking.deposit or Decimal(0)) + sum(
             p.amount for p in booking.payments.all()
-            if p.voided_at is None
-            and p.package_id is None
-            and (checkout is None or p.created_at <= checkout)
+            if p.voided_at is None and p.package_id is None
         )
         bill = self.room_bill
         return money + min(booking.tax_vat, max(bill - money, Decimal(0)))
@@ -1002,27 +1002,24 @@ class Referral(models.Model):
 
     @property
     def matured_commission(self):
-        """Commission earned so far — it matures with the client's room
-        payments while they're in house, the agreed amount and the automatic
-        room commission alike: paying for one billed day of three matures a
-        third of the voucher, settling the room bill matures it all. A stay
-        not yet in house earns nothing, and a cancelled one voids outright."""
+        """Commission earned so far — all or nothing: the whole voucher
+        matures once the client's room payments cover the room bill — the
+        rate set for each period cross-checked against the amount paid,
+        the agreed amount and the automatic room commission alike. A
+        partial payment matures none of it, a stay not yet in house earns
+        nothing, and a cancelled one voids outright."""
         if self.booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
             return Decimal(0)
         bill = self.room_bill
-        if bill <= 0:
+        if bill <= 0 or self.paid_amount < bill:
             return Decimal(0)
-        ratio = min(self.paid_amount / bill, Decimal(1))
-        return (self.full_commission * ratio).quantize(Decimal("0.01"))
+        return self.full_commission
 
     @property
     def days_matured(self):
-        """How much of the stay's commission has matured, in days — the same
-        share of the booked days as the matured share of the full commission."""
-        full = self.full_commission
-        if full <= 0:
-            return Decimal(0)
-        return (self.matured_commission / full * self.booking.billed_nights).quantize(Decimal("0.01"))
+        """All-or-nothing like the commission itself — the stay's billed
+        days once the room bill is settled in full, none before."""
+        return self.booking.billed_nights if self.matured_commission > 0 else Decimal(0)
 
     @property
     def paid_out(self):
@@ -1065,11 +1062,12 @@ class Referral(models.Model):
         return expense
 
     def clawback_overpaid(self):
-        """Money that un-matured — a nulled or corrected payment, an early
-        checkout's reprice — leaves the referrer overpaid: the newest paid
-        payouts shrink to what the remaining money still earns and a fully
-        clawed one drops off. Returns (what had been paid out, what clawed
-        back)."""
+        """Money that un-matured — a nulled or corrected payment, a reprice
+        that pushes the bill past what's settled — leaves the referrer
+        overpaid: the newest paid payouts shrink to what the voucher still
+        earns (nothing, until the bill is covered in full again) and a
+        fully clawed one drops off. Returns (what had been paid out, what
+        clawed back)."""
         # A caller mid-flow can hold a stale prefetch — recompute on a fresh read.
         self.booking = Booking.objects.get(pk=self.booking_id)
         payouts = list(
@@ -1094,14 +1092,14 @@ class Referral(models.Model):
         return paid_out, reverted
 
     def auto_settle(self, created_by=None):
-        """Pay out whatever commission the client's payments have matured and is
-        still owed — runs after a payment lands on the booking, so a voucher left
-        unpaid at check-in settles itself as the client clears the balance. Only
-        a stay in house charges commission — nothing settles before check-in or
-        after checkout. Skips silently when the referral isn't auto-pay, has
-        nothing owing, or the till is closed (the balance stays payable on the
-        Commissions page)."""
-        if not self.auto_payout or self.booking.status != Booking.Status.OCCUPIED:
+        """Pay out the voucher once the client's payments cover the room bill
+        in full — runs after a payment lands on the booking, so a voucher left
+        unpaid settles itself the moment the client clears the balance, even
+        a balance settled after checkout. Nothing settles before check-in or
+        on a cancelled stay. Skips silently when the referral isn't auto-pay,
+        the bill isn't settled yet, or the till is closed (the voucher stays
+        payable on the Commissions page)."""
+        if not self.auto_payout or self.booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
             return None
         # Maturity reads the booking's payments — a caller mid-flow can hold a
         # stale prefetch, so recompute on a fresh read for the just-landed

@@ -252,6 +252,9 @@ const BAL_TINT = {
 /** Checkout moment on an occupied tile — compact date and time. */
 const outAt = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
+/** Stay start day — date only, matching the other Stay columns in the app. */
+const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' })
+
 /** Time until a booking's end — '2d 4h left', '5h 12m left', '38m left',
  *  'overdue' once the moment has passed. */
 const leftUntil = (end: string, now: Date) => {
@@ -414,9 +417,12 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
     // A client's money pools across their bookings — a lump sum paid on one
     // stay settles their other rooms and credit stays, so the tile shows the
     // client's whole balance, the same figure the client portal leads with.
+    // A no-show reservation's prepayment is parked credit waiting on a
+    // cancel/voucher call, though — it doesn't cover a live stay's dues, so
+    // it stays out of the pool until the desk settles it.
     const clientBals = new Map<string, number>()
     for (const b of bookings.data ?? [])
-      if (b.status !== 'cancelled')
+      if (b.status !== 'cancelled' && !(b.status === 'reserved' && new Date(b.end).getTime() < now.getTime()))
         clientBals.set(clientKey(b), (clientBals.get(clientKey(b)) ?? 0) + Number(b.balance))
     return (rooms.data ?? [])
       .filter((r) => !branch || r.branch === Number(branch))
@@ -428,7 +434,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
         return { room, occ, next, state, clientBal: guest ? (clientBals.get(clientKey(guest)) ?? Number(guest.balance)) : undefined }
       })
       .sort((a, b) => ROOM_STATE_ORDER[a.state] - ROOM_STATE_ORDER[b.state] || a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
-  }, [rooms.data, bookings.data, branch])
+  }, [rooms.data, bookings.data, branch, now])
 
   /** The flat view drops the live-state-first ordering — rooms just run
    *  first to last by name, which is what the 'In order' pick promises. */
@@ -680,10 +686,19 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
             {room.type_label}
             {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
           </p>
-          <p className={`break-words text-[10px] font-semibold leading-snug sm:truncate sm:text-xs ${t.accentText}`}>
-            {formatMoney(room.price)}/night
-            {room.day_rest_price ? ` · ${formatMoney(room.day_rest_price)} day rest` : ''}
-          </p>
+          {/* 'Listed prices only' publishes the card rate — off, a room reads
+           *  its guest's agreed rate while it holds one, no rate while free. */}
+          {room.listed_only ? (
+            <p className={`break-words text-[10px] font-semibold leading-snug sm:truncate sm:text-xs ${t.accentText}`}>
+              {formatMoney(room.price)}/night
+              {room.day_rest_price ? ` · ${formatMoney(room.day_rest_price)} day rest` : ''}
+            </p>
+          ) : guest ? (
+            <p className={`break-words text-[10px] font-semibold leading-snug sm:truncate sm:text-xs ${t.accentText}`}>
+              {formatMoney(Number(guest.nightly))}{guest.kind === 'day_rest' ? ' day rest' : '/night'}
+              {guest.rate != null ? ' · agreed' : ''}
+            </p>
+          ) : null}
         </div>
         <div className={`mt-auto space-y-0.5 text-[10px] leading-snug sm:text-xs ${guest ? '' : t.muted}`}>
           <p className="flex items-center gap-1 sm:gap-1.5">
@@ -787,12 +802,24 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
         </span>
       </td>
       <td className="max-w-0 px-3 py-2.5">
-        <p className="truncate text-xs font-medium">
-          {formatMoney(room.price)}<span className={`font-normal ${t.muted}`}>/night</span>
-        </p>
-        {room.day_rest_price ? (
-          <p className={`truncate text-[10px] ${t.muted}`}>{formatMoney(room.day_rest_price)} day rest</p>
-        ) : null}
+        {room.listed_only ? (
+          <>
+            <p className="truncate text-xs font-medium">
+              {formatMoney(room.price)}<span className={`font-normal ${t.muted}`}>/night</span>
+            </p>
+            {room.day_rest_price ? (
+              <p className={`truncate text-[10px] ${t.muted}`}>{formatMoney(room.day_rest_price)} day rest</p>
+            ) : null}
+          </>
+        ) : guest ? (
+          <p className="truncate text-xs font-medium">
+            {formatMoney(Number(guest.nightly))}
+            <span className={`font-normal ${t.muted}`}>{guest.kind === 'day_rest' ? ' day rest' : '/night'}</span>
+            {guest.rate != null ? <span className={`font-normal ${t.muted}`}> · agreed</span> : null}
+          </p>
+        ) : (
+          <span className={t.muted}>—</span>
+        )}
       </td>
       <td className="max-w-0 px-3 py-2.5">
         {guest ? (
@@ -810,12 +837,12 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
         {occ ? (
           <span className="flex min-w-0 items-center gap-1.5">
             {dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}
-            <span className="truncate">out {outAt(occ.end)}</span>
+            <span className="truncate">{fmtD(occ.start)} → {outAt(occ.end)}</span>
           </span>
         ) : next ? (
           <span className="flex min-w-0 items-center gap-1.5">
             <Bookmark className="size-3 shrink-0 text-amber-500" />
-            <span className="truncate">in {outAt(next.start)}</span>
+            <span className="truncate">{fmtD(next.start)} → {outAt(next.end)}</span>
           </span>
         ) : room.status !== 'active' ? (
           <span className="flex min-w-0 items-center gap-1.5">

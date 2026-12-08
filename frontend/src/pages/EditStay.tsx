@@ -585,10 +585,10 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
                         ? 'The commission was already paid out in full — payouts can’t be reversed.'
                         : Number(referral.commission) <= 0
                           ? 'This voucher carries no commission.'
-                          : 'Nothing has matured yet — the client hasn’t paid.'
+                          : 'Nothing has matured yet — the client hasn’t settled the room bill in full.'
                       : !payoutOn
                         ? referral.auto_payout
-                          ? 'Left unpaid — the commission settles automatically as the client pays.'
+                          ? 'Left unpaid — the commission settles automatically once the client clears the bill.'
                           : 'Left unpaid — the commission stays owed on the voucher.'
                         : payoutNow >= payout
                           ? `Pays the full ${formatMoney(payout)} through ${payoutChan} — the till must be open.`

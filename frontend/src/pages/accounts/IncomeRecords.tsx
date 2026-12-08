@@ -243,7 +243,7 @@ function RoomAccount({ t, me, r, open, bookings, onToggle }: { t: WorkspaceTheme
           </span>
         </td>
         <td className={`px-3 py-2.5 ${t.muted}`}>{room.type_label}</td>
-        <td className="px-3 py-2.5 text-right">{formatMoney(room.price)}</td>
+        <td className="px-3 py-2.5 text-right">{room.listed_only ? formatMoney(room.price) : '—'}</td>
         <td className="px-3 py-2.5 text-right">{acc?.bookings ? `${nights} ${nights === 1 ? 'night' : 'nights'}` : '—'}</td>
         <td className="px-3 py-2.5 text-right">{deposits ? formatMoney(deposits) : '—'}</td>
         <td className="px-3 py-2.5 text-right font-medium">{formatMoney(billed)}</td>

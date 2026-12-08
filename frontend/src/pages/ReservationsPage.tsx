@@ -1344,26 +1344,25 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // The room share of the bill — packages bill on top but their sales aren't
   // room payments, so the voucher neither earns on them nor waits on them.
   const roomBill = payers.reduce((n, p) => n + charge(p), 0)
-  // The voucher's full value and the share the collected room payment
-  // matures — commission earns on the client's room payments while they're
-  // in house, so a reservation earns nothing yet: its voucher settles as the
-  // stay pays after check-in.
+  // The voucher's full value — it matures all or nothing: the whole voucher
+  // once the collected room payment covers the room bill, nothing on a
+  // partial payment. A reservation earns nothing yet either way — its voucher
+  // settles once the stay is paid in full after check-in.
   const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
   const refSet = form.ref_commission.trim() !== ''
   // Bookings.com referrals carry no fee — the voucher is worth nothing.
   const refFull = refOta ? 0 : refSet ? (Number(form.ref_commission) || 0) : refAuto
   const refMatured = refFull <= 0 || mode === 'reserve' ? 0
-    : roomBill > 0 ? refFull * Math.min(paidNow / roomBill, 1) : 0
-  // The commission payout — 'paid' needs the room bill settled; a part-payment
-  // pays the matured share; nothing collected stays not-paid and pays out
-  // automatically once the client pays.
+    : roomBill > 0 && paidNow >= roomBill ? refFull : 0
+  // The commission payout — 'paid' needs the room bill settled in full; a
+  // part-payment matures nothing so the voucher stays not-paid and pays out
+  // automatically once the client clears the bill.
   const refStatus: 'paid' | 'partial' | 'not_paid' =
-    mode === 'reserve' || paidNow <= 0 || refFull <= 0 ? 'not_paid'
-      : paidNow < roomBill ? (form.ref_payout_status === 'not_paid' ? 'not_paid' : 'partial')
+    mode === 'reserve' || refMatured <= 0 ? 'not_paid'
       : (form.ref_payout_status || 'paid') as 'paid' | 'partial' | 'not_paid'
   /** The amount a 'partial' payout hands over — an agreed voucher asks the
    *  user what they paid out of it; the automatic commission defaults to the
-   *  matured share of the client's payment. */
+   *  whole matured voucher. */
   const refPayAmount = form.ref_payout_amount.trim() !== ''
     ? (Number(form.ref_payout_amount) || 0)
     : refSet ? 0 : refMatured
@@ -2545,11 +2544,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       }
       const refCommission = form.ref_commission.trim()
       if (!refOta && refCommission && !(Number(refCommission) >= 0)) errs.referrer_commission = 'Enter a valid amount.'
-      // A partial commission payout pays a named slice of what the client's
-      // payment matured — never more than that.
+      // A partial commission payout pays a named slice of the matured voucher
+      // — never more than the whole thing.
       if (hasRef && refStatus === 'partial') {
         if (!(refPayAmount > 0)) errs.referrer_payout_amount = 'Enter the amount to pay out.'
-        else if (refPayAmount > refMatured) errs.referrer_payout_amount = `Only ${formatMoney(refMatured)} has matured — the client hasn't paid more yet.`
+        else if (refPayAmount > refMatured) errs.referrer_payout_amount = `Only ${formatMoney(refMatured)} has matured — the client hasn't settled the room bill in full.`
       }
     }
     setErrors((prev) => ({ ...Object.fromEntries(Object.entries(prev).filter(([k]) => !cardField(i, k))), ...errs }))

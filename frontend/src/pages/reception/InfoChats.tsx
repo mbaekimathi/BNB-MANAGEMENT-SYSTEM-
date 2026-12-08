@@ -134,7 +134,7 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
       {
         text: free.length
           ? `${free.length} room${free.length === 1 ? '' : 's'} free right now:\n${(full ? free : free.slice(0, 10))
-              .map((r) => `• ${r.name} — ${r.type_label}, sleeps ${r.capacity} · ${formatMoney(r.price)}/night`)
+              .map((r) => `• ${r.name} — ${r.type_label}, sleeps ${r.capacity}${r.listed_only ? ` · ${formatMoney(r.price)}/night` : ''}`)
               .join('\n')}${!full && free.length > 10 ? `\n…and ${free.length - 10} more.` : ''}`
           : 'Nothing is free right now — every room is occupied, reserved or out of service.',
       },
@@ -293,7 +293,7 @@ function RoomCards({ list, onBook, page = 15 }: { list: Room[]; onBook: (r: Room
           <span className="min-w-0 flex-1">
             <span className={`block truncate text-sm font-semibold ${wa.text}`}>{r.name}</span>
             <span className={`block truncate text-xs ${wa.muted}`}>{r.type_label} · sleeps {r.capacity}</span>
-            <span className="block text-xs font-medium text-[#00a884]">{formatMoney(r.price)}/night</span>
+            {r.listed_only ? <span className="block text-xs font-medium text-[#00a884]">{formatMoney(r.price)}/night</span> : null}
           </span>
           <DoorOpen className="size-4 shrink-0 text-[#00a884]" />
         </button>

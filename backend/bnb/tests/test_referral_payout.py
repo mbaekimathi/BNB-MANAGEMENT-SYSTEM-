@@ -45,25 +45,26 @@ class ReferralPayoutTests(APITestCase):
         return self.client.post(f"/api/bnb/bookings/{booking.pk}/pay/", data, format="json")
 
     def test_paid_settles_matured_now(self):
-        """'paid' hands over everything the client's payment matured — the whole
-        voucher when the bill is settled in full."""
+        """'paid' hands over the whole voucher once the client's payment
+        covers the room bill in full."""
         b = self.book(
-            payments=[{"guest": 0, "amount": "10000", "method": "cash"}],
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="paid",
         )
         ref = Referral.objects.get(booking=b)
         self.assertEqual(ref.payout_method, "cash")
         self.assertTrue(ref.auto_payout)
         expense = Expense.objects.get(referral=ref)
-        # 500 commission × 2 nights — the full voucher.
-        self.assertEqual(expense.amount, Decimal("1000.00"))
+        # 500 commission × 3 nights — the full voucher.
+        self.assertEqual(expense.amount, Decimal("1500.00"))
         self.assertEqual(expense.category, Expense.Category.COMMISSION)
         self.assertEqual(expense.method, "cash")
         self.assertEqual(ref.outstanding_commission, 0)
 
     def test_not_paid_then_auto_pays_later(self):
-        """A guest who pays later leaves the commission unpaid — the later
-        payment pays it out automatically through the referral's channel."""
+        """A guest who pays in parts leaves the commission unpaid — the
+        payment that settles the room bill pays the whole voucher out
+        automatically through the referral's channel."""
         b = self.book(
             payments=[{"guest": 0, "amount": "0", "method": "later"}],
             referrer_payout_status="not_paid", referrer_payout_method="mpesa",
@@ -71,48 +72,51 @@ class ReferralPayoutTests(APITestCase):
         ref = Referral.objects.get(booking=b)
         self.assertFalse(Expense.objects.filter(referral=ref).exists())
 
+        # A part-payment matures nothing — the voucher stays owed in full.
         r = self.pay(b, amount="5000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_paid"], "500.00")
-        expense = Expense.objects.get(referral=ref)
-        # One of two nights paid → half the voucher pays out, via M-Pesa.
-        self.assertEqual(expense.amount, Decimal("500.00"))
-        self.assertEqual(expense.method, "mpesa")
+        self.assertNotIn("commission_paid", r.json()["applied"])
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
 
-        # The rest pays out as the client settles — a genuinely second payment
-        # lands past the double-tap window.
+        # Settling the rest releases the whole voucher via M-Pesa — a
+        # genuinely second payment lands past the double-tap window.
         with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
-            r = self.pay(b, amount="5000", method="cash")
+            r = self.pay(b, amount="10000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(Expense.objects.filter(referral=ref).count(), 2)
+        self.assertEqual(r.json()["applied"]["commission_paid"], "1500.00")
+        expense = Expense.objects.get(referral=ref)
+        self.assertEqual(expense.amount, Decimal("1500.00"))
+        self.assertEqual(expense.method, "mpesa")
         ref.refresh_from_db()
         self.assertEqual(ref.outstanding_commission, 0)
 
     def test_not_paid_still_settles_what_was_collected(self):
-        """'not_paid' leaves the voucher to auto-pay — but money the client
-        already handed over settles what it matured on the spot."""
+        """'not_paid' leaves the voucher to auto-pay — a payment covering the
+        room bill in full settles it on the spot."""
         b = self.book(
-            payments=[{"guest": 0, "amount": "10000", "method": "cash"}],
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="not_paid", referrer_payout_method="mpesa",
         )
         expense = Expense.objects.get(referral__booking=b)
-        # Two of three billed nights paid → two days' commission out via M-Pesa.
-        self.assertEqual(expense.amount, Decimal("1000.00"))
+        # The settled bill pays the whole voucher out via M-Pesa.
+        self.assertEqual(expense.amount, Decimal("1500.00"))
         self.assertEqual(expense.method, "mpesa")
 
     def test_partial_payout(self):
-        """'partial' pays a named amount now — the rest auto-pays later."""
+        """'partial' pays a named slice of the matured voucher — the rest
+        stays owed and pays out on the next payment."""
         b = self.book(
-            payments=[{"guest": 0, "amount": "5000", "method": "cash"}],
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="partial", referrer_payout_amount="200",
         )
         ref = Referral.objects.get(booking=b)
         expense = Expense.objects.get(referral=ref)
         self.assertEqual(expense.amount, Decimal("200.00"))
 
-        r = self.pay(b, amount="5000", method="cash")
+        r = self.pay(b, amount="1000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"], Decimal("1000.00"))
+        # The 1300 still owed pays out on the next money movement.
+        self.assertEqual(Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"], Decimal("1500.00"))
 
     def test_partial_over_matured_rejected(self):
         r = self.client.post("/api/bnb/bookings/", {
@@ -126,21 +130,34 @@ class ReferralPayoutTests(APITestCase):
         }, format="json")
         self.assertEqual(r.status_code, 400, r.content)
 
+    def test_paid_with_partial_payment_rejected(self):
+        """A part-payment matures nothing — 'paid' can't hand money over."""
+        r = self.client.post("/api/bnb/bookings/", {
+            "room": self.room.id, "guest_name": "Referred Guest", "guest_phone": "0712345678",
+            "guests": 1, "kind": "stay",
+            "start": (timezone.now() - timedelta(hours=1)).isoformat(),
+            "end": (timezone.now() + timedelta(days=2)).isoformat(),
+            "referrer_name": "JANE MWANGI",
+            "payments": [{"guest": 0, "amount": "5000", "method": "cash"}],
+            "referrer_payout_status": "paid",
+        }, format="json")
+        self.assertEqual(r.status_code, 400, r.content)
+
     def test_payout_comes_off_the_till_expected(self):
         """A paid payout left the drawer — the till's expected balance and its
         spend ledger both reflect it, so the close doesn't report a shortage."""
         self.book(
-            payments=[{"guest": 0, "amount": "10000", "method": "cash"}],
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="paid",
         )
         r = self.client.get("/api/bnb/tills/")
         self.assertEqual(r.status_code, 200, r.content)
         till = r.json()["results"][0] if "results" in r.json() else r.json()[0]
-        # 10 000 cash in − 1 000 commission paid out of the drawer.
-        self.assertEqual(till["cash_in"], "10000.00")
-        self.assertEqual(till["expenses_cash"], "1000.00")
-        self.assertEqual(till["expenses_total"], "1000.00")
-        self.assertEqual(till["expected"], "9000.00")
+        # 15 000 cash in − 1 500 commission paid out of the drawer.
+        self.assertEqual(till["cash_in"], "15000.00")
+        self.assertEqual(till["expenses_cash"], "1500.00")
+        self.assertEqual(till["expenses_total"], "1500.00")
+        self.assertEqual(till["expected"], "13500.00")
         self.assertEqual(len(till["spend"]), 1)
         self.assertEqual(till["spend"][0]["kind"], "Referral commission")
 
@@ -177,37 +194,37 @@ class ReferralPayoutTests(APITestCase):
         ref = Referral.objects.get(booking=b)
         self.assertEqual(ref.maturity, Referral.Maturity.MATURED)
 
-    def test_checkout_stops_the_commission_earning(self):
-        """The voucher stops earning at checkout — a credit balance settled
-        after the guest left charges no more commission."""
+    def test_post_checkout_settlement_releases_the_voucher(self):
+        """The guest leaves owing — the voucher stays unmatured until the
+        credit balance is settled; clearing it after checkout releases the
+        whole commission."""
         b = self.book(
             payments=[{"guest": 0, "amount": "2500", "method": "cash"}],
-            referrer_payout_status="paid",
+            referrer_payout_status="not_paid",
         )
         ref = Referral.objects.get(booking=b)
-        expense = Expense.objects.get(referral=ref)
-        # Half of the slept night covered → half its day's commission paid out.
-        self.assertEqual(expense.amount, Decimal("250.00"))
+        # Part of the repriced bill still owing — nothing matured.
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
 
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/checkout/", {}, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         b.refresh_from_db()
         self.assertEqual(b.status, Booking.Status.CREDIT)
 
-        # Settling the balance after checkout never matures more — the
-        # voucher stopped earning when the client left.
+        # Settling the balance after checkout matures the voucher — the stay
+        # repriced to the one night slept, so it pays its 500 in full.
         r = self.pay(b, amount="12500", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertNotIn("commission_paid", r.json()["applied"])
+        self.assertEqual(r.json()["applied"]["commission_paid"], "500.00")
         self.assertEqual(r.json()["booking"]["status"], "completed")
         ref = Referral.objects.get(booking=b)
-        self.assertEqual(ref.matured_commission, Decimal("250.00"))
-        self.assertEqual(Expense.objects.filter(referral=ref).count(), 1)
+        self.assertEqual(ref.matured_commission, Decimal("500.00"))
+        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("500.00"))
 
     def test_early_checkout_claws_back_overpaid(self):
-        """The guest leaves before the booked span — the repriced stay earns
-        less voucher than the booked nights paid out, so the payout shrinks
-        to what the stay still earns."""
+        """The guest leaves before the booked span — the repriced bill prices
+        a smaller voucher than the booked nights paid out, so the payout
+        shrinks to what the settled bill still earns."""
         b = self.book(
             payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="paid",
@@ -222,22 +239,21 @@ class ReferralPayoutTests(APITestCase):
         # One night slept earns 500 — the other two nights' 1000 claws back.
         self.assertEqual(expense.amount, Decimal("500.00"))
 
-    def test_agreed_amount_matures_with_the_room_payments(self):
-        """An agreed voucher pays out as the room money lands — not all at
-        once on the first payment."""
+    def test_agreed_amount_pays_once_the_bill_is_settled(self):
+        """An agreed voucher pays out whole once the room bill is settled —
+        a part-payment matures none of it."""
         b = self.book(
             payments=[{"guest": 0, "amount": "5000", "method": "cash"}],
-            referrer_commission="3000", referrer_payout_status="paid",
+            referrer_commission="3000", referrer_payout_status="not_paid",
         )
         ref = Referral.objects.get(booking=b)
-        expense = Expense.objects.get(referral=ref)
-        # A third of the room bill paid → a third of the agreed voucher.
-        self.assertEqual(expense.amount, Decimal("1000.00"))
+        # A third of the room bill paid — the voucher hasn't matured at all.
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
         self.assertEqual(ref.maturity, Referral.Maturity.PARTIAL)
 
         r = self.pay(b, amount="10000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_paid"], "2000.00")
+        self.assertEqual(r.json()["applied"]["commission_paid"], "3000.00")
         ref = Referral.objects.get(booking=b)
         self.assertEqual(ref.maturity, Referral.Maturity.MATURED)
 
@@ -292,44 +308,49 @@ class ReferralPayoutTests(APITestCase):
         ref = Referral.objects.get(booking=b)
         self.assertTrue(ref.auto_payout)
 
+        # A part-payment matures nothing — the voucher stays fully owed.
         r = self.pay(b, amount="5000", method="cash")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_paid"], "500.00")
-        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("500.00"))
+        self.assertNotIn("commission_paid", r.json()["applied"])
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
+
+        # Settling the bill pays the whole voucher out through their channel.
+        with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
+            r = self.pay(b, amount="10000", method="cash")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["commission_paid"], "1500.00")
+        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("1500.00"))
 
     def test_edit_payment_resettles_the_commission(self):
-        """Correcting a payment's amount re-matures the voucher — a raise pays
-        the newly earned share out, a cut claws the overpay back."""
+        """Correcting a payment's amount re-cross-checks the bill — a cut under
+        it claws the payout back, a raise settling it pays the voucher out."""
         b = self.book(
-            payments=[{"guest": 0, "amount": "5000", "method": "cash"}],
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
             referrer_payout_status="paid",
         )
         ref = Referral.objects.get(booking=b)
-        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("500.00"))
+        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("1500.00"))
         pay = b.payments.get()
 
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
-            "payment": pay.pk, "amount": "15000", "reason": "Money was short-counted",
+            "payment": pay.pk, "amount": "5000", "reason": "Money was short-counted",
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_paid"], "1000.00")
-        self.assertEqual(
-            Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"],
-            Decimal("1500.00"),
-        )
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "1500.00")
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
 
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
-            "payment": pay.pk, "amount": "5000", "reason": "Recounted again",
+            "payment": pay.pk, "amount": "15000", "reason": "Recounted again",
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_reverted"], "1000.00")
+        self.assertEqual(r.json()["applied"]["commission_paid"], "1500.00")
         expense = Expense.objects.get(referral=ref)
-        self.assertEqual(expense.amount, Decimal("500.00"))
+        self.assertEqual(expense.amount, Decimal("1500.00"))
 
     def test_proceed_pays_every_night_the_advance_covers(self):
-        """The stay proceeds on the client's held advance — every night that
-        money now buys matures its commission the same day and pays them all
-        out in one go."""
+        """The stay proceeds on the client's held advance — the advance still
+        covers the repriced bill in full, so the bigger voucher settles the
+        rest owed in one go."""
         # A one-night stay whose checkout already passed — the 15000 prepay
         # holds the next two nights in advance.
         r = self.client.post("/api/bnb/bookings/", {
@@ -357,8 +378,9 @@ class ReferralPayoutTests(APITestCase):
         self.assertEqual(ref.outstanding_commission, 0)
 
     def test_stay_extension_settles_the_new_nights(self):
-        """Pushing checkout out through Edit stay matures the extra nights'
-        commission on money the client already paid — it settles on the save."""
+        """Pushing checkout out through Edit stay reprices the voucher — the
+        money the client already paid still covers the bigger bill, so the
+        newly owed commission settles on the save."""
         # The 25000 prepay covers two nights past the booked span in advance.
         b = self.book(
             payments=[{"guest": 0, "amount": "25000", "method": "cash"}],
@@ -387,29 +409,29 @@ class ReferralPayoutTests(APITestCase):
         # the voucher matures on it but auto-pay finds no open till.
         past = TillSession.objects.get(branch=self.branch)
         TillSession.objects.filter(pk=past.pk).update(closed_at=timezone.now())
-        r = self.pay(b, amount="10000", method="mpesa", till=past.pk)
+        r = self.pay(b, amount="15000", method="mpesa", till=past.pk)
         self.assertEqual(r.status_code, 200, r.content)
         ref.refresh_from_db()
-        self.assertEqual(ref.outstanding_commission, Decimal("1000.00"))
+        self.assertEqual(ref.outstanding_commission, Decimal("1500.00"))
 
         r = self.client.post("/api/bnb/tills/open/", {
             "opening_float": "0", "opening_mpesa": "0", "opening_card": "0",
         }, format="json")
         self.assertEqual(r.status_code, 201, r.content)
         expense = Expense.objects.get(referral=ref)
-        self.assertEqual(expense.amount, Decimal("1000.00"))
+        self.assertEqual(expense.amount, Decimal("1500.00"))
         ref.refresh_from_db()
         self.assertEqual(ref.outstanding_commission, Decimal("0.00"))
 
     def test_redeemed_credit_matures_the_voucher(self):
-        """House credit settling the room bill charges the commission like
-        any other payment while the client is in house."""
+        """House credit settling the room bill releases the commission like
+        any other payment — the whole voucher once the bill is covered."""
         b = self.book(
             payments=[{"guest": 0, "amount": "5000", "method": "cash"}],
-            referrer_payout_status="paid",
+            referrer_payout_status="not_paid",
         )
         ref = Referral.objects.get(booking=b)
-        self.assertEqual(Expense.objects.get(referral=ref).amount, Decimal("500.00"))
+        self.assertFalse(Expense.objects.filter(referral=ref).exists())
         Voucher.objects.create(
             branch=self.branch, booking=b, kind=Voucher.Kind.CREDIT,
             key=b.client_key, amount="10000",
@@ -417,6 +439,6 @@ class ReferralPayoutTests(APITestCase):
         )
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/redeem-credit/", {}, format="json")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_paid"], "1000.00")
+        self.assertEqual(r.json()["applied"]["commission_paid"], "1500.00")
         ref = Referral.objects.get(booking=b)
         self.assertEqual(ref.maturity, Referral.Maturity.MATURED)

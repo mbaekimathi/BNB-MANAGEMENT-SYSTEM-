@@ -1501,7 +1501,7 @@ function HistoryBody({ t, bookings, loading, th, charge, foreign, onEditBill }: 
         </thead>
         <tbody>
           {(bookings ?? []).map((b) => {
-            const paid = Number(b.deposit ?? 0) + (b.payments ?? []).reduce((n, p) => n + Number(p.amount), 0)
+            const paid = Number(b.deposit ?? 0) + (b.payments ?? []).reduce((n, p) => n + (p.voided_at ? 0 : Number(p.amount)), 0)
             return (
               <tr key={b.id} className={`border-b align-top last:border-b-0 ${t.sidebarDivider}`}>
                 <td className="px-3 py-3 text-xs">

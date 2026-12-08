@@ -141,6 +141,10 @@ export interface Room {
   price: string
   /** Flat day-rest rate; null falls back to `price`. */
   day_rest_price: string | null
+  /** The branch's 'listed prices only' billing switch — on, stays bill at the
+   *  card price; off, an agreed desk rate prices the booking's nights and the
+   *  card rate stays out of desk boards and reports. */
+  listed_only: boolean
   /** Commission this room pays out on a booking; null means none. */
   commission: string | null
   description: string
@@ -398,14 +402,14 @@ export interface Referral {
   /** The voucher's full value — the agreed amount when one's set, else the
    *  room's commission × the stay's billed days. */
   commission: string
-  /** Commission earned so far — it matures with the client's payments, so
-   *  paying for one day of three matures a third of an auto voucher. */
+  /** Commission earned — all or nothing: the whole voucher once the client
+   *  has settled the room bill in full, zero while any of it is unpaid. */
   matured: string
   /** Commission already paid out to the referrer (commission expense payouts). */
   paid_out: string
   /** The stay's billed days — what `commission` prices on. */
   days_total: number
-  /** How much of the stay's commission has matured, in days. */
+  /** Billed days once the voucher has matured — 0 while it hasn't. */
   days_matured: string
   /** The agreed voucher amount — null prices it automatically off the room. */
   commission_override: string | null
@@ -2117,7 +2121,7 @@ export const bnb = {
     api.patch<Referral>(`/bnb/referrals/${id}/`, data).then((r) => r.data),
   /** Hand over the gift voucher — the referral must have matured (client paid). */
   redeemReferral: (id: number) => api.post<Referral>(`/bnb/referrals/${id}/redeem/`).then((r) => r.data),
-  /** Pay the referrer part of their matured commission — recorded as a
+  /** Pay the referrer their matured commission — recorded as a
    *  commission expense on the open till, through the chosen method. */
   payReferral: (id: number, data: { amount: number; method: ExpenseMethod }) =>
     api.post<Referral>(`/bnb/referrals/${id}/pay/`, data).then((r) => r.data),

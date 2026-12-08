@@ -222,7 +222,7 @@ class RoomViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        qs = Room.objects.select_related("branch").prefetch_related("photos")
+        qs = Room.objects.select_related("branch", "branch__settings").prefetch_related("photos")
         if user.role in BNB_ROLES:
             if branch := self.request.query_params.get("branch"):
                 qs = qs.filter(branch_id=branch)
@@ -376,8 +376,8 @@ def _finish_checkout(booking, now, voucher_to=None):
             guest_name=voucher_to[1],
             guest_phone=voucher_to[2],
         )
-    # The stay stops earning commission at checkout — an early-departure
-    # reprice shrinks the voucher, so payouts already made claw back to it.
+    # An early-departure reprice shrinks the bill — if the settled money no
+    # longer covers it, the voucher un-matures and payouts made claw back.
     referral = getattr(booking, "referral", None)
     if referral is not None:
         referral.clawback_overpaid()
@@ -846,8 +846,9 @@ class BookingViewSet(
                 )
             booking.end = end + timedelta(days=nights)
             booking.save(update_fields=["end", "updated_at"])
-            # The nights the held advance just bought mature the referral's
-            # commission too — every covered night settles out at once.
+            # The nights the held advance just bought reprice the room bill —
+            # the referral's voucher settles once that bigger bill is covered
+            # in full.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
         _clear_prefetch(booking)
@@ -1661,8 +1662,8 @@ class BookingViewSet(
                 if bill - paid <= 0:
                     booking.status = Booking.Status.COMPLETED
                     booking.save(update_fields=["status", "updated_at"])
-            # Credit settling the room bill matures the referral's commission
-            # like any other payment while the stay is in house.
+            # Credit settling the room bill releases the referral's commission
+            # like any other payment — a balance cleared after checkout counts.
             referral = getattr(booking, "referral", None)
             payout = referral.auto_settle(created_by=request.user) if referral else None
         _clear_prefetch(booking)
@@ -1732,7 +1733,8 @@ class BookingViewSet(
                     method=method, reference=ref or label, package=row,
                     prepayment=booking.status == Booking.Status.RESERVED,
                 )
-                # The sale's payment matures the referral's commission too.
+                # Package money never matures the voucher — this just re-checks
+                # whether the room's bill stands settled.
                 referral = getattr(booking, "referral", None)
                 payout = referral.auto_settle(created_by=request.user) if referral else None
             else:
@@ -2913,12 +2915,9 @@ class TillViewSet(
             serializer.save(branch=branch, opened_by=request.user)
             self._clock_in(request.user)
             # Commission that matured while the drawer was shut stayed payable
-            # but unpaid — opening the till pays out whatever each live stay's
-            # voucher still owes.
-            for referral in Referral.objects.filter(
-                branch=branch, auto_payout=True,
-                booking__status=Booking.Status.OCCUPIED,
-            ):
+            # but unpaid — opening the till pays out whatever each voucher
+            # still owes, a balance settled after checkout included.
+            for referral in Referral.objects.filter(branch=branch, auto_payout=True):
                 referral.auto_settle(created_by=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 

@@ -75,8 +75,8 @@ interface StayRow {
  *  `stays` is how many stays the room hosted in the period — repeated on each
  *  of its stay rows so a row reads its room's turnover; loose stays count 1.
  *  `repeat` marks an earlier entry of a multi-stay room — it lists at the
- *  bottom of the sheet with a star, while the room's latest stay keeps its
- *  live position. */
+ *  bottom of the sheet with stars counting the room's entries (latest
+ *  first), while the room's latest stay keeps its live position. */
 type Line =
   | { kind: 'stay'; s: StayRow; stays: number; repeat?: { n: number; of: number } }
   | { kind: 'room'; room: Room; occ?: Booking }
@@ -211,8 +211,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     for (const rs of byRoom.values()) rs.sort((a, b) => +new Date(a.b.start) - +new Date(b.b.start))
     /** Every room appears at its live position — its latest stay, or an
      *  empty line while it holds none. A multi-stay room's earlier entries
-     *  collect in `repeats` and list at the bottom of the sheet, starred. */
-    const repeats: Line[] = []
+     *  collect in `repeats` and list at the bottom of the sheet, starred —
+     *  the most recent of them first. */
+    const repeats: Extract<Line, { kind: 'stay' }>[] = []
     const lines: Line[] = (rooms.data ?? [])
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
@@ -222,7 +223,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         rs.slice(0, -1).forEach((s, i) => repeats.push({ kind: 'stay' as const, s, stays: rs.length, repeat: { n: i + 1, of: rs.length } }))
         return [{ kind: 'stay' as const, s: rs[rs.length - 1], stays: rs.length }]
       })
-      .concat(loose.map((s) => ({ kind: 'stay' as const, s, stays: 1 })), repeats)
+    repeats.sort((x, y) => +new Date(y.s.b.start) - +new Date(x.s.b.start))
+    lines.push(...loose.map((s): Line => ({ kind: 'stay' as const, s, stays: 1 })), ...repeats)
     const withComm = live.filter((b) => b.referral)
     return {
       rows,
@@ -378,12 +380,10 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       const v = b.referral
                       const commDue = v ? Math.max(0, Number(v.matured) - Number(v.paid_out)) : 0
                       /** The room cell opens the room itself, the guest cell
-                       *  this stay's client — but only while that client is
-                       *  actually in the room. Once the stay ends the slot
-                       *  reads the room's live state (Empty, or Occupied when
-                       *  a later stay holds it) instead of keeping a departed
-                       *  guest's name on show. A roomless line keeps its
-                       *  guest — there is no room to be empty. */
+                       *  this stay's client — every line keeps its client's
+                       *  name on show, even a departed one's. When the guest
+                       *  has left, the sub-line adds the room's live state
+                       *  (Empty, or Occupied when a later stay holds it). */
                       const [rowBg, edge, pinBg] = rowTint(r)
                       const occNow = r.room ? report.occByRoom.get(r.room.id) : undefined
                       const guestIn = r.room == null || occNow?.id === b.id
@@ -394,13 +394,9 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           <td className={`${TD} ${PIN} ${pinBg}`}>
                             <CellLink to={roomDest(me, r.room?.id)} title="Open room" className="text-xs font-semibold">{b.room_name ?? r.room?.name ?? '—'}</CellLink>
                             <span className={`text-xs ${t.muted}`}> — </span>
-                            {guestIn ? (
-                              <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
-                            ) : (
-                              <span className={`text-xs font-medium ${t.muted}`}>{roomNow}</span>
-                            )}
+                            <CellLink to={clientDest(me, r.ckey)} title="Open client portal" className="text-xs font-medium">{b.guest_name}</CellLink>
                             <span className={`block text-[10px] ${t.muted}`}>
-                              {[r.room?.type_label, b.status_label, guestIn && (b.guest_phone || b.guest_email)].filter(Boolean).join(' · ') || '—'}
+                              {[r.room?.type_label, b.status_label, b.guest_phone || b.guest_email, !guestIn && roomNow].filter(Boolean).join(' · ') || '—'}
                             </span>
                           </td>
                           <td className={TD}>
@@ -422,9 +418,15 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           </td>
                           <td className={`${TD} text-right`}>
                             <span className="block font-medium">{line.stays}</span>
-                            {line.repeat
-                              ? <span className="block whitespace-nowrap text-[10px] font-semibold text-amber-600 dark:text-amber-400">entry {line.repeat.n}/{line.repeat.of}</span>
-                              : line.stays > 1 && <span className="block whitespace-nowrap text-[10px] font-normal text-amber-600 dark:text-amber-400">latest</span>}
+                            {line.repeat ? (
+                              <span className="block whitespace-nowrap text-[10px] font-semibold text-amber-500 dark:text-amber-400" title={`${line.repeat.of} entries in this room this period — this is entry ${line.repeat.n}`}>
+                                {'★'.repeat(line.repeat.of)} <span className="text-amber-600 dark:text-amber-400">entry {line.repeat.n}/{line.repeat.of}</span>
+                              </span>
+                            ) : line.stays > 1 ? (
+                              <span className="block whitespace-nowrap text-[10px] font-normal text-amber-500 dark:text-amber-400" title={`${line.stays} entries in this room this period — this is the latest`}>
+                                {'★'.repeat(line.stays)} <span className="text-amber-600 dark:text-amber-400">latest</span>
+                              </span>
+                            ) : null}
                             {b.kind !== 'stay' && <span className={`block text-[10px] font-normal ${t.muted}`}>{b.kind_label}</span>}
                           </td>
                           <td className={`${TD} text-right`}>{b.nights}</td>
@@ -530,7 +532,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <span className="mr-auto inline-flex items-center gap-3">
                   <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-rose-300 dark:bg-rose-500/50" /><span className={t.muted}>balance due</span></span>
                   <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-300 dark:bg-emerald-500/50" /><span className={t.muted}>excess — advance held</span></span>
-                  <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-amber-300 dark:bg-amber-500/50" /><span className={t.muted}>earlier stays of a multi-stay room — listed below, latest stays at the room</span></span>
+                  <span className="inline-flex items-center gap-1"><span className="text-[10px] leading-none text-amber-500 dark:text-amber-400">★★</span><span className={t.muted}>multi-stay room — stars count the period's entries; earlier entries at the bottom (latest first), latest stay at the room</span></span>
                 </span>
                 <span className={t.muted}>Expected total — nights × agreed rates</span>
                 <span className={`text-sm font-bold ${TXT.teal}`}>{formatMoney(viewTotal((r) => r.b.nights * Number(r.b.nightly)))}</span>
@@ -558,8 +560,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
 /** Row tinting — a client still owing at period end paints the whole line
  *  red; one who overpaid (excess held as advance) paints it green; every
- *  other stay keeps the plain stripe (a multi-stay room's earlier entries
- *  carry a star instead, and list at the bottom of the sheet).
+ *  other stay keeps the plain stripe (a multi-stay room carries stars for
+ *  its entry count instead, and its earlier entries list at the bottom).
  *  Returns [row, index-cell, pinned-cell] classes — the index cell carries a
  *  coloured edge bar so the mark reads at a glance, and the pinned cell
  *  needs a solid match so cells scrolling beneath it can't bleed through. */

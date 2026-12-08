@@ -143,7 +143,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
       return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#53bdeb]" />{r.live.guest_name} · out {fmtD(r.live.end)}</span>
     if (r.live?.status === 'reserved') return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#53bdeb]" />{r.live.guest_name} · {fmtD(r.live.start)}</span>
     if (r.state === 'suspended') return `${r.room.status_label}${r.room.status_reason ? ` — ${r.room.status_reason}` : ''}`
-    return `${r.room.type_label} · ${r.room.price}/night`
+    return r.room.listed_only ? `${r.room.type_label} · ${r.room.price}/night` : r.room.type_label
   }
 
   const timeFor = (r: { lastTs: number; live?: Booking; state: string }) => {

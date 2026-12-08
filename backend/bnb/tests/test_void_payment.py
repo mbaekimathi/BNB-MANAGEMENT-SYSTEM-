@@ -219,8 +219,9 @@ class VoidPaymentTests(APITestCase):
         self.assertTrue(BookingPackage.objects.filter(booking=b).exists())
 
     def referred(self, room):
-        """A referred client on a 2-night stay — the room's commission prices
-        the voucher at 500 × nights, maturing with the client's payments."""
+        """A referred client on a stay — the room's commission prices the
+        voucher at 500 × billed nights, maturing once the client settles the
+        room bill in full."""
         b = self.book(end_offset_d=2, room=room)
         Referral.objects.create(
             branch=self.branch, booking=b, referrer_name="JANE MWANGI",
@@ -229,32 +230,27 @@ class VoidPaymentTests(APITestCase):
         return b
 
     def test_referral_payout_claws_back(self):
-        """Commission the nulled money matured is handed back — the payouts it
-        paid shrink to what the remaining payments earn."""
+        """Nulling the settling payment drops what the client paid under the
+        room bill — the whole voucher un-matures and its payout claws back."""
         self.client.force_authenticate(self.recep)
         room = Room.objects.create(branch=self.branch, name="Suite 9", room_type=Room.Type.TWIN, price="5000", commission="500")
         b = self.referred(room)
-        self.pay(b, amount="5000", method="cash")
-        # A genuinely second payment lands past the double-tap window.
+        # The first part-payment matures nothing; the second settles the bill
+        # and pays the whole voucher out in one payout.
+        self.pay(b, amount="10000", method="cash")
+        self.assertFalse(Expense.objects.filter(referral__booking=b).exists())
         with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
             self.pay(b, amount="5000", method="cash")
         legs = list(BookingPayment.objects.filter(booking=b).order_by("pk"))
-        # Each half of the bill paid out 500 of the 1000 voucher.
-        self.assertEqual(
-            Expense.objects.filter(referral__booking=b).aggregate(s=Sum("amount"))["s"],
-            Decimal("1000"),
-        )
+        self.assertEqual(Expense.objects.get(referral__booking=b).amount, Decimal("1500"))
         self.client.force_authenticate(self.manager)
         r = self.void(b, legs[1], reason="Payment reversed")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_reverted"], "500.00")
-        # The second payout is fully clawed — the first 500 stays earned.
-        payouts = Expense.objects.filter(referral__booking=b)
-        self.assertEqual(payouts.count(), 1)
-        self.assertEqual(payouts.get().amount, Decimal("500"))
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "1500.00")
+        self.assertFalse(Expense.objects.filter(referral__booking=b).exists())
         ref = Referral.objects.get(booking=b)
         ref.booking = Booking.objects.get(pk=b.pk)
-        self.assertEqual(ref.matured_commission, Decimal("500"))
+        self.assertEqual(ref.matured_commission, Decimal("0"))
         self.assertEqual(ref.outstanding_commission, Decimal("0"))
 
     def test_referral_full_claw_drops_the_payout(self):
@@ -263,11 +259,11 @@ class VoidPaymentTests(APITestCase):
         self.client.force_authenticate(self.recep)
         room = Room.objects.create(branch=self.branch, name="Suite 8", room_type=Room.Type.TWIN, price="5000", commission="500")
         b = self.referred(room)
-        self.pay(b, amount="5000", method="cash")
+        self.pay(b, amount="15000", method="cash")
         pay = BookingPayment.objects.get(booking=b)
         self.assertEqual(Expense.objects.filter(referral__booking=b).count(), 1)
         self.client.force_authenticate(self.manager)
         r = self.void(b, pay, reason="Money never arrived")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_reverted"], "500.00")
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "1500.00")
         self.assertFalse(Expense.objects.filter(referral__booking=b).exists())
