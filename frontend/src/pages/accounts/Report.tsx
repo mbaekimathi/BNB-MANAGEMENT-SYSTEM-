@@ -22,7 +22,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
+  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -55,12 +55,17 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const report = useMemo(() => {
     const all = bookings.data ?? []
     const live = all.filter((b) => b.status !== 'cancelled')
+    /** A stay lists on the day it STARTED — an overnight check-in departing
+     *  this morning belongs to the day it opened, like a till session, so a
+     *  one-day pick doesn't list the previous evening's entries. A stay that
+     *  only moved money inside the window still lists via `moneyed`. */
     const stays = live
-      .filter((b) => overlaps(b.start, b.end))
+      .filter((b) => inRange(b.start))
       .sort((a, b) => (a.room_name ?? '').localeCompare(b.room_name ?? '', undefined, { numeric: true }) || a.start.localeCompare(b.start))
-    /** Bookings outside the stay window whose money still filed into the
-     *  period — a future reservation's prepayment or a cancelled booking's
-     *  receipt landed in the till, so the ledger lists them too. */
+    /** Bookings outside the stay list whose money still filed into the
+     *  period — a past stay's checkout settlement, a future reservation's
+     *  prepayment or a cancelled booking's receipt landed in the till, so
+     *  the ledger lists them too. */
     const stayIds = new Set(stays.map((b) => b.id))
     const moneyed = all.filter(
       (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p))),
@@ -380,7 +385,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             />
             {!report.rows.length ? (
               <div className="p-5">
-                <Empty t={t} icon={BedDouble} title="No stays in this period" text="Bookings overlapping the selected dates appear here with their payment breakdown." />
+                <Empty t={t} icon={BedDouble} title="No stays in this period" text="Bookings that started inside the selected dates appear here with their payment breakdown." />
               </div>
             ) : (
               <ListTable>
