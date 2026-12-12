@@ -139,15 +139,20 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const live = all.filter(
       (b) => b.status !== 'cancelled' && forStaff(b.created_by) && (inRange(b.start) || (b.status === 'occupied' && overlaps(b.start, b.end))),
     )
-    /** Stays outside the window whose money still filed inside it — a past
-     *  stay's credit repayment or a future stay's prepayment landed in the
-     *  till, so the room's ledger lists them too (the general report's
-     *  "moneyed" rule; a cancelled booking's real receipts count the same). */
+    /** Stays outside `live` whose money still filed inside the window — an
+     *  overlapping stay's settlement or advance landed in the till, so the
+     *  room's ledger lists it too (a cancelled booking's real receipts count
+     *  the same). The stay's own span must still touch the period: a booking
+     *  merely registered or paid inside it but dated outside — e.g. entered
+     *  today and back-dated — does not list. */
     const stayIds = new Set(live.map((b) => b.id))
     /** Money filed by the picked member pulls another member's booking into
      *  their view — the row then shows only that member's own legs. */
     const moneyed = all.filter(
-      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)),
+      (b) =>
+        !stayIds.has(b.id) &&
+        overlaps(b.start, b.actual_end ?? b.end) &&
+        (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)),
     )
     const ledger = [...live, ...moneyed]
     /** Non-commission spending paid in the period — the Expense stat. */
