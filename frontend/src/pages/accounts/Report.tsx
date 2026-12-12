@@ -465,7 +465,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                                   )}
                                   {money(g[c.key], c.hue)}
                                 </span>
-                                {g.credit[c.key] ? <span className={`block text-[10px] font-normal ${TXT.teal}`}>credit {formatMoney(g.credit[c.key])}</span> : null}
+                                {g.credit[c.key] ? <span className={`block text-[10px] font-normal ${TXT.rose}`}>credit {formatMoney(g.credit[c.key])}</span> : null}
                               </td>
                             )
                           })}
@@ -525,7 +525,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       {chans.map((c) => (
                         <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>
                           {formatMoney(totCh[c.key])}
-                          {totCredit[c.key] ? <span className={`block text-[10px] font-normal ${TXT.teal}`}>credit {formatMoney(totCredit[c.key])}</span> : null}
+                          {totCredit[c.key] ? <span className={`block text-[10px] font-normal ${TXT.rose}`}>credit {formatMoney(totCredit[c.key])}</span> : null}
                         </td>
                       ))}
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totAdvIn)}</td>

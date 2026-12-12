@@ -1704,8 +1704,13 @@ export interface TillSession {
   credit_due: string
   /** Credit balances settled inside the session — payments recorded after a
    *  stay's checkout (a completed stay takes no payments). A memo: the money
-   *  already sits inside the channel totals, like `advance_in`. */
+   *  already sits inside the channel totals, like `advance_in`. The per-
+   *  channel fields split it by the method that collected it — the rest
+   *  (voucher/balance legs) only shows in the lump. */
   credit_paid: string
+  credit_paid_cash: string
+  credit_paid_mpesa: string
+  credit_paid_card: string
   /** Kiosk sales taken inside the session — real money, but held at the
    *  kiosk: it never passes through the till channels. */
   kiosk_in: string

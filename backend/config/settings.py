@@ -67,6 +67,12 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
+# Persistent by default ("none") — a connection lives with its worker thread
+# instead of aging out mid-shift; DB_CONN_MAX_AGE takes a number of seconds
+# when a cap is wanted. CONN_HEALTH_CHECKS pings before reuse, so a connection
+# MySQL dropped while idle is reopened rather than erroring on the request.
+_conn_max_age = os.getenv("DB_CONN_MAX_AGE", "none").strip().lower()
+
 DATABASES = {
     "default": {
         "ENGINE": "config.mysql_backend",
@@ -75,12 +81,16 @@ DATABASES = {
         "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "127.0.0.1"),
         "PORT": os.getenv("DB_PORT", "3306"),
-        # Reuse the MySQL connection between requests instead of paying a fresh
-        # TCP+auth handshake on every API call.
-        "CONN_MAX_AGE": int(os.getenv("DB_CONN_MAX_AGE", "60")),
+        "CONN_MAX_AGE": None if _conn_max_age in {"none", "persistent"} else int(_conn_max_age),
+        "CONN_HEALTH_CHECKS": env_bool("DB_CONN_HEALTH_CHECKS", True),
         "OPTIONS": {
             "charset": "utf8mb4",
             "init_command": "SET sql_mode='STRICT_TRANS_TABLES'",
+            # PyMySQL's PREFERRED-TLS default builds a fresh SSL context on
+            # every connect — on Windows that's a ~300ms walk of the machine's
+            # certificate store. This install's MySQL is local and speaks plain
+            # TCP; set DB_SSL_DISABLED=False where the server needs TLS.
+            "ssl_disabled": env_bool("DB_SSL_DISABLED", True),
         },
     }
 }
@@ -108,7 +118,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.authentication.JWTAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",

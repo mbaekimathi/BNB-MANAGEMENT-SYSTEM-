@@ -7,7 +7,7 @@ from urllib.parse import unquote
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.http import JsonResponse
-from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Func, IntegerField, Max, Min, OuterRef, Prefetch, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Ceil, Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -191,7 +191,7 @@ def _profile_branch(request):
         branch_id = request.query_params.get("branch")
         if not branch_id:
             raise serializers.ValidationError({"branch": "Pick a branch."})
-        branch = Branch.objects.filter(pk=branch_id).first()
+        branch = Branch.objects.select_related("settings").filter(pk=branch_id).first()
         if branch is None:
             raise NotFound("That branch doesn't exist.")
         return branch
@@ -477,9 +477,14 @@ class BookingViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = Booking.objects.select_related("branch", "branch__settings", "room", "created_by", "referral", "referral__redeemed_by").prefetch_related(
-            "companions", "companions__room", "payments__companion",
-            "payments__voided_by", "payments__package", "payments__created_by", "vouchers",
-            "extra_packages__companion", "referral__payouts",
+            # JOIN the FK hops inside each prefetch — one round-trip apiece
+            # instead of a separate query per hop.
+            Prefetch("companions", queryset=BookingGuest.objects.select_related("room")),
+            Prefetch("payments", queryset=BookingPayment.objects.select_related(
+                "companion", "voided_by", "package", "created_by"
+            )),
+            Prefetch("extra_packages", queryset=BookingPackage.objects.select_related("companion")),
+            "vouchers", "referral__payouts",
         )
         params = self.request.query_params
         if user.role in BNB_ROLES:
@@ -2170,7 +2175,7 @@ class ClientPortalView(APIView):
     )
 
     def _bookings(self, request, key):
-        qs = Booking.objects.all()
+        qs = Booking.objects.select_related("branch")
         if request.user.role not in BNB_ROLES:
             qs = qs.filter(branch=request.user.branch)
         return qs.filter(client_key=key)
@@ -2555,7 +2560,10 @@ class ReferralViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = Referral.objects.select_related(
-            "branch", "booking", "booking__room", "redeemed_by"
+            # booking__branch__settings too — the money properties
+            # (bill_total → listed_only) read it per row.
+            "branch", "booking", "booking__room", "booking__branch",
+            "booking__branch__settings", "redeemed_by"
         ).prefetch_related(
             "booking__payments", "booking__companions__room",
             "booking__extra_packages", "payouts",
@@ -2874,7 +2882,9 @@ class TillViewSet(
 
     def get_queryset(self):
         user = self.request.user
-        qs = TillSession.objects.select_related("branch", "opened_by", "closed_by")
+        qs = TillSession.objects.select_related(
+            "branch", "branch__settings", "opened_by", "closed_by"
+        )
         if self.action in ("list", "retrieve"):
             # Only the serialized-history actions walk the related collections —
             # `current` and the write actions answer from the session row alone,
@@ -2965,7 +2975,9 @@ class TillViewSet(
                 for b in Booking.objects.filter(
                     branch_id=branch_id, status=Booking.Status.CREDIT,
                     actual_end__gte=first_open,
-                ).select_related("room").prefetch_related(
+                ).select_related(
+                    "room", "branch", "branch__settings"
+                ).prefetch_related(
                     "payments", "extra_packages", "companions__room"
                 )
             )
@@ -2978,14 +2990,15 @@ class TillViewSet(
                 key=lambda k: k[0],
             )
             ks_times = [k[0] for k in ksales]
+            # A branch counting withdrawals as cash buckets them with it —
+            # the same fold the serializer's `_payments` applies. Constant per
+            # branch — resolve once, not per session.
+            wd_cash = _withdrawal_as_cash(group[0].branch)
             for s in group:
                 # Sessions don't overlap, so each window is one slice of the
                 # sorted payments — bisect it instead of scanning every row.
                 end = s.closed_at or now
                 window = pays[bisect_left(times, s.opened_at):bisect_left(times, end)]
-                # A branch counting withdrawals as cash buckets them with it —
-                # the same fold the serializer's `_payments` applies.
-                wd_cash = _withdrawal_as_cash(group[0].branch)
                 for method, name in self._CHANNELS:
                     # Refunds file as negative payment rows — money handed
                     # back, not received — so they never count in. Neither do
@@ -2998,6 +3011,12 @@ class TillViewSet(
                     ]
                     setattr(s, f"_{name}_in", sum((p[2] for p in sel), Decimal(0)))
                     setattr(s, f"_{name}_in_count", len(sel))
+                    # The channel's slice of `credit_paid` — its payments
+                    # stamped after the stay's checkout.
+                    setattr(s, f"_{name}_credit_paid", sum(
+                        (p[2] for p in sel if p[5] is not None and (p[4] or p[1]) > p[5]),
+                        Decimal(0),
+                    ))
                 dep_slice = deps[bisect_left(dep_times, s.opened_at):bisect_left(dep_times, end)]
                 s._advance_in = (
                     sum((p[2] for p in window if p[3] and p[6] is None), Decimal(0))

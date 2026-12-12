@@ -234,7 +234,7 @@ def build_payload(branch):
     settings_obj = getattr(branch, "settings", None) or BranchSettings(branch=branch)
     bookings = list(
         Booking.objects.filter(branch=branch)
-        .select_related("room", "created_by")
+        .select_related("branch", "branch__settings", "room", "created_by")
         .prefetch_related("companions__room", "extra_packages", "payments__companion")
         .order_by("-start")
     )

@@ -189,6 +189,9 @@ interface TillRow {
   /** Credit balances settled in the window — a memo: the money already sits
    *  inside the channel totals. */
   creditPaid?: number | null
+  /** The credit-settled slice of each channel's received figure — listed red
+   *  under its channel, a memo like `creditPaid`. */
+  creditCh?: { mpesa: number | null; cash: number | null; visa: number | null }
   /** Advance money collected — a memo: it already sits inside the channels. */
   advance?: number | null
   /** Kiosk takings in the window — real money, but held at the kiosk. */
@@ -224,6 +227,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
       label: 'Received',
       hint: `${payCount} ${payCount === 1 ? 'payment' : 'payments'} on bookings`,
       mpesa: num(s.mpesa_in), cash: num(s.cash_in), visa: num(s.card_in), advance: num(s.advance_in), creditPaid: num(s.credit_paid), kiosk: num(s.kiosk_in), sign: 'in',
+      creditCh: { mpesa: num(s.credit_paid_mpesa), cash: num(s.credit_paid_cash), visa: num(s.credit_paid_card) },
     },
     {
       label: 'Drawings',
@@ -310,7 +314,14 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                   {r.hint && <span className={`block text-[11px] font-normal ${t.muted}`}>{r.hint}</span>}
                 </td>
                 {chans.map((c) => (
-                  <td key={c.key} className={td}>{cell(r[c.key], r.sign)}</td>
+                  <td key={c.key} className={td}>
+                    {cell(r[c.key], r.sign)}
+                    {r.creditCh?.[c.key] ? (
+                      <span className="block text-[10px] font-normal text-rose-600 dark:text-rose-400" title="Settled a previous credit">
+                        credit {formatMoney(r.creditCh[c.key]!)}
+                      </span>
+                    ) : null}
+                  </td>
                 ))}
                 <td className={td}>{(r.creditPaid ?? r.credit) ? <span className="text-teal-700 dark:text-teal-300">{formatMoney((r.creditPaid ?? r.credit)!)}</span> : dash}</td>
                 <td className={td}>{r.advance ? <span className="text-violet-700 dark:text-violet-300">{formatMoney(r.advance)}</span> : dash}</td>

@@ -2774,6 +2774,9 @@ class TillSessionSerializer(serializers.ModelSerializer):
     advance_in = serializers.SerializerMethodField()
     credit_due = serializers.SerializerMethodField()
     credit_paid = serializers.SerializerMethodField()
+    credit_paid_cash = serializers.SerializerMethodField()
+    credit_paid_mpesa = serializers.SerializerMethodField()
+    credit_paid_card = serializers.SerializerMethodField()
     kiosk_in = serializers.SerializerMethodField()
     expected = serializers.SerializerMethodField()
     expected_mpesa = serializers.SerializerMethodField()
@@ -2792,7 +2795,8 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "drawings", "spend", "drawings_total", "drawings_cash", "drawings_mpesa", "drawings_card",
             "expenses_total", "expenses_cash", "expenses_mpesa", "expenses_card", "stock_out",
             "cash_in", "cash_in_count", "mpesa_in", "mpesa_in_count", "card_in", "card_in_count",
-            "advance_in", "credit_due", "credit_paid", "kiosk_in",
+            "advance_in", "credit_due", "credit_paid",
+            "credit_paid_cash", "credit_paid_mpesa", "credit_paid_card", "kiosk_in",
             "expected", "expected_mpesa", "expected_card",
             "over_short", "over_short_mpesa", "over_short_card", "deletable",
         ]
@@ -2994,6 +2998,33 @@ class TillSessionSerializer(serializers.ModelSerializer):
     def get_credit_paid(self, obj):
         return str(self._credit_paid(obj))
 
+    def _credit_paid_channel(self, obj, channel, method):
+        """The slice of `credit_paid` that arrived through one till channel —
+        the credit-settling legs inside that channel's `*_in` total. The list
+        pass buckets it in bulk; elsewhere it's computed on the spot."""
+        attr = f"_{channel}_credit_paid"
+        if hasattr(obj, attr):
+            return Decimal(getattr(obj, attr))
+        return sum(
+            (
+                amount
+                for amount, paid_at, created, actual_end in self._payments(obj, method).filter(
+                    booking__actual_end__isnull=False,
+                ).values_list("amount", "paid_at", "created_at", "booking__actual_end")
+                if (paid_at or created) > actual_end
+            ),
+            Decimal(0),
+        )
+
+    def get_credit_paid_cash(self, obj):
+        return str(self._credit_paid_channel(obj, "cash", BookingPayment.Method.CASH))
+
+    def get_credit_paid_mpesa(self, obj):
+        return str(self._credit_paid_channel(obj, "mpesa", BookingPayment.Method.MPESA))
+
+    def get_credit_paid_card(self, obj):
+        return str(self._credit_paid_channel(obj, "card", BookingPayment.Method.VISA))
+
     def get_kiosk_in(self, obj):
         """Kiosk sales taken inside the session window — its takings are held
         at the kiosk and never pass through the till channels."""
@@ -3090,6 +3121,9 @@ class TillSessionSerializer(serializers.ModelSerializer):
             "advance_in": self.get_advance_in(obj),
             "credit_due": self.get_credit_due(obj),
             "credit_paid": self.get_credit_paid(obj),
+            "credit_paid_cash": self.get_credit_paid_cash(obj),
+            "credit_paid_mpesa": self.get_credit_paid_mpesa(obj),
+            "credit_paid_card": self.get_credit_paid_card(obj),
             "kiosk_in": self.get_kiosk_in(obj),
             "expected": self.get_expected(obj),
             "expected_mpesa": self.get_expected_mpesa(obj),

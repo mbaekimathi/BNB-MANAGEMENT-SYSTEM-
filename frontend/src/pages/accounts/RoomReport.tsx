@@ -53,7 +53,7 @@ interface StayRow {
   /** The period's payments, each paired with the slip it issued — a channel
    *  cell lists its own money lines so a receipt rides under its amount
    *  (a deposit carries none). Zero-amount markers print nothing. */
-  payList: { method: PaymentMethod; label: string; amount: number; receipt: string }[]
+  payList: { method: PaymentMethod; label: string; amount: number; receipt: string; /** Stamped after checkout — settles a previous credit; lists red. */ settle: boolean }[]
   /** Owed at period end — negative means advance still held for the guest. */
   closing: number
   /** Advances received in the period — prepayments plus a new deposit. */
@@ -142,17 +142,22 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     /** Stays outside `live` whose money still filed inside the window — an
      *  overlapping stay's settlement or advance landed in the till, so the
      *  room's ledger lists it too (a cancelled booking's real receipts count
-     *  the same). The stay's own span must still touch the period: a booking
-     *  merely registered or paid inside it but dated outside — e.g. entered
-     *  today and back-dated — does not list. */
+     *  the same). A stay dated wholly outside the period lists only when one
+     *  of its in-window legs settles a previous credit — stamped after the
+     *  stay's real checkout — so a collected debt always shows under the
+     *  channel that took it. */
     const stayIds = new Set(live.map((b) => b.id))
     /** Money filed by the picked member pulls another member's booking into
      *  their view — the row then shows only that member's own legs. */
     const moneyed = all.filter(
       (b) =>
         !stayIds.has(b.id) &&
-        overlaps(b.start, b.actual_end ?? b.end) &&
-        (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)),
+        (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)) &&
+        (overlaps(b.start, b.actual_end ?? b.end) ||
+          (b.actual_end != null &&
+            (b.payments ?? []).some(
+              (p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by) && payTime(p) > b.actual_end!,
+            ))),
     )
     const ledger = [...live, ...moneyed]
     /** Non-commission spending paid in the period — the Expense stat. */
@@ -201,6 +206,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
             label: p.method_label,
             amount: Number(p.amount),
             receipt: p.receipt_number ? (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number) : '',
+            settle: b.actual_end != null && payTime(p) > b.actual_end,
           })),
         closing,
         advIn:
@@ -473,7 +479,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                                 {slips.length
                                   ? slips.map((p, k) => (
                                       <span key={k} className="block">
-                                        <span className={`font-semibold ${TXT[c.hue]}`}>{formatMoney(p.amount)}</span>
+                                        <span className={`font-semibold ${p.settle ? TXT.rose : TXT[c.hue]}`}>{formatMoney(p.amount)}</span>
+                                        {p.settle && <span className={`ml-1 text-[9px] font-bold uppercase ${TXT.rose}`} title="Settled a previous credit">credit</span>}
                                         {p.receipt && <span className={`block font-mono text-[10px] font-normal ${t.muted}`}>{p.receipt}</span>}
                                       </span>
                                     ))
@@ -485,7 +492,8 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             {money(r.received, 'emerald')}
                             {r.payList.filter((p) => !chans.some((c) => c.ms.includes(p.method))).map((p, k) => (
                               <span key={k} className="block text-[10px]">
-                                <span className={`font-semibold ${TXT.violet}`}>{formatMoney(p.amount)}</span>
+                                <span className={`font-semibold ${p.settle ? TXT.rose : TXT.violet}`}>{formatMoney(p.amount)}</span>
+                                {p.settle && <span className={`ml-1 text-[9px] font-bold uppercase ${TXT.rose}`} title="Settled a previous credit">credit</span>}
                                 <span className={`block font-mono font-normal ${t.muted}`}>{[p.label, p.receipt].filter(Boolean).join(' · ')}</span>
                               </span>
                             ))}

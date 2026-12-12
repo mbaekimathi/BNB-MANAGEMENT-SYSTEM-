@@ -6,7 +6,7 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { isBranchRole } from '../../lib/roles'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, fileTime, fmtDT, money, moneyIn, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange, type Hue,
+  advanceUsed, clientDest, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -21,7 +21,7 @@ const KIOSK_PAY_TONE: Record<string, Tone> = { paid: 'green', partial: 'amber', 
  *  `memo` marks a row whose Credits figure is the same kind — settled money
  *  already inside the channels, so it stays out of the row total.
  *  Kiosk holds its own takings — its column is real money, just never in the till. */
-type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; bank: number | null; withdrawal: number | null; credits: number | null; advances: number | null; tax: number | null; kiosk: number | null; memo?: boolean }
+type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; bank: number | null; withdrawal: number | null; credits: number | null; advances: number | null; tax: number | null; kiosk: number | null; memo?: boolean; /** Channel cells drawn red — marks money settling a previous credit. */ danger?: boolean }
 
 export default function MoneyFlowReport(props: AccountPageProps) {
   return (
@@ -106,6 +106,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  money out of the till like a drawing. */
     const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inSession(fileTime(p)) && forStaff(p.created_by))
     const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
+    /** Credit-settling legs inside the period's collections — live money
+     *  recorded after the stay's real checkout, the same rule the till's
+     *  `credit_paid` counts. Split per channel for the Credits paid row. */
+    const creditLegs = payments.filter(({ b, p }) => b.actual_end != null && payTime(p) > b.actual_end)
+    const creditBy = (...ms: PaymentMethod[]) => sum(creditLegs.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     /** Branch spending filed under the period's sessions. */
     const exp = (expenses.data ?? []).filter((e) => belongs(e.session, e.created_at) && forStaff(e.created_by))
     const pur = (purchases.data ?? []).filter((p) => belongs(p.session, p.created_at) && forStaff(p.created_by))
@@ -185,6 +190,17 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
        *  after a stay's checkout, on any channel or a redeemed voucher. A memo
        *  like advances: the money already sits inside the channel columns. */
       creditPaid: sum(sessions.map((s) => Number(s.credit_paid))),
+      /** That settlement split by the channel that collected it — the slice
+       *  of each Sales channel figure that was paying off a previous credit.
+       *  Voucher/balance and 'other' legs carry no channel; they stay lumped
+       *  under the row's Credits cell. */
+      creditCh: {
+        cash: creditBy('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : [])),
+        mpesa: creditBy('mpesa'),
+        visa: creditBy('visa'),
+        bank: creditBy('bank'),
+        withdrawal: creditBy('withdrawal'),
+      },
       /** VAT share of the period's collections — a memo figure: of the money
        *  in, how much is invoiced VAT on tax-referenced bookings. */
       taxIn: sum(payments.map(({ b, p }) => taxShare(b, Number(p.amount)))) +
@@ -292,12 +308,21 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
    *  the advance money still held for guests at period end. It's a memo: the
    *  money itself already sits inside the channel columns. */
   const advIn = report.prepaid + report.depIn
+  /** Zero draws a dash — a channel that settled no credit stays blank. */
+  const nz = (v: number) => (v ? v : null)
   const matrix: MatrixRow[] = [
     { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, bank: null, withdrawal: null, credits: null, advances: null, tax: null, kiosk: null },
     { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, bank: report.bankIn, withdrawal: report.withdrawalIn, credits: null, advances: advIn, tax: report.taxIn, kiosk: report.kioskIn },
     { label: 'Advance utilised', cash: null, mpesa: null, visa: null, bank: null, withdrawal: null, credits: null, advances: -report.advUsed, tax: null, kiosk: null },
     ...(report.creditPaid
-      ? [{ label: 'Credits paid', cash: null, mpesa: null, visa: null, bank: null, withdrawal: null, credits: report.creditPaid, advances: null, tax: null, kiosk: null, memo: true }]
+      ? [{
+          label: 'Credits paid',
+          cash: nz(report.creditCh.cash), mpesa: nz(report.creditCh.mpesa), visa: nz(report.creditCh.visa),
+          bank: nz(report.creditCh.bank), withdrawal: nz(report.creditCh.withdrawal),
+          /** Channel-less settlement — voucher/balance & 'other' legs. */
+          credits: nz(report.creditPaid - sum(Object.values(report.creditCh))),
+          advances: null, tax: null, kiosk: null, memo: true, danger: true,
+        }]
       : []),
     { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, bank: null, withdrawal: null, credits: null, advances: null, tax: null, kiosk: null },
     { label: 'Refunds', cash: report.refundCash, mpesa: report.refundMpesa, visa: report.refundCard, bank: null, withdrawal: report.refundWd, credits: null, advances: null, tax: report.taxRef, kiosk: null },
@@ -433,7 +458,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                     <tr key={r.label} className="odd:bg-slate-50/70 hover:bg-sky-500/[0.04] dark:odd:bg-white/[0.02] dark:hover:bg-white/[0.04]">
                       <td className={`${TD} text-xs font-semibold`}>{r.label}</td>
                       {chans.map((c) => (
-                        <td key={c.key} className={`${TD} text-right`}>{cell(r[c.key], c.hue)}</td>
+                        <td key={c.key} className={`${TD} text-right`}>{cell(r[c.key], r.danger ? 'rose' : c.hue)}</td>
                       ))}
                       <td className={`${TD} text-right`}>{cell(r.credits, 'teal')}</td>
                       <td className={`${TD} text-right`}>{cell(r.advances, 'violet')}</td>
@@ -462,7 +487,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               Opening &amp; closing come from the till sessions in this period — a still-open till reads "Expected closing balance", and the variance row appears once its counted close is entered.
               A till belongs to the day it opened, so the sales, spending and refund rows count the money filed inside these sessions' windows — anything stamped into a till that opened earlier stays on that session's own day.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
-              Credits paid = client credit settled inside the period's sessions — the money already sits inside the channel columns, so it's a memo row that isn't added into the totals.
+              Credits paid = client credit settled inside the period's sessions, listed in red under the channel that collected it — the money already sits inside the Sales channel columns, so it's a memo row that isn't added into the totals (credit settled by voucher or house balance stays under Credits).
               Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
               Advance utilised = earlier collections earned by this period's nights — not a new sale.
               Tax = the VAT share of the period's collections on bookings carrying a tax reference — a memo column, never added into row totals.
