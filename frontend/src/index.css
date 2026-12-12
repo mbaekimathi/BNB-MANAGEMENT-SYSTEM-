@@ -243,28 +243,51 @@ input:-webkit-autofill:focus {
 .report-doc .rp-body > * + * { margin-top: 16px; }
 #report-print .rp-body section,
 .report-doc .rp-body section { break-inside: auto; }
+/* A caption never sits alone at a page foot — it stays with its table. */
+#report-print .rp-body [data-sheet-head],
+.report-doc .rp-body [data-sheet-head],
+#report-print .rp-body [data-report-sheet] > p.uppercase,
+.report-doc .rp-body [data-report-sheet] > p.uppercase { break-after: avoid; }
+#report-print .rp-body thead,
+.report-doc .rp-body thead { break-after: avoid; }
 
-/* Report palette — the document's whole colour story hangs off two tones:
-   a deep navy (#12213a) for bands, banners and table headers, and the brand
-   gold (#c8913a) for accents — rule lines, the logo mark and the totals tint. */
+/* Report palette — flat and monochrome: ink (#0f172a) for structure,
+   slate for secondary text, a white field with hairline rules. No cards —
+   the document is a letterhead, a key-figures band and plain tables, so
+   every detail lists as columns and rows. */
 
-/* Compact stat strip — a slim row of tinted cards instead of the big cards,
-   so the summary takes a fraction of the page. Each card picks a coloured
-   top edge and matching figure from a soft rotation, giving the strip its
-   colour without turning loud. */
+/* Strip card chrome inside the body: rounded boxes, chip borders and fills
+   all drop away, leaving ruled sections and tables. Table cells and the
+   stat band are restyled on their own rules below. */
+#report-print .rp-body [class*="rounded"]:not(.stat-card):not(tr):not(td):not(th),
+.report-doc .rp-body [class*="rounded"]:not(.stat-card):not(tr):not(td):not(th) {
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+/* Key figures — one ruled band of columns: a small-caps label over a bold
+   figure per column, hairline dividers between them, no tinted cards. */
 @media (min-width: 640px) {
   #report-print .stat-cards,
-  .report-doc .stat-cards { display: flex !important; flex-wrap: nowrap; gap: 7px !important; }
+  .report-doc .stat-cards { display: flex !important; flex-wrap: nowrap !important; gap: 0 !important; }
+}
+#report-print .stat-cards,
+.report-doc .stat-cards {
+  border-top: 2px solid #0f172a;
+  border-bottom: 1px solid #cbd5e1;
+  break-inside: avoid;
 }
 #report-print .stat-card,
 .report-doc .stat-card {
   flex: 1 1 0; min-width: 0;
-  padding: 7px 9px !important; gap: 6px !important;
-  border-radius: 8px !important;
-  background: #fff !important;
-  border: 1px solid #e4e9f2 !important;
-  border-top: 3px solid #12213a !important;
+  padding: 7px 10px !important; gap: 6px !important;
+  border: none !important; border-left: 1px solid #e2e8f0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
 }
+#report-print .stat-card:first-child,
+.report-doc .stat-card:first-child { border-left: none !important; }
 #report-print .stat-card > span,
 .report-doc .stat-card > span { display: none !important; }
 /* Themes that set display-serif headings (font-display = Playfair) keep
@@ -275,152 +298,166 @@ input:-webkit-autofill:focus {
   font-family: "Inter", ui-sans-serif, system-ui, sans-serif !important;
 }
 #report-print .stat-card p,
-.report-doc .stat-card p { font-size: 7px !important; line-height: 1.3 !important; color: #64748b; }
+.report-doc .stat-card p { font-size: 7px !important; line-height: 1.35 !important; color: #64748b !important; }
 #report-print .stat-card p:first-of-type,
-.report-doc .stat-card p:first-of-type { font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.report-doc .stat-card p:first-of-type { font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 #report-print .stat-card p:nth-of-type(2),
-.report-doc .stat-card p:nth-of-type(2) { font-size: 11px !important; font-weight: 800; color: #12213a; }
+.report-doc .stat-card p:nth-of-type(2) { font-size: 11.5px !important; font-weight: 800; color: #0f172a !important; }
 #report-print .stat-card p:nth-of-type(3),
 .report-doc .stat-card p:nth-of-type(3) { font-size: 7px !important; }
-/* The six-colour rotation — soft tint, coloured top edge, matching figure. */
-#report-print .stat-card:nth-child(6n+1),
-.report-doc .stat-card:nth-child(6n+1) { background: #eff4fd !important; border-top-color: #2563eb !important; }
-#report-print .stat-card:nth-child(6n+1) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+1) p:nth-of-type(2) { color: #1d4ed8; }
-#report-print .stat-card:nth-child(6n+2),
-.report-doc .stat-card:nth-child(6n+2) { background: #eaf6f4 !important; border-top-color: #0d9488 !important; }
-#report-print .stat-card:nth-child(6n+2) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+2) p:nth-of-type(2) { color: #0f766e; }
-#report-print .stat-card:nth-child(6n+3),
-.report-doc .stat-card:nth-child(6n+3) { background: #faf1de !important; border-top-color: #c8913a !important; }
-#report-print .stat-card:nth-child(6n+3) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+3) p:nth-of-type(2) { color: #92600f; }
-#report-print .stat-card:nth-child(6n+4),
-.report-doc .stat-card:nth-child(6n+4) { background: #f3effb !important; border-top-color: #7c3aed !important; }
-#report-print .stat-card:nth-child(6n+4) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+4) p:nth-of-type(2) { color: #6d28d9; }
-#report-print .stat-card:nth-child(6n+5),
-.report-doc .stat-card:nth-child(6n+5) { background: #e9f6f0 !important; border-top-color: #059669 !important; }
-#report-print .stat-card:nth-child(6n+5) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+5) p:nth-of-type(2) { color: #047857; }
-#report-print .stat-card:nth-child(6n+6),
-.report-doc .stat-card:nth-child(6n+6) { background: #fbeff1 !important; border-top-color: #e11d48 !important; }
-#report-print .stat-card:nth-child(6n+6) p:nth-of-type(2),
-.report-doc .stat-card:nth-child(6n+6) p:nth-of-type(2) { color: #be123c; }
 
-/* ---- Company letterhead — a navy banner: brand block on the left, the
-   report's identity on the right, over a slim gold rule. ---- */
+/* ---- Company letterhead — a clean masthead: brand block on the left, the
+   report's identity on the right, closed by a thin-thick double rule. ---- */
 #report-print .rp-head,
 .report-doc .rp-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 15px 18px;
-  border-radius: 12px;
-  background: #12213a;
-  color: #fff;
+  gap: 20px;
+  padding: 2px 0 10px;
 }
 #report-print .rp-brand,
-.report-doc .rp-brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.report-doc .rp-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 #report-print .rp-logo,
 .report-doc .rp-logo {
-  width: 46px; height: 46px; flex: none;
-  border-radius: 10px; object-fit: cover;
-  border: 1.5px solid rgba(255,255,255,.28); background: #fff;
+  width: 36px; height: 36px; flex: none;
+  object-fit: cover;
+  border: 1px solid #cbd5e1; background: #fff;
 }
 #report-print .rp-mono,
 .report-doc .rp-mono {
   display: grid; place-items: center;
-  background: #e9b964; color: #12213a; border-color: transparent;
-  font-size: 17px; font-weight: 800; letter-spacing: 0.06em;
+  background: #0f172a; color: #fff; border-color: #0f172a;
+  font-size: 14px; font-weight: 800; letter-spacing: 0.08em;
 }
 #report-print .rp-company,
-.report-doc .rp-company { font-size: 19px; font-weight: 800; letter-spacing: -0.01em; color: #fff; }
+.report-doc .rp-company { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; color: #0f172a; }
 #report-print .rp-contact,
-.report-doc .rp-contact { margin-top: 3px; font-size: 9px; color: rgba(255,255,255,.62); }
+.report-doc .rp-contact { margin-top: 2px; font-size: 8.5px; color: #64748b; }
 #report-print .rp-meta,
 .report-doc .rp-meta { flex: none; text-align: right; }
 #report-print .rp-title,
-.report-doc .rp-title { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #e9b964; }
+.report-doc .rp-title { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #0f172a; }
 #report-print .rp-sub,
-.report-doc .rp-sub { margin-top: 3px; font-size: 9px; color: rgba(255,255,255,.62); }
+.report-doc .rp-sub { margin-top: 2px; font-size: 8.5px; color: #64748b; }
 #report-print .rp-rule,
-.report-doc .rp-rule { height: 2px; background: #c8913a; margin: 0 0 14px; }
+.report-doc .rp-rule { border-top: 1px solid #0f172a; border-bottom: 2px solid #0f172a; height: 5px; margin: 0 0 14px; }
 
-/* ---- Sheets & tables — every dark banner and table header shares the
-   letterhead's navy, rows zebra on a cool tint, totals rows carry the
-   gold's soft wash. ---- */
+/* ---- Sheets — flat sections: no card frame; the banner is a caption row
+   over an ink rule and each section's content is a titled table. ---- */
 #report-print [data-report-sheet],
 .report-doc [data-report-sheet] {
-  border: 1px solid #e2e8f0 !important;
-  border-radius: 10px;
-  background: #fff !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
 }
 #report-print [data-sheet-head],
 .report-doc [data-sheet-head] {
-  background: #12213a !important;
-  border-radius: 9px 9px 0 0;
+  padding: 0 0 5px !important;
+  border-bottom: 2px solid #0f172a;
+  background: transparent !important;
+  color: #0f172a;
 }
-/* Uppercase band labels inside a sheet (money flow by channel, money out…)
-   gain a slim edge in their own tint — a labelled-section marker. */
+#report-print [data-sheet-head] > div:first-child > span,
+.report-doc [data-sheet-head] > div:first-child > span { display: none !important; }
+#report-print [data-sheet-head] *,
+.report-doc [data-sheet-head] * { color: #475569; }
+#report-print [data-sheet-head] h2,
+.report-doc [data-sheet-head] h2 { color: #0f172a; font-size: 11px; font-weight: 800; letter-spacing: 0.1em; }
+/* Section bands inside a sheet (money flow by channel, money out…) read as
+   slim group-header rows — a light fill, small caps, a hairline under. */
 #report-print [data-report-sheet] > p.uppercase,
-.report-doc [data-report-sheet] > p.uppercase { border-left: 3px solid currentColor; }
+.report-doc [data-report-sheet] > p.uppercase {
+  margin-top: 14px !important;
+  padding: 4px 8px !important;
+  border: none !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+  background: #f1f5f9 !important;
+  color: #334155 !important;
+}
+/* Tables — a light header row under an ink rule, hairline row separators
+   (no column lines) and totals under a closing ink rule. Figures use
+   tabular digits so money columns line up. */
 #report-print .rp-body thead tr,
-.report-doc .rp-body thead tr { background: #12213a !important; }
+.report-doc .rp-body thead tr { background: #f1f5f9 !important; }
 #report-print .rp-body thead th,
 .report-doc .rp-body thead th {
-  color: #e9eef7 !important;
-  border-bottom-color: #12213a !important;
-  border-right-color: rgba(255,255,255,.10) !important;
+  color: #334155 !important;
+  border-bottom: 1.5px solid #0f172a !important;
 }
+#report-print .rp-body td,
+.report-doc .rp-body td { font-variant-numeric: tabular-nums; }
+#report-print .rp-body td,
+#report-print .rp-body th,
+.report-doc .rp-body td,
+.report-doc .rp-body th {
+  border-left: none !important;
+  border-right: none !important;
+  border-color: #e6ebf2 !important;
+  /* Tighter cells — a wide ledger's min-content still has to fit the page. */
+  padding-left: 6px !important;
+  padding-right: 6px !important;
+}
+#report-print .rp-body table,
+.report-doc .rp-body table { font-size: 10px !important; }
+#report-print .rp-body thead th,
+.report-doc .rp-body thead th { letter-spacing: 0.04em !important; }
 /* Tinted ledger rows (row-rose = balance owed, row-emerald = advance held)
    keep their own wash — the stripe skips them. */
 #report-print .rp-body tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald),
-.report-doc .rp-body tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) { background: #f5f8fc !important; }
+.report-doc .rp-body tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) { background: #f8fafc !important; }
 #report-print .rp-body tbody tr:nth-child(even):not(.row-rose):not(.row-emerald),
 .report-doc .rp-body tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) { background: #ffffff !important; }
 #report-print .rp-body tfoot tr,
-.report-doc .rp-body tfoot tr { background: #f7ecd6 !important; color: #0f172a; }
+.report-doc .rp-body tfoot tr { background: transparent !important; color: #0f172a; }
+#report-print .rp-body tfoot td,
+#report-print .rp-body tfoot th,
+.report-doc .rp-body tfoot td,
+.report-doc .rp-body tfoot th {
+  border-top: 2px solid #0f172a !important;
+  border-bottom: none !important;
+}
 /* Pinned columns lose their scroll tint in the flat document — header cells
-   join the navy band, totals the gold wash, body cells the row's stripe. */
+   take the header fill, body cells their row's stripe, totals the field. */
 #report-print .rp-body .sticky-col thead tr > :is(td, th):first-child:not([colspan]),
 #report-print .rp-body .sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
 #report-print .rp-body .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]),
 .report-doc .rp-body .sticky-col thead tr > :is(td, th):first-child:not([colspan]),
 .report-doc .rp-body .sticky-col-2 thead tr > :is(td, th):nth-child(2):not([colspan]),
-.report-doc .rp-body .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]) { background: #12213a !important; }
+.report-doc .rp-body .sticky-col-3 thead tr > :is(td, th):nth-child(3):not([colspan]) { background: #f1f5f9 !important; }
 #report-print .rp-body .sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
 #report-print .rp-body .sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
 #report-print .rp-body .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]),
 .report-doc .rp-body .sticky-col tfoot tr > :is(td, th):first-child:not([colspan]),
 .report-doc .rp-body .sticky-col-2 tfoot tr > :is(td, th):nth-child(2):not([colspan]),
-.report-doc .rp-body .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) { background: #f7ecd6 !important; }
+.report-doc .rp-body .sticky-col-3 tfoot tr > :is(td, th):nth-child(3):not([colspan]) { background: #ffffff !important; }
 #report-print .rp-body .sticky-col tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):first-child:not([colspan]),
 #report-print .rp-body .sticky-col-2 tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(2):not([colspan]),
 #report-print .rp-body .sticky-col-3 tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(3):not([colspan]),
 .report-doc .rp-body .sticky-col tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):first-child:not([colspan]),
 .report-doc .rp-body .sticky-col-2 tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(2):not([colspan]),
-.report-doc .rp-body .sticky-col-3 tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(3):not([colspan]) { background: #f5f8fc !important; }
-#report-print .rp-body td,
-#report-print .rp-body th,
-.report-doc .rp-body td,
-.report-doc .rp-body th { border-color: #e6ebf2 !important; }
+.report-doc .rp-body .sticky-col-3 tbody tr:nth-child(odd):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(3):not([colspan]) { background: #f8fafc !important; }
+#report-print .rp-body .sticky-col tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):first-child:not([colspan]),
+#report-print .rp-body .sticky-col-2 tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(2):not([colspan]),
+#report-print .rp-body .sticky-col-3 tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(3):not([colspan]),
+.report-doc .rp-body .sticky-col tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):first-child:not([colspan]),
+.report-doc .rp-body .sticky-col-2 tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(2):not([colspan]),
+.report-doc .rp-body .sticky-col-3 tbody tr:nth-child(even):not(.row-rose):not(.row-emerald) > :is(td, th):nth-child(3):not([colspan]) { background: #ffffff !important; }
 
 #report-print .rp-foot,
 .report-doc .rp-foot {
   display: flex; justify-content: space-between; gap: 16px;
-  margin-top: 22px; padding-top: 9px;
-  border-top: 1px solid #dbe2ec;
-  font-size: 8.5px; color: #8a97ab;
+  margin-top: 22px; padding-top: 8px;
+  border-top: 1px solid #e2e8f0;
+  font-size: 8.5px; color: #94a3b8;
 }
 #report-print .rp-foot > span:first-child::before,
 .report-doc .rp-foot > span:first-child::before {
-  content: "\25CF";
+  content: "\25A0";
   margin-right: 6px;
-  font-size: 7px;
-  color: #c8913a;
-  vertical-align: 1px;
+  font-size: 6px;
+  color: #0f172a;
+  vertical-align: 1.5px;
 }
 
 @media print {
@@ -433,17 +470,15 @@ input:-webkit-autofill:focus {
 
   /* ---- Guest lists (guestListDoc.ts) ----
      A plain numbered table — the simple client list the boards print —
-     wearing the same navy header and stripe as the report documents. */
+     wearing the same header row and hairline rules as the report tables. */
   #report-print .gl-table { border-collapse: collapse; font-size: 9.5px; }
-  #report-print .gl-table thead tr { background: #12213a; }
+  #report-print .gl-table thead tr { background: #f1f5f9; }
   #report-print .gl-table th {
     padding: 6px 8px; text-align: left;
     font-size: 7.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
-    color: #e9eef7; border-bottom: none;
-    border-right: 1px solid rgba(255,255,255,.10);
+    color: #334155; border-bottom: 1.5px solid #0f172a;
   }
-  #report-print .gl-table th:last-child { border-right: none; }
-  #report-print .gl-table tbody tr:nth-child(odd) { background: #f5f8fc; }
+  #report-print .gl-table tbody tr:nth-child(odd) { background: #f8fafc; }
   #report-print .gl-table td { padding: 5px 8px; border-bottom: 1px solid #e6ebf2; vertical-align: top; }
   #report-print .gl-num { width: 24px; color: #94a3b8; font-variant-numeric: tabular-nums; }
   #report-print .gl-name { font-weight: 600; }
