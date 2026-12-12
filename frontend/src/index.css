@@ -49,15 +49,15 @@
 
 @layer components {
   .glass {
-    @apply border border-slate-900/10 bg-white/75 shadow-xl shadow-slate-900/10 backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-2xl dark:shadow-black/40;
+    @apply border border-slate-900/15 bg-white/85 shadow-xl shadow-slate-900/10 backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-2xl dark:shadow-black/40;
   }
   .text-gradient-gold {
-    @apply bg-gradient-to-r from-gold-500 via-gold-400 to-gold-500 bg-clip-text text-transparent dark:from-gold-200 dark:via-gold-300 dark:to-gold-500;
+    @apply bg-gradient-to-r from-[#92600e] via-gold-500 to-[#92600e] bg-clip-text text-transparent dark:from-gold-200 dark:via-gold-300 dark:to-gold-500;
   }
   .grid-pattern {
     background-image:
-      linear-gradient(to right, rgb(15 23 42 / 0.06) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(15 23 42 / 0.06) 1px, transparent 1px);
+      linear-gradient(to right, rgb(15 23 42 / 0.08) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(15 23 42 / 0.08) 1px, transparent 1px);
     background-size: 44px 44px;
   }
   .dark .grid-pattern {

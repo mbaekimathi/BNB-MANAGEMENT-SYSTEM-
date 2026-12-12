@@ -41,11 +41,11 @@ function WrongRole({ user, onLogout }: { user: Employee; onLogout: () => Promise
   return (
     <div className="grid min-h-dvh place-items-center bg-[#efeae2] p-4 dark:bg-[#0b141a]">
       <div className="w-full max-w-sm rounded-2xl bg-white p-8 text-center shadow-xl dark:bg-[#111b21]">
-        <span className="mx-auto grid size-14 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">
+        <span className="mx-auto grid size-14 place-items-center rounded-full bg-[#00a884]/15 text-[#008069] dark:text-[#00a884]">
           <MessageCircle className="size-7" />
         </span>
         <h1 className="mt-4 text-lg font-semibold text-[#111b21] dark:text-[#e9edef]">Haven Chat is for the front desk</h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#667781] dark:text-[#8696a0]">
+        <p className="mt-2 text-sm leading-relaxed text-[#54656f] dark:text-[#8696a0]">
           Only branch receptionists use the chat desk — you're signed in as {user.role_label}. Continue in the main
           portal instead.
         </p>
@@ -59,7 +59,7 @@ function WrongRole({ user, onLogout }: { user: Employee; onLogout: () => Promise
           <button
             type="button"
             onClick={() => void onLogout()}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#667781] transition hover:bg-black/5 dark:text-[#8696a0] dark:hover:bg-white/10"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-medium text-[#54656f] transition hover:bg-black/5 dark:text-[#8696a0] dark:hover:bg-white/10"
           >
             <LogOut className="size-4" /> Sign out
           </button>

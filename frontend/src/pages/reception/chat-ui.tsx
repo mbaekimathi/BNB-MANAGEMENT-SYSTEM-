@@ -10,15 +10,14 @@ export const wa = {
   chatBg: 'bg-[#efeae2] dark:bg-[#0b141a]',
   accent: '#00a884',
   accentDark: '#008069',
-  divider: 'border-[#d1d7db] dark:border-[#222d34]',
+  divider: 'border-[#c2ccd2] dark:border-[#222d34]',
   text: 'text-[#111b21] dark:text-[#e9edef]',
-  muted: 'text-[#667781] dark:text-[#8696a0]',
+  muted: 'text-[#54656f] dark:text-[#8696a0]',
   bubbleIn: 'bg-white dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef]',
   bubbleOut: 'bg-[#d9fdd3] dark:bg-[#005c4b] text-[#111b21] dark:text-[#e9edef]',
-  chipIn: 'bg-[#f0f2f5] text-[#54656f] dark:bg-[#233138] dark:text-[#8696a0]',
+  chipIn: 'bg-[#e9edef] text-[#3b4a54] dark:bg-[#233138] dark:text-[#8696a0]',
   hoverRow: 'hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]',
   input: 'bg-white dark:bg-[#2a3942]',
-  tickRead: '#53bdeb',
 }
 
 /** Stable avatar background picked from the name — like WhatsApp's letter avatars. */
@@ -58,7 +57,7 @@ export function ChatRow({ name, photo, preview, time, badge, active, muted, onCl
       <span className={`min-w-0 flex-1 border-t py-2.5 ${wa.divider} ${active ? 'border-transparent' : ''}`}>
         <span className="flex items-baseline justify-between gap-2">
           <span className={`truncate text-[15px] ${wa.text} ${muted ? 'italic' : ''}`}>{name}</span>
-          <span className={`shrink-0 text-[11px] ${badge ? 'font-semibold text-[#00a884]' : wa.muted}`}>{time}</span>
+          <span className={`shrink-0 text-[11px] ${badge ? 'font-semibold text-[#008069] dark:text-[#00a884]' : wa.muted}`}>{time}</span>
         </span>
         <span className="mt-0.5 flex items-center justify-between gap-2">
           <span className={`truncate text-[13px] ${wa.muted}`}>{preview}</span>
@@ -97,9 +96,15 @@ export function ChatThemeToggle() {
   )
 }
 
-/** The WhatsApp double-tick — grey when sent, blue once "read" (saved). */
+/** The WhatsApp double-tick — grey when sent, blue once "read" (saved). The
+ *  light-mode blues/greys sit a step darker than WhatsApp's so they stay
+ *  legible on the pale green outgoing bubble. */
 export function Ticks({ read = true }: { read?: boolean }) {
-  return <CheckCheck className="size-[15px]" style={{ color: read ? wa.tickRead : '#8696a0' }} />
+  return (
+    <CheckCheck
+      className={`size-[15px] ${read ? 'text-[#3390b8] dark:text-[#53bdeb]' : 'text-[#54656f] dark:text-[#8696a0]'}`}
+    />
+  )
 }
 
 /** A message bubble. `side` in = left/white, out = right/green; `sys` = centred chip. */
@@ -133,7 +138,7 @@ export function Bubble({ side, ts, read, children, wide }: { side: 'in' | 'out';
 export function SysChip({ children }: { children: ReactNode }) {
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex justify-center px-4 pt-3">
-      <span className="rounded-lg bg-[#fdf3c6] px-3 py-1.5 text-center text-[12px] text-[#54656f] shadow-sm dark:bg-[#182229] dark:text-[#8696a0]">
+      <span className="rounded-lg bg-[#fdf3c6] px-3 py-1.5 text-center text-[12px] font-medium text-[#3b4a54] shadow-sm dark:bg-[#182229] dark:font-normal dark:text-[#8696a0]">
         {children}
       </span>
     </motion.div>
@@ -156,7 +161,7 @@ export function ChipBar({ chips, onPick, disabled }: {
             type="button"
             disabled={disabled}
             onClick={() => onPick(c.act)}
-            className="rounded-full border border-[#00a884]/50 bg-white/60 px-3.5 py-1.5 text-[13px] font-medium text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white disabled:cursor-default disabled:opacity-45 dark:bg-transparent dark:hover:bg-[#00a884]"
+            className="rounded-full border border-[#008069]/60 bg-white px-3.5 py-1.5 text-[13px] font-medium text-[#008069] shadow-sm transition hover:bg-[#008069] hover:text-white disabled:cursor-default disabled:opacity-45 dark:border-[#00a884]/50 dark:bg-transparent dark:text-[#00a884] dark:hover:bg-[#00a884]"
           >
             {c.label}
           </button>
@@ -174,7 +179,7 @@ export function TypingBubble() {
         {[0, 1, 2].map((i) => (
           <motion.span
             key={i}
-            className="size-2 rounded-full bg-[#8696a0]"
+            className="size-2 rounded-full bg-[#667781] dark:bg-[#8696a0]"
             animate={{ opacity: [0.3, 1, 0.3], y: [0, -3, 0] }}
             transition={{ duration: 1, repeat: Infinity, delay: i * 0.18 }}
           />
@@ -225,7 +230,7 @@ export function Composer({ value, onChange, onSend, placeholder = 'Type a messag
             }
           }}
           placeholder={placeholder}
-          className={`min-w-0 flex-1 bg-transparent py-2 text-[15px] outline-none placeholder:text-[#8696a0] ${wa.text} disabled:opacity-60`}
+          className={`min-w-0 flex-1 bg-transparent py-2 text-[15px] outline-none placeholder:text-[#667781] dark:placeholder:text-[#8696a0] ${wa.text} disabled:opacity-60`}
         />
         <button type="button" tabIndex={-1} aria-label="Attach" className={`grid size-9 shrink-0 place-items-center rounded-full ${wa.muted}`}>
           <Paperclip className="size-5 -rotate-45" />

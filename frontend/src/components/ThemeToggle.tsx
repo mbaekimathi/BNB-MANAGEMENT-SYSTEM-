@@ -12,7 +12,7 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
       title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
       aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
       className={`grid size-10 shrink-0 place-items-center rounded-xl transition ${
-        className || 'text-slate-500 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
+        className || 'text-slate-600 hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white'
       }`}
     >
       <AnimatePresence mode="wait" initial={false}>

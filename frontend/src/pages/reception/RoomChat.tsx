@@ -373,7 +373,7 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
       b.status === 'occupied' ? 'text-sky-600 bg-sky-500/10' :
       b.status === 'reserved' || b.status === 'credit' ? 'text-amber-600 bg-amber-500/10' :
       b.status === 'cancelled' ? 'text-rose-500 bg-rose-500/10' :
-      'text-[#667781] bg-black/5 dark:text-[#8696a0] dark:bg-white/10'
+      'text-[#54656f] bg-black/5 dark:text-[#8696a0] dark:bg-white/10'
     return (
       <div className="min-w-[min(15.625rem,100%)]">
         <div className="flex items-center justify-between gap-3">
@@ -386,12 +386,12 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
           <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
           <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>
           {checkoutRelease(b, Date.now()) > 0 && <span className={wa.muted}>Held {formatMoney(checkoutRelease(b, Date.now()))}</span>}
-          <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>{formatMoney(b.balance)}</span>
+          <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#008069] dark:text-[#00a884]'}`}>{formatMoney(b.balance)}</span>
         </div>
         {(b.status === 'reserved' || b.status === 'occupied') && (
           <div className="mt-2 flex flex-wrap gap-1.5">
             {b.status === 'reserved' && room.status === 'active' && (
-              <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `checkin:${b.id}`)} className="rounded-full border border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
+              <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `checkin:${b.id}`)} className="rounded-full border border-[#008069]/60 dark:border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#008069] dark:text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
                 Check in
               </button>
             )}
@@ -402,7 +402,7 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
             )}
             {b.status === 'occupied' && (
               <>
-                <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `pay:${b.id}`)} className="rounded-full border border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
+                <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `pay:${b.id}`)} className="rounded-full border border-[#008069]/60 dark:border-[#00a884]/50 px-3 py-1 text-[12px] font-medium text-[#008069] dark:text-[#00a884] transition hover:bg-[#00a884] hover:text-white disabled:opacity-50">
                   Record payment
                 </button>
                 <button type="button" disabled={busy} onClick={() => onChip({ id: idRef.current, side: 'in', ts: 0 } as Msg, `checkout:${b.id}`)} className="rounded-full border border-sky-500/50 px-3 py-1 text-[12px] font-medium text-sky-600 transition hover:bg-sky-500 hover:text-white disabled:opacity-50 dark:text-sky-300">
@@ -427,7 +427,7 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
         {room.photo ? (
           <img src={room.photo} alt={room.name} className="size-10 shrink-0 rounded-full object-cover" />
         ) : (
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#008069] dark:text-[#00a884]">
             <BedDouble className="size-5" />
           </span>
         )}
@@ -470,7 +470,7 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
               <button
                 type="button"
                 onClick={() => setOlder((o) => !o)}
-                className="rounded-full border border-[#00a884]/50 bg-white/60 px-3.5 py-1.5 text-[12.5px] font-medium text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white dark:bg-transparent dark:hover:bg-[#00a884]"
+                className="rounded-full border border-[#008069]/60 dark:border-[#00a884]/50 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#008069] dark:text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white dark:bg-transparent dark:hover:bg-[#00a884]"
               >
                 {older ? 'Hide earlier bookings' : `+${earlier.length} earlier booking${earlier.length === 1 ? '' : 's'}`}
               </button>

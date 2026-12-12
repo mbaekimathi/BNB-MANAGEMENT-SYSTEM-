@@ -954,13 +954,13 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
                 disabled={!!off || saving || !live}
                 onClick={() => onChip({ id: mid, side: 'in', ts: 0 } as Msg, `room:${r.id}`)}
                 className={`flex items-center gap-3 rounded-xl border p-2 text-left transition ${wa.divider} ${
-                  off ? 'opacity-45' : 'hover:border-[#00a884] hover:bg-[#00a884]/5'
+                  off ? 'opacity-45' : 'hover:border-[#008069] dark:hover:border-[#00a884] hover:bg-[#00a884]/5'
                 }`}
               >
                 {r.photo ? (
                   <img src={r.photo} alt={r.name} className="size-14 shrink-0 rounded-lg object-cover" />
                 ) : (
-                  <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-[#00a884]/10 text-[#00a884]">
+                  <span className="grid size-14 shrink-0 place-items-center rounded-lg bg-[#00a884]/10 text-[#008069] dark:text-[#00a884]">
                     <BedDouble className="size-6" />
                   </span>
                 )}
@@ -969,11 +969,11 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
                   <span className={`block truncate text-xs ${wa.muted}`}>
                     {r.type_label} · sleeps {r.capacity}
                   </span>
-                  <span className={`block text-xs font-medium ${blocked ? 'text-rose-500' : off ? 'text-amber-600' : 'text-[#00a884]'}`}>
+                  <span className={`block text-xs font-medium ${blocked ? 'text-rose-500' : off ? 'text-amber-600' : 'text-[#008069] dark:text-[#00a884]'}`}>
                     {blocked ?? (r.status !== 'active' ? r.status_label : `${formatMoney(rate)}${dayRest ? ' flat' : '/night'}`)}
                   </span>
                 </span>
-                {!off && <DoorOpen className="size-4 shrink-0 text-[#00a884]" />}
+                {!off && <DoorOpen className="size-4 shrink-0 text-[#008069] dark:text-[#00a884]" />}
               </button>
             )
           })}
@@ -982,7 +982,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
           <button
             type="button"
             onClick={() => setRoomsAll((m) => ({ ...m, [mid]: !all }))}
-            className="w-full py-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+            className="w-full py-1 text-center text-[12px] font-medium text-[#008069] dark:text-[#00a884] transition hover:underline"
           >
             {all ? 'Show less' : `+${list.length - 12} more rooms`}
           </button>
@@ -1039,7 +1039,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') commit()
                   }}
-                  className={`w-24 shrink-0 rounded-md border bg-transparent px-1.5 py-0.5 text-right text-[13px] tabular-nums outline-none focus:border-[#00a884] ${wa.divider} ${wa.text}`}
+                  className={`w-24 shrink-0 rounded-md border bg-transparent px-1.5 py-0.5 text-right text-[13px] tabular-nums outline-none focus:border-[#008069] dark:focus:border-[#00a884] ${wa.divider} ${wa.text}`}
                 />
               ) : live && !profile?.listed_prices_only ? (
                 <button
@@ -1074,7 +1074,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
         })}
         <div className={`mt-1 flex justify-between border-t pt-1.5 ${wa.divider}`}>
           <span className={`text-[13px] font-bold ${wa.text}`}>Total</span>
-          <span className="text-[13px] font-bold tabular-nums text-[#00a884]">{formatMoney(billFor(d))}</span>
+          <span className="text-[13px] font-bold tabular-nums text-[#008069] dark:text-[#00a884]">{formatMoney(billFor(d))}</span>
         </div>
         {live && <p className={`mt-1 text-[10.5px] ${wa.muted}`}>Tap a price to agree a different rate — clear it to go back to the listed price.</p>}
       </div>
@@ -1125,7 +1125,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
                 disabled={!live}
                 onClick={() => onChip({ id: mid, side: 'in', ts: 0 } as Msg, `pkgtoggle:${p.id}`)}
                 className={`rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition disabled:opacity-60 ${
-                  on ? 'border-[#00a884] bg-[#00a884] text-white' : `border-[#00a884]/50 text-[#00a884] ${wa.text}`
+                  on ? 'border-[#00a884] bg-[#00a884] text-white' : `border-[#00a884]/50 text-[#008069] dark:text-[#00a884] ${wa.text}`
                 }`}
               >
                 {p.name} · {formatMoney(p.amount)}
@@ -1150,7 +1150,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
     <input
       type="datetime-local"
       disabled={step !== 'startdate'}
-      className={`mt-1 w-full rounded-md border px-2.5 py-1.5 text-sm outline-none focus:border-[#00a884] disabled:opacity-60 ${wa.divider} ${wa.text} bg-transparent dark:[color-scheme:dark]`}
+      className={`mt-1 w-full rounded-md border px-2.5 py-1.5 text-sm outline-none focus:border-[#008069] dark:focus:border-[#00a884] disabled:opacity-60 ${wa.divider} ${wa.text} bg-transparent dark:[color-scheme:dark]`}
       min={localDT(new Date())}
       onChange={(e) => {
         const d = e.target.value ? new Date(e.target.value) : null
@@ -1170,19 +1170,19 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
       <div className={`mt-1 min-w-[min(15.625rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>
         <div className="flex items-center justify-between">
           <span className={`text-[13px] font-bold ${wa.text}`}>{b.kind_label} #{b.id}</span>
-          <span className="rounded-full bg-[#00a884]/15 px-2 py-0.5 text-[11px] font-semibold text-[#00a884]">{b.status_label}</span>
+          <span className="rounded-full bg-[#00a884]/15 px-2 py-0.5 text-[11px] font-semibold text-[#008069] dark:text-[#00a884]">{b.status_label}</span>
         </div>
         <p className={`mt-1 text-[13px] ${wa.text}`}>{b.guest_name} · {b.guest_phone || 'no phone'}</p>
         <p className={`text-[12px] ${wa.muted}`}>{b.room_name ?? 'Room pending allocation'} · {fmtDT(new Date(b.start))} → {fmtDT(new Date(b.end))}</p>
         <div className={`mt-1.5 flex justify-between border-t pt-1.5 text-[13px] ${wa.divider}`}>
           <span className={wa.muted}>Bill {formatMoney(b.bill)}</span>
           <span className={wa.muted}>Paid {formatMoney(b.paid)}</span>
-          <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>
+          <span className={`font-semibold ${Number(b.balance) > 0 ? 'text-amber-600' : 'text-[#008069] dark:text-[#00a884]'}`}>
             Bal {formatMoney(b.balance)}
           </span>
         </div>
         <div className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${wa.muted}`}>
-          Saved <CheckCheck className="size-3.5" style={{ color: wa.tickRead }} />
+          Saved <CheckCheck className="size-3.5 text-[#3390b8] dark:text-[#53bdeb]" />
         </div>
       </div>
     )

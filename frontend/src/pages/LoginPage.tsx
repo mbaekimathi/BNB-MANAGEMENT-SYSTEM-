@@ -67,7 +67,7 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
   return (
     <AuthLayout>
       <motion.div initial="hidden" animate="show">
-        <motion.p custom={0} variants={item} className="text-sm font-medium text-gold-500 dark:text-gold-300">
+        <motion.p custom={0} variants={item} className="text-sm font-medium text-[#92600e] dark:text-gold-300">
           {greetingFor(now)}
         </motion.p>
         <motion.h2 custom={1} variants={item} className="mt-2 font-display text-3xl font-medium tracking-tight text-slate-900 sm:text-4xl dark:text-white">
@@ -87,7 +87,7 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
           <motion.div
             custom={4}
             variants={item}
-            className="flex rounded-2xl border border-slate-200 bg-slate-900/[0.03] p-1 dark:border-white/10 dark:bg-white/[0.04]"
+            className="flex rounded-2xl border border-slate-300 bg-slate-900/[0.03] p-1 dark:border-white/10 dark:bg-white/[0.04]"
             role="tablist"
             aria-label="Sign-in type"
           >
@@ -106,7 +106,7 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
                 className={`h-9 flex-1 rounded-xl text-sm font-medium transition ${
                   reception === desk
                     ? 'bg-white text-slate-900 shadow-sm dark:bg-white/10 dark:text-white'
-                    : 'text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200'
+                    : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 {label}
@@ -144,7 +144,7 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
               />
               Keep me signed in
             </label>
-            <span className="text-slate-500 dark:text-slate-400" title="Ask your manager or an administrator to reset your password.">
+            <span className="text-slate-600 dark:text-slate-400" title="Ask your manager or an administrator to reset your password.">
               Forgot password?
             </span>
           </motion.div>
@@ -157,13 +157,13 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
         {/* Sign-ups happen in the portal — Haven Chat has no routes to the form. */}
         {app === 'portal' && (
           <>
-            <motion.div custom={9} variants={item} className="mt-8 flex items-center gap-4 text-xs uppercase tracking-[0.2em] text-slate-400 dark:text-slate-500">
-              <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" /> New to the team? <span className="h-px flex-1 bg-slate-300/70 dark:bg-white/10" />
+            <motion.div custom={9} variants={item} className="mt-8 flex items-center gap-4 text-xs uppercase tracking-[0.2em] text-slate-500 dark:text-slate-500">
+              <span className="h-px flex-1 bg-slate-400/70 dark:bg-white/10" /> New to the team? <span className="h-px flex-1 bg-slate-400/70 dark:bg-white/10" />
             </motion.div>
             <motion.div custom={10} variants={item} className="mt-5">
               <Link
                 to="/signup"
-                className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm font-medium text-slate-900 transition hover:border-gold-500/50 hover:bg-gold-400/10 dark:border-white/10 dark:bg-white/[0.03] dark:text-white dark:hover:border-gold-300/40 dark:hover:bg-white/[0.06]"
+                className="flex h-12 w-full items-center justify-center rounded-2xl border border-slate-300 bg-white text-sm font-medium text-slate-900 transition hover:border-gold-500/50 hover:bg-gold-400/10 dark:border-white/10 dark:bg-white/[0.03] dark:text-white dark:hover:border-gold-300/40 dark:hover:bg-white/[0.06]"
               >
                 Create an employee account
               </Link>

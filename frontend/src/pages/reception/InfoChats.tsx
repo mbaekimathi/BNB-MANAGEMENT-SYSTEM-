@@ -57,7 +57,7 @@ function Shell({ name, sub, icon, onBack, children }: {
             <ArrowLeft className="size-5" />
           </button>
         )}
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">{icon}</span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#008069] dark:text-[#00a884]">{icon}</span>
         <div className="min-w-0 flex-1">
           <p className={`truncate text-[15px] font-medium ${wa.text}`}>{name}</p>
           <p className={`truncate text-[12.5px] ${wa.muted}`}>{sub}</p>
@@ -253,7 +253,7 @@ export function AssistantChat({ me, rooms, bookings, onBack, onVacant, onCheckou
             key={c.act}
             type="button"
             onClick={() => run(c.act, c.label)}
-            className="shrink-0 rounded-full border border-[#00a884]/50 bg-white/60 px-3.5 py-1.5 text-[12.5px] font-medium text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white dark:bg-transparent dark:hover:bg-[#00a884]"
+            className="shrink-0 rounded-full border border-[#008069]/60 dark:border-[#00a884]/50 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-[#008069] dark:text-[#00a884] shadow-sm transition hover:bg-[#00a884] hover:text-white dark:bg-transparent dark:hover:bg-[#00a884]"
           >
             {c.label}
           </button>
@@ -281,28 +281,28 @@ function RoomCards({ list, onBook, page = 15 }: { list: Room[]; onBook: (r: Room
           key={r.id}
           type="button"
           onClick={() => onBook(r)}
-          className={`flex items-center gap-3 rounded-xl border p-2 text-left transition ${wa.divider} hover:border-[#00a884] hover:bg-[#00a884]/5`}
+          className={`flex items-center gap-3 rounded-xl border p-2 text-left transition ${wa.divider} hover:border-[#008069] dark:hover:border-[#00a884] hover:bg-[#00a884]/5`}
         >
           {r.photo ? (
             <img src={r.photo} alt={r.name} className="size-12 shrink-0 rounded-lg object-cover" />
           ) : (
-            <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-[#00a884]/10 text-[#00a884]">
+            <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-[#00a884]/10 text-[#008069] dark:text-[#00a884]">
               <BedDouble className="size-5" />
             </span>
           )}
           <span className="min-w-0 flex-1">
             <span className={`block truncate text-sm font-semibold ${wa.text}`}>{r.name}</span>
             <span className={`block truncate text-xs ${wa.muted}`}>{r.type_label} · sleeps {r.capacity}</span>
-            {r.listed_only ? <span className="block text-xs font-medium text-[#00a884]">{formatMoney(r.price)}/night</span> : null}
+            {r.listed_only ? <span className="block text-xs font-medium text-[#008069] dark:text-[#00a884]">{formatMoney(r.price)}/night</span> : null}
           </span>
-          <DoorOpen className="size-4 shrink-0 text-[#00a884]" />
+          <DoorOpen className="size-4 shrink-0 text-[#008069] dark:text-[#00a884]" />
         </button>
       ))}
       {list.length > page && (
         <button
           type="button"
           onClick={() => setAll((a) => !a)}
-          className="py-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+          className="py-1 text-center text-[12px] font-medium text-[#008069] dark:text-[#00a884] transition hover:underline"
         >
           {all ? 'Show less' : `+${list.length - page} more rooms`}
         </button>
@@ -414,7 +414,7 @@ function DepList({ list, now, page = 15 }: { list: Booking[]; now: number; page?
                 {b.room_name} · {overdue ? 'overdue —' : 'out'} {fmtTime(b.end)}
               </span>
             </span>
-            <span className={`shrink-0 text-[12.5px] font-semibold ${bal > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>
+            <span className={`shrink-0 text-[12.5px] font-semibold ${bal > 0 ? 'text-amber-600' : 'text-[#008069] dark:text-[#00a884]'}`}>
               {formatMoney(b.balance)}
             </span>
           </div>
@@ -424,7 +424,7 @@ function DepList({ list, now, page = 15 }: { list: Booking[]; now: number; page?
         <button
           type="button"
           onClick={() => setAll((a) => !a)}
-          className="w-full pt-1 text-center text-[12px] font-medium text-[#00a884] transition hover:underline"
+          className="w-full pt-1 text-center text-[12px] font-medium text-[#008069] dark:text-[#00a884] transition hover:underline"
         >
           {all ? 'Show less' : `+${list.length - page} more`}
         </button>
@@ -542,7 +542,7 @@ export function InHousePane({ bookings, me, onBack }: {
             <ArrowLeft className="size-5" />
           </button>
         )}
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884]/15 text-[#008069] dark:text-[#00a884]">
           <Users className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
@@ -561,7 +561,7 @@ export function InHousePane({ bookings, me, onBack }: {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search a client or room"
-            className={`min-w-0 flex-1 bg-transparent py-1 text-[14px] outline-none placeholder:text-[#8696a0] ${wa.text}`}
+            className={`min-w-0 flex-1 bg-transparent py-1 text-[14px] outline-none placeholder:text-[#667781] dark:placeholder:text-[#8696a0] ${wa.text}`}
           />
         </div>
       </div>
@@ -591,7 +591,7 @@ export function InHousePane({ bookings, me, onBack }: {
                     <span className={`truncate text-[13px] ${wa.muted}`}>
                       {b.room_name} · {b.guests} guest{b.guests === 1 ? '' : 's'} · {b.kind_label}
                     </span>
-                    <span className={`shrink-0 text-[12.5px] font-semibold ${bal > 0 ? 'text-amber-600' : 'text-[#00a884]'}`}>
+                    <span className={`shrink-0 text-[12.5px] font-semibold ${bal > 0 ? 'text-amber-600' : 'text-[#008069] dark:text-[#00a884]'}`}>
                       {bal > 0 ? `bal ${formatMoney(b.balance)}` : 'settled'}
                     </span>
                   </span>

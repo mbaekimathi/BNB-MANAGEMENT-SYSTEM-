@@ -140,8 +140,8 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
 
   const preview = (r: { room: Room; live?: Booking; state: string }) => {
     if (r.live?.status === 'occupied')
-      return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#53bdeb]" />{r.live.guest_name} · out {fmtD(r.live.end)}</span>
-    if (r.live?.status === 'reserved') return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#53bdeb]" />{r.live.guest_name} · {fmtD(r.live.start)}</span>
+      return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#3390b8] dark:text-[#53bdeb]" />{r.live.guest_name} · out {fmtD(r.live.end)}</span>
+    if (r.live?.status === 'reserved') return <span className="inline-flex items-center gap-1"><CheckCheck className="size-3.5 shrink-0 text-[#3390b8] dark:text-[#53bdeb]" />{r.live.guest_name} · {fmtD(r.live.start)}</span>
     if (r.state === 'suspended') return `${r.room.status_label}${r.room.status_reason ? ` — ${r.room.status_reason}` : ''}`
     return r.room.listed_only ? `${r.room.type_label} · ${r.room.price}/night` : r.room.type_label
   }
@@ -262,7 +262,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search rooms or guests"
-              className={`min-w-0 flex-1 bg-transparent py-1 text-[14px] outline-none placeholder:text-[#8696a0] ${wa.text}`}
+              className={`min-w-0 flex-1 bg-transparent py-1 text-[14px] outline-none placeholder:text-[#667781] dark:placeholder:text-[#8696a0] ${wa.text}`}
             />
           </div>
         </div>
@@ -292,7 +292,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
             onClick={() => setPane({ kind: 'assistant' })}
             right={
               <span className="grid size-5 place-items-center rounded-full bg-[#00a884]/15">
-                <MessageCircle className="size-3 text-[#00a884]" />
+                <MessageCircle className="size-3 text-[#008069] dark:text-[#00a884]" />
               </span>
             }
           />
@@ -316,7 +316,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
             onClick={register}
             right={
               <span className="grid size-5 place-items-center rounded-full bg-[#00a884]/15">
-                <BedDouble className="size-3 text-[#00a884]" />
+                <BedDouble className="size-3 text-[#008069] dark:text-[#00a884]" />
               </span>
             }
           />
@@ -391,7 +391,7 @@ function WelcomePane() {
     <div className={`relative grid h-full place-items-center overflow-hidden ${wa.chatBg}`}>
       <Wallpaper />
       <div className="relative flex max-w-sm flex-col items-center gap-3 px-6 text-center">
-        <span className="grid size-16 place-items-center rounded-full bg-[#00a884]/15 text-[#00a884]">
+        <span className="grid size-16 place-items-center rounded-full bg-[#00a884]/15 text-[#008069] dark:text-[#00a884]">
           <MessageCircle className="size-8" />
         </span>
         <p className={`text-xl font-semibold ${wa.text}`}>The front-desk chat</p>
