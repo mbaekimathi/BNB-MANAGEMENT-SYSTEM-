@@ -1,5 +1,5 @@
 import { api, share, type Role } from './api'
-import { useApi } from './hr'
+import { useApi, type EmployeeBrief } from './hr'
 
 export type BranchStatus = 'active' | 'suspended'
 
@@ -81,7 +81,6 @@ export interface BranchProfile {
   shift_clock_in: string | null
   shift_clock_out: string | null
   shift_roles: Role[]
-  reports_by_session: boolean
   // Billing — on, agreed desk rates are ignored and every night bills the room's card price
   listed_prices_only: boolean
   // Appearance — workspace theme name per staff role
@@ -210,6 +209,10 @@ export interface BookingGuest {
   notes: string
   room: number | null
   room_name: string | null
+  /** The own room's card prices — the fallback its span bills at when it has
+   *  no agreed `rate`. */
+  room_price: string | null
+  room_day_rest_price: string | null
   start: string | null
   end: string | null
   /** This guest's agreed room rate — null bills the room's listed price. */
@@ -335,6 +338,11 @@ export interface BookingPayment {
   /** Why the payment was nulled — kept on the row and the audit correction. */
   void_reason: string
   voided_by_name: string | null
+  /** The staff member whose code approved taking the money — the till's
+   *  operator on a personal account's rows; the named member on a shared
+   *  front-desk account's. */
+  created_by: number | null
+  created_by_name: string | null
   created_at: string
 }
 
@@ -349,7 +357,7 @@ export interface BookingPaymentRegister {
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
   /** The till session this payment files into — picked when backdating so the
-   *  money lands in the till of the receptionist who held it. */
+   *  money lands in the day session it belongs to. */
   till?: number
 }
 
@@ -385,6 +393,8 @@ export interface Referral {
   room_name: string | null
   booking_status: BookingStatus
   booking_status_label: string
+  /** The member who registered the referred booking — the staff filter's key. */
+  booked_by: number | null
   referrer_name: string
   referrer_phone: string
   /** A free-text desk note recorded on the referral — optional. */
@@ -397,23 +407,24 @@ export interface Referral {
   maturity: ReferralMaturity
   maturity_label: string
   paid: string
-  /** The booking's bill — rooms plus extra packages. */
+  /** The booking's room bill — the stay's rooms, without package sales. */
   billed: string
   /** The voucher's full value — the agreed amount when one's set, else the
    *  room's commission × the stay's billed days. */
   commission: string
-  /** Commission earned — all or nothing: the whole voucher once the client
-   *  has settled the room bill in full, zero while any of it is unpaid. */
+  /** Commission earned — the voucher's share of every billed day the client
+   *  has paid in full, advance-paid days included. */
   matured: string
   /** Commission already paid out to the referrer (commission expense payouts). */
   paid_out: string
   /** The stay's billed days — what `commission` prices on. */
   days_total: number
-  /** Billed days once the voucher has matured — 0 while it hasn't. */
+  /** Billed days whose rate the client has covered in full — the days earning. */
   days_matured: string
   /** The agreed voucher amount — null prices it automatically off the room. */
   commission_override: string | null
   redeemed_at: string | null
+  redeemed_by: number | null
   redeemed_by_name: string | null
   created_at: string
 }
@@ -488,6 +499,7 @@ export interface Booking {
   referral: Referral | null
   /** Credit vouchers this booking issued through room changes — never expire. */
   vouchers: Voucher[]
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -508,7 +520,8 @@ export function earnedAt(
   listed: (room: number | null | undefined, dayRest?: boolean) => number | undefined = () => undefined,
 ) {
   if (b.status === 'cancelled') return 0
-  const ref = Math.min(+t, Date.now())
+  // The bill never moves after the stay actually closed.
+  const ref = Math.min(+t, Date.now(), b.actual_end ? +new Date(b.actual_end) : Infinity)
   const dayRest = b.kind === 'day_rest'
   const live = b.status === 'occupied'
   const span = (start: string, end: string, rate: number, floor: boolean) => {
@@ -519,16 +532,20 @@ export function earnedAt(
     const elapsed = Math.max(live && floor ? 1 : 0, Math.ceil((ref - s) / DAY_MS))
     return Math.min(elapsed, booked) * rate
   }
+  /** `_rate_or_listed` — the agreed rate stands unless blank or the branch
+   *  bills listed prices only; otherwise the room's card, `flat` being the
+   *  serialized card when no `listed` lookup is supplied. */
+  const rateOf = (ownRate: string | null, roomId: number | null | undefined, flat?: number) =>
+    (ownRate != null && !b.listed_only ? Number(ownRate) : (listed(roomId, dayRest) ?? flat ?? 0))
   let earned = 0
   if (b.status !== 'reserved') {
     if (b.room != null) {
-      const rate = b.rate != null ? Number(b.rate) : (listed(b.room, dayRest) ?? Number(b.nightly))
-      earned += span(b.start, b.end, rate, true)
+      earned += span(b.start, b.end, rateOf(b.rate, b.room, Number(b.nightly)), true)
     }
     for (const c of b.companions ?? []) {
       if (c.room == null) continue
-      const rate = c.rate != null ? Number(c.rate) : (listed(c.room, dayRest) ?? Number(b.nightly))
-      earned += span(c.start ?? b.start, c.end ?? b.end, rate, false)
+      const card = Number(dayRest ? (c.room_day_rest_price ?? c.room_price) : c.room_price)
+      earned += span(c.start ?? b.start, c.end ?? b.end, rateOf(c.rate, c.room, card || Number(b.nightly)), false)
     }
   }
   earned += (b.packages ?? []).filter((p) => +new Date(p.created_at) <= ref).reduce((s, p) => s + Number(p.amount), 0)
@@ -538,11 +555,25 @@ export function earnedAt(
 
 /** The advance a checkout releases — settled money past the bill as it
  *  stands once the stay closes now: the booked bill, repriced to the nights
- *  slept on an early departure. The server's `settle_at` computes the same
- *  figure; use it to decide whether the settle choice (refund / house-held
- *  credit / transfer) needs asking before checking the guest out. */
-export const checkoutRelease = (b: Booking, now: number) =>
-  Math.max(0, Number(b.paid) - earnedAt(b, new Date(now)))
+ *  slept on an early departure, net of money vouchers already carried off.
+ *  The server's `settle_at` computes the same figure — including the VAT
+ *  top-up repricing to the shrunk bill — so use it to decide whether the
+ *  settle choice (refund / house-held credit / transfer) needs asking before
+ *  checking the guest out. */
+export function checkoutRelease(b: Booking, now: number) {
+  const repricing = b.status === 'occupied' && b.kind !== 'day_rest'
+    && +new Date(b.start) < now && now < +new Date(b.end)
+  const earned = repricing ? earnedAt(b, new Date(now)) : Number(b.earned)
+  const money = Number(b.deposit ?? 0)
+    + (b.payments ?? []).filter((p) => p.voided_at == null).reduce((s, p) => s + Number(p.amount), 0)
+  const bill = repricing ? earned : Number(b.bill)
+  const vat = b.tax_reference ? Math.round((bill * 16) / 116 * 100) / 100 : 0
+  const settled = money + Math.min(vat, Math.max(0, earned - money))
+  const vouchered = (b.vouchers ?? [])
+    .filter((v) => v.kind === 'credit' || v.redeemed_at != null)
+    .reduce((s, v) => s + Number(v.amount), 0)
+  return Math.max(0, settled - earned - vouchered)
+}
 
 /** House-held client credit — an 'advance' voucher is a checkout's kept
  *  advance redeemable on the next stay; a 'credit' voucher is a cancellation
@@ -559,6 +590,9 @@ export interface Voucher {
   guest_name: string
   amount: string
   redeemed_at: string | null
+  /** Who redeemed the credit — null while it's still held. */
+  redeemed_by: number | null
+  redeemed_by_name: string | null
   /** The stay the credit was spent on — null while it's still held. */
   redeemed_booking: number | null
   created_at: string
@@ -582,6 +616,10 @@ export interface RoomChangeRequest {
   /** The channel a top-up comes in or a refund leaves through. */
   method?: PaymentMethod
   reference?: string
+  /** 6-digit staff code approving the activity — required on a shared
+   *  front-desk account; on a personal account it files the record under
+   *  another member of staff. */
+  staff_code?: string
 }
 
 /** The server's quote + outcome for a change-room call. */
@@ -625,8 +663,9 @@ export interface ConvertStayRequest {
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
   /** The till session the top-up files into — picked when backdating so it lands
-   *  in the till of the receptionist who held it, not the one open now. */
+   *  in the day session it belongs to, not the one open now. */
   till?: number
+  staff_code?: string
 }
 
 export interface ConvertStayResult {
@@ -657,6 +696,7 @@ export interface CancelRequest {
   /** The channel a refund leaves through. */
   method?: PaymentMethod
   reference?: string
+  staff_code?: string
 }
 
 /** What happens to advance held when a guest checks out before their booked
@@ -671,6 +711,7 @@ export interface CheckoutRequest {
   reference?: string
   /** `transfer` only — the rollup key of the client the advance moves to. */
   transfer?: string
+  staff_code?: string
 }
 
 /** Keeping a guest in house past checkout — `credit` stretches the stay to
@@ -678,6 +719,7 @@ export interface CheckoutRequest {
  *  the nights accrue on the guest's account. */
 export interface ProceedRequest {
   credit?: boolean
+  staff_code?: string
 }
 
 /** A client's outstanding house-held credit, by rollup key. */
@@ -730,7 +772,7 @@ export interface PayRequest {
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
   /** The till session the money files into — picked when backdating so it lands
-   *  in the till of the receptionist who held it, not the one open now. */
+   *  in the day session it belongs to, not the one open now. */
   till?: number
   /** Push checkout out by this many nights — the room must stay free past checkout. */
   extend_nights?: number
@@ -739,6 +781,7 @@ export interface PayRequest {
   late_hours?: number
   /** The billed late check-out charge — rides the bill as a charge row. */
   late_charge?: number
+  staff_code?: string
 }
 
 export interface PayResult {
@@ -780,6 +823,7 @@ export interface PaymentEdit {
   till?: number
   /** Why the record is being corrected — kept on the audit row. */
   reason: string
+  staff_code?: string
 }
 
 export interface PaymentEditResult {
@@ -799,6 +843,7 @@ export interface PaymentVoid {
   payment: number
   /** Why the payment is being nulled — kept on the audit row. */
   reason: string
+  staff_code?: string
 }
 
 export interface PaymentVoidResult {
@@ -844,6 +889,7 @@ export interface PaymentCorrection {
   /** {field: [old, new]} — old and new as display strings (null allowed). */
   changes: Record<string, [string | null, string | null]>
   reason: string
+  corrected_by: number | null
   corrected_by_name: string | null
   /** When the correction was made — the stamp reports bound by the period. */
   created_at: string
@@ -861,7 +907,9 @@ export interface KraCode {
   kind_label: string
   record_id: number
   code: string
+  created_by: number | null
   created_by_name: string | null
+  updated_by: number | null
   updated_by_name: string | null
   created_at: string
   updated_at: string
@@ -872,6 +920,8 @@ export interface KraCodeWrite {
   kind: KraTxnKind
   record_id: number
   code: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 /** Checking in a reservation — `amount`/`method` collect money on arrival in
@@ -888,8 +938,9 @@ export interface CheckinRequest {
   /** When the money actually moved — optional, defaults to the record time. */
   paid_at?: string | null
   /** The till session the money files into — picked when backdating so it lands
-   *  in the till of the receptionist who held it, not the one open now. */
+   *  in the day session it belongs to, not the one open now. */
   till?: number
+  staff_code?: string
 }
 
 export interface CheckinResult {
@@ -939,6 +990,7 @@ export interface BookingEdit {
   referrer_commission?: number | null
   /** A desk note on the referral. */
   referrer_note?: string
+  staff_code?: string
 }
 
 /** Sell an extra package on a live booking — `method` collects the price in the same call. */
@@ -951,6 +1003,7 @@ export interface AddPackageRequest {
   /** Collect the package price now through this channel — needs an open till. */
   method?: PaymentMethod
   reference?: string
+  staff_code?: string
 }
 
 export interface AddPackageResult {
@@ -1010,6 +1063,12 @@ export interface BookingRegister {
   /** The agreed room rate — a stay's nightly rate, a day rest's flat charge.
    *  null/omitted bills the room's listed price. */
   rate?: number | null
+  /** Taking a room a reservation still holds — that holding booking's id. It
+   *  gives the room up: `displace_to` reallocates it there, null leaves it
+   *  roomless with everything else on it untouched. */
+  displace?: number
+  displace_to?: number | null
+  staff_code?: string
 }
 
 /** Whether the booking carries any desk notes — the guest's own notes, a note
@@ -1153,6 +1212,8 @@ export interface TicketRegister {
   assigned_to?: number | null
   assignee_name?: string
   due?: string | null
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export type TicketEdit = Partial<TicketRegister> & {
@@ -1321,6 +1382,8 @@ export interface ClientProfileEdit {
   guest_notes?: string
   status?: 'active' | 'suspended'
   reason?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export interface ClientProfileResult {
@@ -1474,6 +1537,7 @@ export interface Expense {
   supplier_phone: string
   payment_status: PayStatus
   payment_status_label: string
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1485,6 +1549,8 @@ export interface ExpenseRegister {
   supplier_name: string
   supplier_phone?: string
   payment_status: PayStatus
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export type ExpenseEdit = Partial<ExpenseRegister>
@@ -1505,6 +1571,7 @@ export interface StockPurchase {
   total: string
   payment_status: PayStatus
   payment_status_label: string
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1516,6 +1583,8 @@ export interface StockPurchaseRegister {
   quantity: number
   unit_price: number
   payment_status: PayStatus
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export type StockPurchaseEdit = Partial<StockPurchaseRegister>
@@ -1532,6 +1601,7 @@ export interface TillDrawing {
   amount: string
   reason: string
   given_to: string
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1546,6 +1616,7 @@ export interface TillSpend {
   method: PaymentMethod
   method_label: string | null
   supplier_name: string
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1561,7 +1632,8 @@ export interface TillSession {
   branch: number
   branch_name: string | null
   status: 'open' | 'closed'
-  /** Id + name of the receptionist holding the session — writes are theirs alone. */
+  /** Id + name of the account the day's session opened under — the desk
+   *  login on a shared front desk. */
   opened_by: number | null
   opened_by_name: string | null
   opened_at: string
@@ -1575,11 +1647,6 @@ export interface TillSession {
   closing_mpesa: string | null
   closing_card: string | null
   closing_note: string
-  /** A colleague waiting on the till asked the holder to close — the holder's
-   *  gate flags it until they dismiss it or close the session. */
-  close_requested_by: number | null
-  close_requested_by_name: string | null
-  close_requested_at: string | null
   drawings: TillDrawing[]
   /** Paid expenses, payouts and stock buys that left through the till. */
   spend: TillSpend[]
@@ -1632,15 +1699,12 @@ export interface TillSession {
 }
 
 /** The live session's light status — what the desk gate polls (`null` = no
- *  open till). Skips the report numbers the full session carries. */
+ *  open day). Skips the report numbers the full session carries. */
 export interface TillStatus {
   id: number
   opened_by: number | null
   opened_by_name: string | null
   opened_at: string
-  close_requested_by: number | null
-  close_requested_by_name: string | null
-  close_requested_at: string | null
   closed_at: string | null
 }
 
@@ -1649,6 +1713,8 @@ export interface TillOpen {
   opening_mpesa?: number
   opening_card?: number
   note?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export interface TillClose {
@@ -1656,10 +1722,12 @@ export interface TillClose {
   closing_mpesa?: number | null
   closing_card?: number | null
   closing_note?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 /** A session's typed-in fields — everything the report doesn't compute.
- *  The holder can fix the opening set on their own open till; the branch
+ *  Any receptionist can fix the opening set while the day is open; the branch
  *  manager may also correct the closing counts on a closed session. */
 export interface TillEdit {
   opening_float?: number
@@ -1670,6 +1738,8 @@ export interface TillEdit {
   closing_mpesa?: number | null
   closing_card?: number | null
   closing_note?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export interface TillDrawingRegister {
@@ -1677,6 +1747,8 @@ export interface TillDrawingRegister {
   amount: number
   reason?: string
   given_to?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export interface RoomPhotoEdit {
@@ -1745,6 +1817,8 @@ export interface ActivityRegister {
   amount: string
   /** 'paid' logs a 'Room activity' expense too; 'pending' (default) stays a plain record. */
   payment_status?: PayStatus
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export type ActivityEdit = Partial<ActivityRegister>
@@ -1822,6 +1896,7 @@ export interface KioskMovement {
   purchase_number: string | null
   balance_after: number
   note: string
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1832,6 +1907,8 @@ export interface KioskMoveRegister {
   reason: KioskMoveReason
   quantity: number
   note?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
 }
 
 export type KioskMethod = 'mpesa' | 'cash' | 'visa' | 'other'
@@ -1854,6 +1931,7 @@ export interface KioskReceipt {
   total: string
   note: string
   lines: KioskMovement[]
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1890,6 +1968,7 @@ export interface KioskPurchase {
   balance: string
   note: string
   lines: KioskMovement[]
+  created_by: number | null
   created_by_name: string | null
   created_at: string
 }
@@ -1901,6 +1980,8 @@ export interface KioskPurchaseRegister {
   /** Only sent for part-paid deliveries — must sit between zero and the total. */
   amount_paid?: string
   note?: string
+  /** 6-digit staff code approving the activity — required on a shared front-desk account. */
+  staff_code?: string
   stock_lines: { item: number; quantity: number; unit_price: string }[]
 }
 
@@ -2071,16 +2152,16 @@ export const bnb = {
   /** Undo a mistaken checkout — the stay reopens on its original span. Only
    *  the room's last client can return: once the room is reallocated the
    *  server refuses, and the desk sees the button locked before that. */
-  recheckinBooking: (id: number) =>
-    api.post<Booking>(`/bnb/bookings/${id}/recheckin/`).then((r) => r.data),
+  recheckinBooking: (id: number, data?: { staff_code?: string }) =>
+    api.post<Booking>(`/bnb/bookings/${id}/recheckin/`, data ?? {}).then((r) => r.data),
   /** A client's outstanding house-held credit — by rollup key, so a check-in
    *  can look it up before the client's booking exists. */
   clientCredit: (key: string) =>
     api.get<ClientCredit>('/bnb/bookings/client-credit/', { params: { key } }).then((r) => r.data),
   /** Spend the client's outstanding credit on a booking — every unredeemed
    *  voucher on their rollup key settles onto the bill. */
-  redeemCredit: (id: number) =>
-    api.post<RedeemCreditResult>(`/bnb/bookings/${id}/redeem-credit/`).then((r) => r.data),
+  redeemCredit: (id: number, data?: { staff_code?: string }) =>
+    api.post<RedeemCreditResult>(`/bnb/bookings/${id}/redeem-credit/`, data ?? {}).then((r) => r.data),
   /** The guest stayed on past checkout — the advance held pays for it;
    *  pushes `end` out to the next checkout boundary it can cover. `credit`
    *  keeps a guest whose advance can't reach it in house on account. */
@@ -2110,8 +2191,8 @@ export const bnb = {
   addPackage: (id: number, data: AddPackageRequest) =>
     api.post<AddPackageResult>(`/bnb/bookings/${id}/add-package/`, data).then((r) => r.data),
   /** Take a sold package off a booking — the snapshot row drops off the bill. */
-  removePackage: (id: number, packageId: number) =>
-    api.post<RemovePackageResult>(`/bnb/bookings/${id}/remove-package/`, { package: packageId }).then((r) => r.data),
+  removePackage: (id: number, packageId: number, staffCode?: string) =>
+    api.post<RemovePackageResult>(`/bnb/bookings/${id}/remove-package/`, { package: packageId, staff_code: staffCode }).then((r) => r.data),
 
   referrals: share((params: RangeQuery & { limit?: number; branch?: number; redeemed_from?: string; redeemed_to?: string } = {}) =>
     api.get<Referral[]>('/bnb/referrals/', { params }).then((r) => r.data), 15_000),
@@ -2170,27 +2251,24 @@ export const bnb = {
    *  the till gate skip the whole session history this way. */
   tills: share((params: RangeQuery & { open?: '1'; limit?: number; branch?: number } = {}) =>
     api.get<TillSession[]>('/bnb/tills/', { params }).then((r) => r.data), 15_000),
-  /** Open the counter till with a starting float. */
+  /** Start the branch's day session with a starting float. */
   openTill: (data: TillOpen) => signalTill(api.post<TillSession>('/bnb/tills/open/', data).then((r) => r.data)),
-  /** Close the till with each channel's counted total. */
+  /** End the day with each channel's counted total — only once the closing
+   *  time set in branch settings is reached (the manager may end it early). */
   closeTill: (id: number, data: TillClose) => signalTill(api.post<TillSession>(`/bnb/tills/${id}/close/`, data).then((r) => r.data)),
-  /** Correct a session's input figures — opening balances/note for the
-   *  holder, closing counts too for the branch manager. */
+  /** Correct a session's input figures — opening balances/note for any
+   *  receptionist while the day is open, closing counts too for the branch
+   *  manager on a closed session. */
   editTill: (id: number, data: TillEdit) => signalTill(api.patch<TillSession>(`/bnb/tills/${id}/`, data).then((r) => r.data)),
   /** Delete a session that saw no room sales or transactions — manager only. */
   deleteTill: (id: number) => signalTill(api.delete(`/bnb/tills/${id}/`)),
-  /** The branch's open till as a light status (null = closed) — polled by the desk gate. */
+  /** The branch's open day session as a light status (null = closed) — polled by the desk gate. */
   currentTill: share(() => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data)),
-  /** Ask the receptionist holding the till to close it — their gate flags the request. */
-  requestTillClose: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/request-close/`).then((r) => r.data)),
-  /** Clock the till holder out — ends their session so the till frees up.
-   *  The requester may count each channel on the way out; channels they skip
-   *  stay uncounted. The only write besides the close request a waiting
-   *  receptionist can make on a colleague's session. */
-  clockOutTill: (id: number, data: Partial<TillClose> = {}) =>
-    signalTill(api.post<TillStatus>(`/bnb/tills/${id}/clock-out/`, data).then((r) => r.data)),
-  /** The holder clears a colleague's close request. */
-  dismissTillRequest: (id: number) => signalTill(api.post<TillStatus>(`/bnb/tills/${id}/dismiss-request/`).then((r) => r.data)),
+  /** The members a report's staff filter can pick — every record files under
+   *  the member whose staff code approved it, so shared desks don't appear.
+   *  `session` narrows the list to who actually filed inside that session. */
+  tillStaff: share((params: { branch?: number; session?: number } = {}) =>
+    api.get<EmployeeBrief[]>('/bnb/tills/staff/', { params }).then((r) => r.data), 60_000),
   /** Register cash drawn from an open till. */
   registerDrawing: (id: number, data: TillDrawingRegister) =>
     api.post<TillDrawing>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Ban, Check, ChevronDown, Gift, NotepadText, Package, PackagePlus, Pencil, Trash2, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Input, Pill, Select, Textarea } from '../components/hr/ui'
+import { Button, Flash, Input, Pill, Select, Textarea } from '../components/hr/ui'
 import { EmailInput } from '../components/hr/EmailInput'
 import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
@@ -66,7 +66,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const [refNote, setRefNote] = useState(b.referral?.note ?? '')
   // The commission payout — on pays the referrer through their channel; a
   // smaller amount leaves the rest owed (a partial payout). Off pays nothing.
-  // It pre-checks itself once the client has paid in full (see payoutDue).
+  // It pre-checks itself once any matured commission is payable (see payoutDue).
   const [payoutOn, setPayoutOn] = useState(false)
   const [payoutMethod, setPayoutMethod] = useState<ExpenseMethod>(b.referral?.payout_method ?? 'cash')
   const [payoutAmount, setPayoutAmount] = useState('')
@@ -223,12 +223,12 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const payoutBad = payoutOn && (payoutNow <= 0 || payoutNow > payout)
   /** A payout queued for save — counts toward the form's "has changes" test. */
   const payoutChange = payoutOn && !payoutBad && payoutNow > 0
-  /** A client who's settled the room bill in full pre-checks the payout — the
-   *  matured commission is payable, so saving hands it over unless the desk
-   *  opts out. Fires when the condition turns true, so a payment recorded
-   *  inside this sheet that clears the balance checks it too — but once true
-   *  it leaves the desk's own untick alone. */
-  const payoutDue = !!referral && !refLocked && referral.maturity === 'matured' && payout > 0
+  /** Commission matured but not yet handed over pre-checks the payout — every
+   *  billed day the client covers in full earns its share, so saving hands it
+   *  over unless the desk opts out. Fires when the condition turns true, so a
+   *  payment recorded inside this sheet that covers another day checks it too
+   *  — but once true it leaves the desk's own untick alone. */
+  const payoutDue = !!referral && !refLocked && referral.maturity !== 'void' && payout > 0
   useEffect(() => {
     if (payoutDue) setPayoutOn(true)
   }, [payoutDue])
@@ -585,10 +585,10 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
                         ? 'The commission was already paid out in full — payouts can’t be reversed.'
                         : Number(referral.commission) <= 0
                           ? 'This voucher carries no commission.'
-                          : 'Nothing has matured yet — the client hasn’t settled the room bill in full.'
+                          : 'Nothing has matured yet — a day’s commission matures once the client covers that day’s rate in full.'
                       : !payoutOn
                         ? referral.auto_payout
-                          ? 'Left unpaid — the commission settles automatically once the client clears the bill.'
+                          ? 'Left unpaid — the commission settles automatically as the client’s money covers each day.'
                           : 'Left unpaid — the commission stays owed on the voucher.'
                         : payoutNow >= payout
                           ? `Pays the full ${formatMoney(payout)} through ${payoutChan} — the till must be open.`
@@ -715,7 +715,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
           </>
           )}
 
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -773,8 +773,8 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
   const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
   const [recordedAt, setRecordedAt] = useState(localDT(new Date(p.created_at)))
   /** Re-filing the payment into another receptionist's till — a pick moves the
-   *  recorded stamp into that session's window (the Recorded at field shows
-   *  exactly what gets sent). */
+   *  recorded stamp into that session's window (the read-only Recorded at
+   *  line shows exactly what gets sent — only Time paid is edited by hand). */
   const [moveTill, setMoveTill] = useState('')
   const tillPicks = useTillPicks(paidAt)
   /** Sessions running on the paid-at day — the only till windows a backdated
@@ -913,10 +913,12 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
               t={t} label="Time paid" type="datetime-local"
               value={paidAt} onChange={(e) => setPaidAt(e.target.value)}
             />
-            <Input
-              t={t} label="Recorded at" type="datetime-local" required
-              value={recordedAt} onChange={(e) => setRecordedAt(e.target.value)}
-            />
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className={`text-[11px] font-medium ${t.muted}`}>Recorded at</span>
+              <span className={`flex h-10 min-w-0 items-center truncate px-3 text-sm ${t.radius} ${t.chip} ${t.muted}`}>
+                {fmtDT(recordedAt)}
+              </span>
+            </div>
           </div>
           {tillOptions.length > 0 && (
             <Select
@@ -926,7 +928,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
               <option value="">Leave the recorded stamp where it is</option>
               {tillOptions.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.closed_at ? '' : 'Current till · '}{s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
+                  {s.closed_at ? '' : 'Current day session · '}{s.opened_by_name ?? 'Day session'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
                 </option>
               ))}
             </Select>
@@ -942,7 +944,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
             placeholder="Why is this payment being corrected?"
           />
 
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -1047,7 +1049,7 @@ export function VoidPayment({ t, b, p, onClose, onDone }: {
             placeholder="Why is this payment being nulled?"
           />
 
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">

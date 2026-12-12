@@ -64,7 +64,7 @@ export default function KraTransactions(props: AccountPageProps) {
 }
 
 function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ activity_from: fromISO, activity_to: toISO, limit: 500, branch }), [fromISO, toISO, branch])
@@ -99,7 +99,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
         /** Payments file under their till stamp (`created_at`) — the same
          *  window the holding session's report buckets them in. */
         const at = p.created_at
-        if (p.voided_at || !inRange(at)) continue
+        if (p.voided_at || !inRange(at) || !forStaff(p.created_by)) continue
         rows.push({
           key: `payment:${p.id}`, kind: 'payment', recordId: p.id, at,
           title: p.payer || b.guest_name,
@@ -110,7 +110,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
           link: portal,
         })
       }
-      if (Number(b.deposit ?? 0) > 0 && inRange(b.created_at))
+      if (Number(b.deposit ?? 0) > 0 && inRange(b.created_at) && forStaff(b.created_by))
         rows.push({
           key: `deposit:${b.id}`, kind: 'deposit', recordId: b.id, at: b.created_at,
           title: b.guest_name,
@@ -122,6 +122,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
         })
     }
     for (const e of expenses.data ?? [])
+      if (forStaff(e.created_by))
       rows.push({
         key: `expense:${e.id}`, kind: 'expense', recordId: e.id, at: e.created_at,
         title: e.name,
@@ -133,6 +134,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
         link: null,
       })
     for (const s of purchases.data ?? [])
+      if (forStaff(s.created_by))
       rows.push({
         key: `stock:${s.id}`, kind: 'stock', recordId: s.id, at: s.created_at,
         title: s.item,
@@ -145,7 +147,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
       })
     for (const s of sessionFilter.sessions)
       for (const d of s.drawings ?? [])
-        if (inRange(d.created_at))
+        if (inRange(d.created_at) && forStaff(d.created_by))
           rows.push({
             key: `drawing:${d.id}`, kind: 'drawing', recordId: d.id, at: d.created_at,
             title: d.given_to || 'Till drawing',
@@ -156,7 +158,7 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
             link: null,
           })
     return rows.sort((a, b) => b.at.localeCompare(a.at))
-  }, [bookings.data, expenses.data, purchases.data, sessionFilter.sessions, inRange, me])
+  }, [bookings.data, expenses.data, purchases.data, sessionFilter.sessions, forStaff, inRange, me])
 
   const counts = useMemo(() => {
     let coded = 0
@@ -212,10 +214,10 @@ function KraBody({ t, me, item, branch, scope }: AccountPageProps) {
   return (
     <div data-report-root className="space-y-5">
       <RangePanel
-        t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD}
+        t={t} fromD={fromD} toD={toD}
         onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); codes.reload(); tillsApi.reload() }} onPrint={(doc) => setPrintDoc(doc)} ready={ready}
         title="KRA transactions" me={me} item={item}
-        sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText}
+        sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText}
       />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">

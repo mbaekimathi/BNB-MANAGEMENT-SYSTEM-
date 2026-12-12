@@ -4,7 +4,7 @@ import { api, SESSION_EXPIRED, tokens, type Employee, type LoginResponse, type S
 interface AuthState {
   user: Employee | null
   loading: boolean
-  login: (code: string, password: string, remember: boolean) => Promise<Employee>
+  login: (code: string, password: string, remember: boolean, reception?: boolean) => Promise<Employee>
   signup: (payload: SignupPayload) => Promise<{ message: string; user: Employee }>
   logout: () => Promise<void>
   /** Re-fetch /auth/me/ — e.g. after branch settings change the user's theme pick. */
@@ -26,8 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false))
   }, [])
 
-  const login = useCallback(async (code: string, password: string, remember: boolean) => {
-    const { data } = await api.post<LoginResponse>('/auth/login/', { code, password, remember_me: remember })
+  const login = useCallback(async (code: string, password: string, remember: boolean, reception = false) => {
+    const { data } = await api.post<LoginResponse>('/auth/login/', { code, password, remember_me: remember, reception })
     tokens.save(data.access, data.refresh, remember)
     setUser(data.user)
     return data.user

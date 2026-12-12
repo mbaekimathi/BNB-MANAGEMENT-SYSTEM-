@@ -110,6 +110,37 @@ class ChangeRoomTests(APITestCase):
         b.refresh_from_db()
         self.assertEqual(b.room_id, self.cheap.id)
 
+    def test_slept_nights_stay_on_the_old_rate(self):
+        # Only the unused nights reprice — the bill reads the slept night at
+        # the old room's rate plus the kept nights at the new one, so 'keep'
+        # leaves exactly the priced difference as held credit, nothing more.
+        b = self.book()
+        self.client.post(f"/api/bnb/bookings/{b.pk}/pay/", {"amount": "20000", "method": "cash"}, format="json")
+        r = self.move(b, self.cheap, "keep")
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        # 4 booked nights: 1 slept at 5000, 3 left at 3000 — bill 14000.
+        self.assertEqual(b.bill_total, Decimal("14000"))
+        self.assertEqual(b.held_total, Decimal("6000"))
+
+    def test_vouchered_money_cant_release_twice(self):
+        # The voucher already carried its 6000 slice off the booking — a
+        # later checkout releases only the advance that's left.
+        b = self.book()
+        self.client.post(f"/api/bnb/bookings/{b.pk}/pay/", {"amount": "20000", "method": "cash"}, format="json")
+        r = self.move(b, self.cheap, "voucher")
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        # held = 20000 settled − 14000 bill − 6000 vouchered — nothing held.
+        self.assertEqual(b.held_total, Decimal("0"))
+        out = self.client.post(f"/api/bnb/bookings/{b.pk}/checkout/", {"settle": "keep"}, format="json")
+        self.assertEqual(out.status_code, 200, out.content)
+        # One night slept at the old rate reprices the bill to 5000 — the
+        # advance voucher takes the remaining 9000, so the client leaves with
+        # 6000 + 9000 = 15000 of their 20000, no double count.
+        v = Voucher.objects.get(booking=b, kind=Voucher.Kind.ADVANCE)
+        self.assertEqual(v.amount, Decimal("9000"))
+
     def test_upgrade_topup(self):
         # cost 3×7000 − credit 3×5000 = 6000 collected.
         b = self.book()

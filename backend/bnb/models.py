@@ -1,15 +1,14 @@
 import re
 import uuid
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from io import BytesIO
 from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
-from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
-from django.db import models
+from django.db import IntegrityError, models
 from django.utils import timezone
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -74,14 +73,6 @@ class Branch(models.Model):
     class Meta:
         ordering = ["-created_at"]
 
-    def clean(self):
-        super().clean()
-        # Sign-in codes share one pool with employee codes — a branch can never
-        # take a code an employee uses (User.clean enforces the reverse).
-        from accounts.models import User
-        if self.code and User.objects.filter(code=self.code).exists():
-            raise ValidationError({"code": "This code is already used by an employee. Please choose another one."})
-
     def __str__(self):
         return f"{self.name} ({self.code})"
 
@@ -90,6 +81,28 @@ class Branch(models.Model):
 
     def check_password(self, raw_password):
         return check_password(raw_password, self.password)
+
+    def reception_account(self):
+        """The branch's shared front-desk account — the desk computer signs in
+        with the shop's own code and password, so reception needs no personal
+        employee account. A real user row backs it (receptionist role, this
+        branch) so tills, receipts and chats attribute work to it; created
+        lazily on first desk sign-in and removed with the branch."""
+        from accounts.models import User, free_signin_code
+        desk = getattr(self, "reception_user", None)
+        if desk is None:
+            try:
+                desk = User.objects.create_user(
+                    code=free_signin_code(), password=None,
+                    first_name=self.name, last_name="Reception",
+                    email=f"desk-{self.code}@haven.local", phone=self.phone,
+                    role=User.Role.BRANCH_RECEPTIONIST, status=User.Status.ACTIVE,
+                    branch=self, reception_of=self,
+                )
+            except IntegrityError:
+                # A racing sign-in provisioned the desk first — reuse it.
+                desk = User.objects.get(reception_of=self)
+        return desk
 
 
 class BranchSettings(models.Model):
@@ -147,7 +160,6 @@ class BranchSettings(models.Model):
     shift_clock_in = models.TimeField("shift clock-in", null=True, blank=True)
     shift_clock_out = models.TimeField("shift clock-out", null=True, blank=True)
     shift_roles = models.JSONField("roles affected by shifts", default=list, blank=True)
-    reports_by_session = models.BooleanField("reports by shift session", default=False)
 
     # Billing — whether a rate agreed at the desk may undercut the room's card.
     # On: every billed night uses the room's listed price and agreed desk rates
@@ -421,6 +433,12 @@ class Booking(models.Model):
             models.Index(fields=["branch", "status", "-start"], name="booking_branch_status_start"),
             # Overlap checks hunt live bookings covering a period on one room.
             models.Index(fields=["room", "status", "start", "end"], name="booking_room_period"),
+            # Unfiltered branch lists (client directory, recent history) order
+            # by -start with no status bound — filesort without this.
+            models.Index(fields=["branch", "-start"], name="booking_branch_start"),
+            # Till bucketing and `created_from`/`created_to` windows range on
+            # created_at inside one branch.
+            models.Index(fields=["branch", "created_at"], name="booking_branch_created"),
         ]
 
     # Derived-value memos — the money/billing properties feed off each other, so
@@ -430,6 +448,7 @@ class Booking(models.Model):
     DERIVED_MEMO = (
         "billed_nights", "bill_total", "earned_total", "tax_vat",
         "_money", "paid_total", "earned_paid", "due_total", "held_total",
+        "_voucher_offset",
     )
 
     def save(self, *args, **kwargs):
@@ -491,11 +510,17 @@ class Booking(models.Model):
             days[self.room_id] = 1 if day_rest else max(
                 1, ceil((self.end - self.start).total_seconds() / 86400))
             prices[self.room_id] = self._rate_or_listed(self.room, self.rate, listed)
+        # A companion's own span can't bill past the moment the stay actually
+        # closed — `actual_end` on a finished stay, `_repriced_end` while
+        # `settle_at` projects a checkout.
+        cap = self.actual_end or self.__dict__.get("_repriced_end")
         for c in self.companions.all():
             if not c.room_id:
                 continue
             s, e = c.start or self.start, c.end or self.end
-            d = 1 if day_rest else max(1, ceil((e - s).total_seconds() / 86400))
+            if cap and e > cap:
+                e = cap
+            d = 1 if day_rest else max(0, ceil((e - s).total_seconds() / 86400))
             days[c.room_id] = max(days.get(c.room_id, 0), d)
             prices[c.room_id] = self._rate_or_listed(c.room, c.rate, listed)
         rooms_total = sum(prices.get(rid, Decimal(0)) * n for rid, n in days.items())
@@ -520,19 +545,23 @@ class Booking(models.Model):
         return self.bill_total
 
     def settle_at(self, now):
-        """`(earned, settled)` as they'll stand once the stay closes at
+        """`(earned, settled, held)` as they'll stand once the stay closes at
         `now` — an early departure reprices `end` to the leaving moment, so
         the bill shrinks to the nights slept; leaving at or past `end`
-        stands on the full booked bill. `end` is restored afterwards."""
+        stands on the full booked bill. `held` is the advance that releases
+        — net of money vouchers already carried off. `end` is restored
+        afterwards."""
         end = self.end
         try:
             if self.kind != Booking.Kind.DAY_REST and self.start < now < end:
                 self.end = now
+                self._repriced_end = now
             for key in self.DERIVED_MEMO:
                 self.__dict__.pop(key, None)
-            return self.earned_total, self.earned_paid
+            return self.earned_total, self.earned_paid, self.held_total
         finally:
             self.end = end
+            self.__dict__.pop("_repriced_end", None)
             for key in self.DERIVED_MEMO:
                 self.__dict__.pop(key, None)
 
@@ -576,11 +605,28 @@ class Booking(models.Model):
         return max(self.earned_total - self.earned_paid, Decimal(0))
 
     @cached_property
+    def _voucher_offset(self):
+        """Money already released out of this booking's payments into client
+        credit. A 'credit' voucher (cancellation, room change) carries its
+        slice off the booking for good; an 'advance' voucher (the checkout's
+        kept advance) counts only once redeemed — while it's outstanding the
+        held money on this booking is what backs it."""
+        return sum(
+            (v.amount for v in self.vouchers.all()
+             if v.kind == Voucher.Kind.CREDIT or v.redeemed_at is not None),
+            Decimal(0),
+        )
+
+    @cached_property
     def held_total(self):
-        """Advance held — money settled past the bill. On an early checkout
-        the bill reprices to the nights slept and the released advance pays
-        the guest back or stays with the house."""
-        return max(self.earned_paid - self.earned_total, Decimal(0))
+        """Advance held — money settled past the bill, net of what vouchers
+        already carried off so the same cash can't release twice. On an
+        early checkout the bill reprices to the nights slept and the
+        released advance pays the guest back or stays with the house."""
+        return max(
+            self.earned_paid - self.earned_total - self._voucher_offset,
+            Decimal(0),
+        )
 
     @property
     def next_boundary_nights(self):
@@ -614,7 +660,9 @@ class Booking(models.Model):
             # under the extended stay, and again once `end` is restored.
             for key in self.DERIVED_MEMO:
                 self.__dict__.pop(key, None)
-            return needed if self.earned_total <= self.earned_paid else 0
+            # Only the unencumbered money can pay for the extension — a
+            # voucher already claimed its slice of the overpayment.
+            return needed if self.earned_total <= self.earned_paid - self._voucher_offset else 0
         finally:
             self.end = end
             for key in self.DERIVED_MEMO:
@@ -869,6 +917,12 @@ class BookingPayment(models.Model):
         related_name="payments_voided",
     )
     void_reason = models.CharField("why the payment was nulled", max_length=200, blank=True)
+    # The staff member whose code approved taking the money — the receptionist
+    # the payment files under inside their till session's window.
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="payments_taken",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -917,12 +971,13 @@ class BookingPaymentCorrection(models.Model):
 
 class Referral(models.Model):
     """A new client brought in by someone — usually a returning guest. The referrer
-    earns a gift voucher, whose commission matures all at once: only once the
-    referred client's room payments cover the room bill in full — advances and
-    deposit included — does the whole voucher become payable. A partial or
-    unpaid bill matures nothing. The bill is cross-checked whenever money
-    lands, so a balance settled after checkout releases it too; a stay not
-    yet in house earns nothing, and a cancelled booking voids the referral."""
+    earns a gift voucher, whose commission matures day by day: every billed
+    day whose rate the referred client's room payments cover in full earns
+    its share of the voucher — advances and deposit included, so a stay paid
+    ahead matures every covered day at once, and a balance settled after
+    checkout releases the days it covers too. The bill is cross-checked
+    whenever money lands; a stay not yet in house earns nothing, and a
+    cancelled booking voids the referral."""
 
     class Maturity(models.TextChoices):
         PARTIAL = "partial", "Partial — awaiting full payment"
@@ -1001,25 +1056,36 @@ class Referral(models.Model):
         return room.commission * self.booking.billed_nights
 
     @property
-    def matured_commission(self):
-        """Commission earned so far — all or nothing: the whole voucher
-        matures once the client's room payments cover the room bill — the
-        rate set for each period cross-checked against the amount paid,
-        the agreed amount and the automatic room commission alike. A
-        partial payment matures none of it, a stay not yet in house earns
-        nothing, and a cancelled one voids outright."""
-        if self.booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
-            return Decimal(0)
+    def days_matured(self):
+        """Billed days whose rate the client's room money has covered in
+        full — the room bill slices into one charge per billed day, and
+        every day the payments cover earns its share of the voucher. Money
+        paid ahead counts the same, so an advance covering every day's rate
+        matures the whole voucher the moment it lands; a day only part-paid
+        earns nothing yet. A stay not yet in house earns nothing, and a
+        cancelled one voids outright."""
+        booking = self.booking
+        if booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
+            return 0
         bill = self.room_bill
-        if bill <= 0 or self.paid_amount < bill:
-            return Decimal(0)
-        return self.full_commission
+        nights = booking.billed_nights
+        if bill <= 0 or not nights:
+            return 0
+        return min(nights, int(self.paid_amount * nights // bill))
 
     @property
-    def days_matured(self):
-        """All-or-nothing like the commission itself — the stay's billed
-        days once the room bill is settled in full, none before."""
-        return self.booking.billed_nights if self.matured_commission > 0 else Decimal(0)
+    def matured_commission(self):
+        """Commission earned so far — the voucher's share of every billed
+        day paid in full: the agreed amount spread across the stay, or the
+        room's per-day commission, for each covered day. The count never
+        exceeds the stay's billed days, so the voucher matures in full once
+        the room bill is covered — and no further."""
+        days = self.days_matured
+        if not days:
+            return Decimal(0)
+        return (self.full_commission * days / self.booking.billed_nights).quantize(
+            Decimal("0.01"), rounding=ROUND_DOWN,
+        )
 
     @property
     def paid_out(self):
@@ -1064,10 +1130,9 @@ class Referral(models.Model):
     def clawback_overpaid(self):
         """Money that un-matured — a nulled or corrected payment, a reprice
         that pushes the bill past what's settled — leaves the referrer
-        overpaid: the newest paid payouts shrink to what the voucher still
-        earns (nothing, until the bill is covered in full again) and a
-        fully clawed one drops off. Returns (what had been paid out, what
-        clawed back)."""
+        overpaid: the newest paid payouts shrink to what the covered days
+        still earn and a fully clawed one drops off. Returns (what had been
+        paid out, what clawed back)."""
         # A caller mid-flow can hold a stale prefetch — recompute on a fresh read.
         self.booking = Booking.objects.get(pk=self.booking_id)
         payouts = list(
@@ -1092,13 +1157,14 @@ class Referral(models.Model):
         return paid_out, reverted
 
     def auto_settle(self, created_by=None):
-        """Pay out the voucher once the client's payments cover the room bill
-        in full — runs after a payment lands on the booking, so a voucher left
-        unpaid settles itself the moment the client clears the balance, even
-        a balance settled after checkout. Nothing settles before check-in or
-        on a cancelled stay. Skips silently when the referral isn't auto-pay,
-        the bill isn't settled yet, or the till is closed (the voucher stays
-        payable on the Commissions page)."""
+        """Pay out the voucher days the client's payments now cover — runs
+        after money lands on the booking, so a voucher settles itself the
+        moment a payment covers another day's rate in full, an advance
+        paying every day settling it all at once, even a balance settled
+        after checkout. Nothing settles before check-in or on a cancelled
+        stay. Skips silently when the referral isn't auto-pay, nothing new
+        has matured, or the till is closed (the voucher stays payable on
+        the Commissions page)."""
         if not self.auto_payout or self.booking.status in (Booking.Status.RESERVED, Booking.Status.CANCELLED):
             return None
         # Maturity reads the booking's payments — a caller mid-flow can hold a
@@ -1491,10 +1557,13 @@ class StockPurchase(models.Model):
 
 
 class TillSession(models.Model):
-    """One session of the counter till — opened with cash, M-Pesa and card
-    floats, closed with each channel's counted total. A branch can only
-    have one open till at a time (enforced in the viewset, which can see
-    the caller's branch)."""
+    """The branch's day session — the counter till opened for one business
+    day. Every receptionist works inside it; each booking, payment and spend
+    files under the member who did it (their `created_by`), so the session is
+    shared while the work stays attributed. A branch can only have one open
+    session at a time (enforced in the viewset, which can see the caller's
+    branch), and the day can only be ended once the branch's configured
+    closing time is reached."""
 
     branch = models.ForeignKey(Branch, on_delete=models.CASCADE, related_name="till_sessions")
     opening_float = models.DecimalField("opening cash float", max_digits=10, decimal_places=2)
@@ -1515,13 +1584,6 @@ class TillSession(models.Model):
         related_name="till_sessions_closed",
     )
     closed_at = models.DateTimeField(null=True, blank=True)
-    # A colleague waiting on the till asked the holder to close — the holder's
-    # gate flags it until they dismiss it or close the session.
-    close_requested_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-        related_name="till_close_requests",
-    )
-    close_requested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-opened_at"]
@@ -1802,6 +1864,10 @@ class KraCode(models.Model):
 
     class Meta:
         ordering = ["-updated_at"]
+        indexes = [
+            # Branch-scoped lists order by -updated_at.
+            models.Index(fields=["branch", "-updated_at"], name="kracode_branch_updated"),
+        ]
         constraints = [
             models.UniqueConstraint(fields=["kind", "record_id"], name="kracode_kind_record"),
         ]

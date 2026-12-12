@@ -27,7 +27,7 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             "id", "code", "email", "first_name", "last_name", "full_name", "phone", "photo",
             "role", "role_label", "status", "status_label", "branch", "branch_name", "branch_detail",
-            "last_login", "created_at",
+            "reception_of", "last_login", "created_at",
         ]
         read_only_fields = fields
 
@@ -75,10 +75,10 @@ class RegisterSerializer(serializers.ModelSerializer):
         return value
 
     def validate_code(self, value):
+        # Employee and branch codes are separate namespaces — only the user
+        # table makes an employee code unavailable.
         if User.objects.filter(code=value).exists():
             raise serializers.ValidationError("This code is already taken. Please choose another one.")
-        if Branch.objects.filter(code=value).exists():
-            raise serializers.ValidationError("This code is already used by a branch. Please choose another one.")
         return value
 
     def validate_phone(self, value):
@@ -120,11 +120,27 @@ class LoginSerializer(serializers.Serializer):
     code = serializers.CharField(validators=[six_digit_code])
     password = serializers.CharField(trim_whitespace=False)
     remember_me = serializers.BooleanField(default=False)
+    # Employee and branch codes are separate namespaces (a shop's code may
+    # equal an employee's) — the form's mode says which account to open.
+    reception = serializers.BooleanField(default=False)
 
     def validate(self, attrs):
-        user = User.objects.filter(code=attrs["code"]).first()
-        if not user or not user.check_password(attrs["password"]):
-            raise serializers.ValidationError({"detail": "Incorrect code or password."})
+        code, password = attrs["code"], attrs["password"]
+        if attrs["reception"]:
+            # The shop's own code + password opens that branch's reception
+            # desk — the front-desk computer needs no personal employee login.
+            branch = Branch.objects.filter(code=code).first()
+            if branch is None or not branch.check_password(password):
+                raise serializers.ValidationError({"detail": "Incorrect code or password."})
+            if branch.status != Branch.Status.ACTIVE:
+                raise serializers.ValidationError(
+                    {"detail": "This branch is suspended. Please contact head office.", "code": "suspended"}
+                )
+            user = branch.reception_account()
+        else:
+            user = User.objects.filter(code=code).first()
+            if not user or not user.check_password(password):
+                raise serializers.ValidationError({"detail": "Incorrect code or password."})
         if user.status == User.Status.PENDING:
             raise serializers.ValidationError(
                 {"detail": "Your account is pending activation. Please wait for it to be approved.", "code": "pending"}

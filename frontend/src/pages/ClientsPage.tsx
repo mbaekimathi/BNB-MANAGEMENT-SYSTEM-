@@ -3,7 +3,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowLeftRight, ArrowUpRight, Ban, Banknote, BedDouble, Building2, CalendarClock,
   CalendarMinus, CalendarPlus, Check, ChevronDown, ChevronRight, Contact, Ellipsis, Equal, Eraser, Globe, Hourglass, IdCard,
   Lock, LogIn, LogOut, Mail, MessageSquare, Minus, MoonStar, Package, PackagePlus, Pencil, Phone, PiggyBank, Plus, Printer, Receipt,
-  RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, Users, Wallet, X,
+  RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, UserPlus, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -21,6 +21,7 @@ import {
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
+import { rolePath } from '../lib/roles'
 import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
 import { AllocateRoomDialog } from './ReservationsPage'
@@ -535,7 +536,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
       if (b.deposit) out.push({ id: `d${b.id}`, date: b.created_at, at: b.created_at, kind: 'Deposit', detail: where, ref: '', payer: b.guest_name, amount: Number(b.deposit), src: { b, p: depositPayment(b) } })
       for (const p of b.payments ?? []) {
         // Only real money gets a receipt — pay-later markers carry no amount.
-        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, at: p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 && !p.voided_at ? { b, p: receiptPayment(p) } : undefined, pay: { b, p }, voided: !!p.voided_at })
+        out.push({ id: `p${p.id}`, date: p.paid_at ?? p.created_at, at: p.created_at, kind: p.method_label, detail: where, ref: [p.receipt_number, p.reference, p.note, p.created_by_name && `by ${p.created_by_name}`].filter(Boolean).join(' · '), payer: p.payer, amount: Number(p.amount), src: Number(p.amount) > 0 && !p.voided_at ? { b, p: receiptPayment(p) } : undefined, pay: { b, p }, voided: !!p.voided_at })
       }
     }
     return out.sort((a, b) => b.at.localeCompare(a.at))
@@ -561,8 +562,10 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
     const active = (bookings ?? []).filter((b) => b.status === 'occupied' || b.status === 'reserved')
     return active.find((b) => b.status === 'occupied') ?? [...active].sort((a, b) => a.start.localeCompare(b.start))[0] ?? null
   }, [bookings])
+  // Nights still to sleep — the booked span less the nights already slept,
+  // matching how the bill and the checkout dialog count them.
   const nightsLeft = current && current.kind !== 'day_rest'
-    ? Math.max(0, Math.ceil((new Date(current.end).getTime() - Math.max(now, new Date(current.start).getTime())) / DAY))
+    ? Math.max(0, current.nights - Math.max(0, Math.ceil((now - new Date(current.start).getTime()) / DAY)))
     : 0
   // The signed position on the bill — what's owed on it, or the advance
   // overpaid past it.
@@ -907,9 +910,23 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                   {foreign(current) ? (
                     <Pill tone="slate"><Building2 className="mr-1 inline size-3" />Stay at {current.branch_name}</Pill>
                   ) : current.status === 'reserved' ? (
-                    <Button t={t} onClick={() => setCheckingIn(current)}>
-                      <LogIn className="size-3.5" /> Check in
-                    </Button>
+                    <>
+                      <Button t={t} onClick={() => setCheckingIn(current)}>
+                        <LogIn className="size-3.5" /> Check in
+                      </Button>
+                      {/* Give the reserved room to a different client — the
+                          check-in form opens on it and asks whether their
+                          booking loses the room or moves. Only the
+                          receptionist's desk has the check-in route. */}
+                      {current.room != null && me.role === 'branch_receptionist' && (
+                        <Button
+                          t={t} variant="ghost"
+                          onClick={() => nav(`${rolePath(me.role)}/register-client/check-in`, { state: { room: current.room } })}
+                        >
+                          <UserPlus className="size-3.5" /> Check in another client
+                        </Button>
+                      )}
+                    </>
                   ) : null}
                 </div>
               </>
@@ -1099,7 +1116,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {checkingOut && (
           <CheckoutSettle
-            t={t} b={checkingOut} me={me} busy={busy === checkingOut.id}
+            t={t} b={checkingOut} busy={busy === checkingOut.id}
             onClose={() => setCheckingOut(null)}
             onConfirm={(req, movedTo) => {
               const b = checkingOut
@@ -1117,7 +1134,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {cancelling && (
           <CancelStay
-            t={t} b={cancelling} me={me}
+            t={t} b={cancelling}
             onClose={() => setCancelling(null)}
             onDone={(next, settle, amount) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -1129,7 +1146,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {paying && (
           <PayStay
-            t={t} b={paying.b} late={paying.late} me={me} credit={Number(c.credit)}
+            t={t} b={paying.b} late={paying.late} credit={Number(c.credit)}
             onClose={() => setPaying(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -1189,7 +1206,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
         )}
         {adding && (
           <AddPackage
-            t={t} b={adding} me={me}
+            t={t} b={adding}
             onClose={() => setAdding(null)}
             onDone={(next, applied) => {
               setData((l) => l?.map((x) => (x.id === next.id ? next : x)) ?? null)
@@ -1653,7 +1670,7 @@ function EditClient({ t, c, onClose, onDone }: {
               <Textarea t={t} label="Notes & special requests" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
             </div>
           </div>
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -1729,7 +1746,7 @@ function SuspendClient({ t, c, onClose, onDone }: {
             {c.name} won't be able to make new bookings at this branch while suspended. Their stays, transactions and vouchers stay on record, and you can reinstate them any time.
           </p>
           <Input t={t} label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. damaged property, repeated no-shows" autoComplete="off" />
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -1856,7 +1873,7 @@ function ClearClient({ t, c, me, onClose, onDone }: {
               </ul>
             </fieldset>
           )}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -1875,10 +1892,9 @@ function ClearClient({ t, c, me, onClose, onDone }: {
  *  early departure releases (paid money past the repriced bill) refunds
  *  through a channel, stays with the house, or moves onto another client's
  *  account as their advance credit. */
-function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
+function CheckoutSettle({ t, b, busy, onClose, onConfirm }: {
   t: WorkspaceTheme
   b: Booking
-  me: Employee
   busy: boolean
   onClose: () => void
   /** The picked client's name comes back with the request so the flash can say
@@ -1919,10 +1935,8 @@ function CheckoutSettle({ t, b, me, busy, onClose, onConfirm }: {
 
   // Refunds leave through the open till — same gate collecting money has.
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const tillBlock = !tills.resolved ? ''
-    : !open ? 'The till is closed — open it on the Counter page before handing money out.'
-    : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
+    : !open ? 'The till is closed — open it on the Counter page before handing money out.' : ''
 
   const refundOff = settle === 'refund' && held > 0 && !!tillBlock
   const transferOff = settle === 'transfer' && !target
@@ -2621,7 +2635,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
               </p>
             )}
           </section>
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -2919,7 +2933,7 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
             </p>
           )}
 
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -2967,10 +2981,9 @@ const cancelText = (b: Booking, settle: CancelSettle, amount: number, next: Book
 /** Cancelling a live stay — the receptionist picks what happens to money the
  *  guest already paid: withdraw it as a refund through a till channel, turn
  *  it into a redeemable voucher, or keep it on record as a refund due. */
-function CancelStay({ t, b, me, onClose, onDone }: {
+function CancelStay({ t, b, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
-  me: Employee
   onClose: () => void
   onDone: (next: Booking, settle: CancelSettle, amount: number) => void
 }) {
@@ -2995,10 +3008,8 @@ function CancelStay({ t, b, me, onClose, onDone }: {
 
   // Refunds leave through the open till — same gate collecting money has.
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const tillBlock = !tills.resolved ? ''
-    : !open ? 'The till is closed — open it on the Counter page before handing money out.'
-    : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can hand money out.` : ''
+    : !open ? 'The till is closed — open it on the Counter page before handing money out.' : ''
 
   const opts: { id: CancelSettle; icon: LucideIcon; title: string; detail: string; off?: string }[] = [
     { id: 'refund', icon: Banknote, title: 'Withdraw the balance', detail: `Hand ${formatMoney(paid)} back to the guest now — pick the channel below.`, off: tillBlock || undefined },
@@ -3097,7 +3108,7 @@ function CancelStay({ t, b, me, onClose, onDone }: {
               Nothing was collected on this booking — cancelling just frees the room for its period.
             </p>
           )}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -3159,7 +3170,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
   const startMs = new Date(b.start).getTime()
   const endMs = new Date(b.end).getTime()
-  const nightsLeft = now <= startMs ? b.nights : Math.max(0, Math.ceil((endMs - now) / DAY))
+  // Nights still movable — the booked span less the nights already slept, the
+  // same count the server prices the change on. A day rest prices flat, so
+  // none of it has slept.
+  const nightsLeft = Math.max(0, b.nights - (b.kind === 'day_rest' ? 0 : Math.max(0, Math.ceil((now - startMs) / DAY))))
   const changeFrom = Math.max(now, startMs)
   // The credit's basis — the agreed rate when the desk settled one, else the
   // room's listed price. The server credits the same, so direction and quote match.
@@ -3497,7 +3511,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
               )}
             </>
           )}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -3555,13 +3569,12 @@ const voidText = (a: PaymentVoidResult['applied']) => {
  *  Money needs the counter till open and, for a receptionist, it must be their
  *  own session. `late` pre-sets the hours overstayed past checkout — the
  *  "Late check out" menu action. */
-function PayStay({ t, b, late, me, credit, onClose, onDone }: {
+function PayStay({ t, b, late, credit, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
   /** Bill hours overstayed past checkout — a charge row lands on the bill and
    *  this payment settles it; the desk edits the amount. */
   late?: boolean
-  me: Employee
   /** The client's outstanding house-held credit — offered to settle the charge. */
   credit?: number
   onClose: () => void
@@ -3610,7 +3623,6 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
   // 'later' and 'balance' move no money — both are marker rows.
   const marker = method === 'later' || method === 'balance'
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   // Money paid earlier files into the till open now by default — the pick to
   // a past session appears when the paid time falls outside its window, and
   // stands in for an open till entirely while the counter is shut.
@@ -3634,11 +3646,12 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tillNeeded, shownPaidAt, till, open?.id, tillPicks.sessions])
-  // A picked session stands in for an open till; only another receptionist's
-  // live till still blocks collecting.
+  // A picked session stands in for an open till; only a shut counter with no
+  // session picked blocks collecting — another receptionist's live till
+  // doesn't (the collection files under this updater's name).
   const tillBlock = !tills.resolved ? ''
     : !open ? (till ? '' : 'The till is closed — pick the session this money was received in.')
-    : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
+    : ''
 
   const endMs = new Date(b.end).getTime()
   // Extra nights bill at the stay's effective rate — the agreed rate when the
@@ -4004,7 +4017,7 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
           />
 
           {tillBlock && !marker && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -4026,10 +4039,9 @@ function PayStay({ t, b, late, me, credit, onClose, onDone }: {
  *  who it's for, and collect the price on the spot (or leave it on the bill).
  *  Collecting needs the counter till open and, for a receptionist, their own
  *  session — same rule as a top-up. */
-function AddPackage({ t, b, me, onClose, onDone }: {
+function AddPackage({ t, b, onClose, onDone }: {
   t: WorkspaceTheme
   b: Booking
-  me: Employee
   onClose: () => void
   onDone: (next: Booking, applied: AddPackageResult['applied']) => void
 }) {
@@ -4061,10 +4073,8 @@ function AddPackage({ t, b, me, onClose, onDone }: {
   }, [busy, onClose])
 
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const tillBlock = !tills.resolved ? ''
-    : !open ? 'The till is closed — open it on the Counter page before collecting money.'
-    : !mine ? `${open.opened_by_name ?? 'Another receptionist'} has the till open — only they can collect.` : ''
+    : !open ? 'The till is closed — open it on the Counter page before collecting money.' : ''
 
   const sellable = (catalogue.data ?? []).filter((p) => p.status === 'active')
   const party = [b.guest_name, ...(b.companions ?? []).map((c) => c.name)]
@@ -4220,7 +4230,7 @@ function AddPackage({ t, b, me, onClose, onDone }: {
           )}
 
           {payNow && method !== 'later' && tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
@@ -4348,7 +4358,7 @@ function EditBill({ t, b, rooms, onClose, onDone }: {
                 : 'Enter the new billing total.'}
             </p>
           )}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">

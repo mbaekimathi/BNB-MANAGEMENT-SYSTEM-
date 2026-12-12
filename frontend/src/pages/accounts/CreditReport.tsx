@@ -76,7 +76,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   // Every booking — live debt isn't all `credit` yet: a guest still in their
   // room can owe just as much as one who already left on credit.
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   /** Period-touched and live stays ride along — a debtor whose stay predates
@@ -88,7 +88,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
     /** Credit check-outs in the period — a settled debt (back to `completed`)
      *  drops straight off the list. */
-    const rows = rowsOf(all.filter((b) => b.status === 'credit'), inRange)
+    const rows = rowsOf(all.filter((b) => b.status === 'credit' && forStaff(b.created_by)), inRange)
     /** Live debtors — every booking still owing money right now, whatever its
      *  status. A cancelled stay's bill is notional, so it's excluded. Rollup
      *  per client — several owing stays roll into one line of debt. */
@@ -96,7 +96,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     for (const b of all) {
       // Owed on the bill — what's billed past what's settled.
       const balance = Number(b.due)
-      if (b.status === 'cancelled' || balance <= 0) continue
+      if (b.status === 'cancelled' || balance <= 0 || !forStaff(b.created_by)) continue
       const key = clientKey(b)
       const c = byClient.get(key) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, billed: 0, paid: 0, balance: 0 }
       c.stays += 1
@@ -121,7 +121,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       outstanding: sum(clients.map((c) => c.balance)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO])
+  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO, staffFilter.selected])
 
   const ready = Boolean(bookings.data && touched.data && activeStays.data)
   const error = bookings.error || touched.error || activeStays.error
@@ -129,7 +129,7 @@ function CreditReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); tillsApi.reload() }} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); tillsApi.reload() }} ready={ready} title="Credit payments report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

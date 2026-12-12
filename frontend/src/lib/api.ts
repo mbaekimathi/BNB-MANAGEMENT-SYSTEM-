@@ -39,6 +39,10 @@ export interface Employee {
   branch: number | null
   branch_name: string | null
   branch_detail: BranchInfo | null
+  /** Shared front-desk account — the branch it serves, else null. Desk writes
+   *  from one must carry a `staff_code` so the record files under the staff
+   *  member whose code approved it instead of the shared sign-in. */
+  reception_of: number | null
   last_login: string | null
   created_at: string
 }
@@ -98,6 +102,36 @@ api.interceptors.request.use((config) => {
 
 let refreshing: Promise<string | null> | null = null
 
+/** The mounted staff-code prompt — `StaffCodeGate` registers it while the
+ *  workspace is open; outside it (auth pages) there's nobody to ask, so a
+ *  `staff_code` bounce just surfaces as the field error it is. */
+let staffCodeAsker: ((message?: string) => Promise<string | null>) | null = null
+export function setStaffCodeAsker(ask: typeof staffCodeAsker) {
+  staffCodeAsker = ask
+}
+
+/** Inject `staff_code` into a request body for the approval retry — JSON
+ *  strings and plain objects merge at the top level, arrays at the first
+ *  element (matching the backend's `data[0]` read), FormData sets the key. */
+function withStaffCode(data: unknown, code: string): unknown {
+  if (data instanceof FormData) {
+    data.set('staff_code', code)
+    return data
+  }
+  let body: unknown = data
+  if (typeof data === 'string') {
+    if (!data) return JSON.stringify({ staff_code: code })
+    try {
+      body = JSON.parse(data)
+    } catch {
+      return data
+    }
+  }
+  if (Array.isArray(body)) return JSON.stringify([{ ...(body[0] as object), staff_code: code }, ...body.slice(1)])
+  if (body && typeof body === 'object') return JSON.stringify({ ...(body as object), staff_code: code })
+  return JSON.stringify({ staff_code: code })
+}
+
 /** Fired on window when the session can't be recovered — AuthContext listens and logs out. */
 export const SESSION_EXPIRED = 'haven:session-expired'
 
@@ -122,7 +156,23 @@ api.interceptors.response.use(
     return res
   },
   async (error: AxiosError) => {
-    const original = error.config as (typeof error.config & { _retry?: boolean }) | undefined
+    const original = error.config as (typeof error.config & { _retry?: boolean; _staffCodeTries?: number }) | undefined
+    /** A desk write bounced on `staff_code` — a shared front-desk account must
+     *  approve with a named member's 6-digit code. Ask (up to three tries, so
+     *  a mistyped code re-asks), inject it into the body and retry; a
+     *  cancelled prompt surfaces the original error. */
+    if (error.response?.status === 400 && original && (original._staffCodeTries ?? 0) < 3) {
+      const data = error.response.data as Record<string, unknown> | undefined
+      if (data && typeof data === 'object' && 'staff_code' in data && staffCodeAsker) {
+        original._staffCodeTries = (original._staffCodeTries ?? 0) + 1
+        const field = data.staff_code
+        const code = await staffCodeAsker(Array.isArray(field) ? String(field[0]) : String(field))
+        if (code) {
+          original.data = withStaffCode(original.data, code)
+          return api(original)
+        }
+      }
+    }
     if (error.response?.status === 401 && original && !original.url?.includes('/auth/login')) {
       if (!original._retry) {
         original._retry = true

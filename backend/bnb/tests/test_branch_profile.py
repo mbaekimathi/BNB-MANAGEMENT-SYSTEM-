@@ -90,20 +90,18 @@ class BranchProfileTests(APITestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("role_themes", r.json())
 
-    def test_manager_sets_shift_roles_and_session_reports(self):
+    def test_manager_sets_shift_roles(self):
         self.client.force_authenticate(self.mgr)
         r = self.client.patch("/api/bnb/my-branch/", {
             "shift_clock_in": "08:00",
             "shift_clock_out": "20:00",
             "shift_roles": ["branch_receptionist", "branch_employee", "branch_employee"],
-            "reports_by_session": True,
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         data = r.json()
         self.assertEqual(data["shift_clock_in"], "08:00:00")
         self.assertEqual(data["shift_clock_out"], "20:00:00")
         self.assertEqual(data["shift_roles"], ["branch_receptionist", "branch_employee"])
-        self.assertTrue(data["reports_by_session"])
 
     def test_shift_times_and_roles_are_validated(self):
         self.client.force_authenticate(self.mgr)

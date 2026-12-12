@@ -47,11 +47,11 @@ export default function WithdrawalStatement(props: AccountPageProps) {
   )
 }
 
-function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
+function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean, forStaff: (id: number | null | undefined) => boolean): Row[] {
   const rows: Row[] = []
   for (const b of bookings)
     for (const p of b.payments ?? []) {
-      if (p.method !== 'withdrawal' || p.voided_at || !inRange(fileTime(p))) continue
+      if (p.method !== 'withdrawal' || p.voided_at || !inRange(fileTime(p)) || !forStaff(p.created_by)) continue
       rows.push({
         key: p.id, booking: b.id, ckey: clientKey(b), when: fileTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', roomId: b.room, receipt: p.receipt_number || '—', reference: p.reference || '—',
@@ -62,7 +62,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function WithdrawalStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText, profile } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   /** Stays touched inside the period, bounded server-side — money filed in
@@ -74,7 +74,7 @@ function WithdrawalStatementBody({ t, me, item, branch, scope }: AccountPageProp
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
-    const rows = rowsOf(all, inRange)
+    const rows = rowsOf(all, inRange, forStaff)
     /** Rollup per client — several withdrawals roll into one line holding
      *  every transaction code they used. */
     const byId = new Map(all.map((b) => [b.id, b]))
@@ -99,7 +99,7 @@ function WithdrawalStatementBody({ t, me, item, branch, scope }: AccountPageProp
       refunded: sum(rows.filter((r) => r.amount < 0).map((r) => -r.amount)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, fromD, toD, fromISO, toISO])
+  }, [bookings.data, fromD, toD, fromISO, toISO, staffFilter.selected])
 
   const ready = Boolean(bookings.data)
   const error = bookings.error
@@ -107,7 +107,7 @@ function WithdrawalStatementBody({ t, me, item, branch, scope }: AccountPageProp
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title="Withdrawal statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} ready={ready} title="Withdrawal statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

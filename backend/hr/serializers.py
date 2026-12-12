@@ -62,8 +62,6 @@ class EmployeeUpdateSerializer(serializers.ModelSerializer):
     def validate_code(self, value):
         if User.objects.filter(code=value).exclude(pk=self.instance.pk).exists():
             raise serializers.ValidationError("Another employee already uses this code.")
-        if Branch.objects.filter(code=value).exists():
-            raise serializers.ValidationError("This code is already used by a branch.")
         return value
 
     def validate_phone(self, value):
@@ -211,7 +209,7 @@ class TeamMemberUpdateSerializer(EmployeeUpdateSerializer):
 class _EmployeeLinked(serializers.ModelSerializer):
     employee = EmployeeBriefSerializer(read_only=True)
     employee_id = serializers.PrimaryKeyRelatedField(
-        source="employee", queryset=User.objects.all(), write_only=True
+        source="employee", queryset=User.objects.filter(reception_of__isnull=True), write_only=True
     )
 
     def validate(self, attrs):

@@ -8,7 +8,7 @@ import { bnb, checkoutRelease, clientKey, enabledMethods, PAYMENT_METHODS, useBr
 import { formatMoney, useApi } from '../lib/hr'
 import { departCountdown, fmtTime, markAllNoticesRead, sameDay, useDeskNotices, type DeskNotice } from '../lib/notifications'
 import { clientPath } from '../lib/roles'
-import { useNow } from '../lib/time'
+import { useNow, usePoll } from '../lib/time'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
 /** When a notice fired — a clock time today, date + time for older ones. */
@@ -166,12 +166,8 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
   const [flash, setFlash] = useState({ text: '', bad: false })
 
   // Keep live status fresh — a check-out done elsewhere flips the row to resolved.
-  useEffect(() => {
-    const t = setInterval(bookings.reload, 60_000)
-    const u = setInterval(transfers.reload, 30_000)
-    return () => { clearInterval(t); clearInterval(u) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  usePoll(bookings.reload, 60_000)
+  usePoll(transfers.reload, 30_000)
   /** Keys unread when the page opened — they keep a "New" tag so the
    *  receptionist can still tell what just landed. */
   const [fresh] = useState(() => new Set(notices.filter((n) => !n.read).map((n) => n.key)))

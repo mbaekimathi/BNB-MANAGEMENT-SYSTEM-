@@ -1,6 +1,6 @@
-import { motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Columns2, ConciergeBell, Construction, Contact, Crown, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Presentation, Search, Sofa, Sparkles, Star, Ticket, Timer, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Calculator, CalendarDays, Columns2, ConciergeBell, Construction, Contact, Crown, DoorClosed, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, LogOut, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Presentation, Search, Sofa, Sparkles, Star, Sunrise, Ticket, Timer, Users, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { Empty, Loading, Select } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
@@ -8,11 +8,12 @@ import { WorkspaceLayout, type SidebarAnchor } from '../components/workspace/Wor
 import { useAuth } from '../context/AuthContext'
 import type { Employee } from '../lib/api'
 import { clientPath, isBranchRole, rolePath } from '../lib/roles'
-import { greetingFor, useNow } from '../lib/time'
+import { dayBound, elapsed, fmtT, greetingFor, useNow, usePoll } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
-import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, type Booking, type Branch, type Room, type RoomType } from '../lib/bnb'
+import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, TILL_CHANGED, useBranchProfile, type Booking, type Branch, type Room, type RoomType, type TillSession } from '../lib/bnb'
 import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
+import { CloseTillDialog, OpenTillDialog } from './accounts/Counter'
 
 // Each workspace page is its own chunk — the first paint only downloads the
 // layout plus the page being opened, not every page in the app.
@@ -30,6 +31,7 @@ const KioskReportsPage = lazy(() => import('./KioskReportsPage'))
 const KioskSellPage = lazy(() => import('./KioskSellPage'))
 const AllTransactionsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.AllTransactionsPage })))
 const CheckOutsPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.CheckOutsPage })))
+const ProceedPage = lazy(() => import('./GuestsInHousePage').then((m) => ({ default: m.ProceedPage })))
 const NotificationsPage = lazy(() => import('./NotificationsPage'))
 const ReferralsPage = lazy(() => import('./ReferralsPage'))
 const ReservationsPage = lazy(() => import('./ReservationsPage'))
@@ -82,6 +84,15 @@ const CLIENT_PORTAL_LINKS: SidebarAnchor[] = [
   { id: 'cp-history', label: 'Stay history', icon: History },
 ]
 
+/** The guests-in-house action boards — check the departing out, roll the
+ *  staying-on to the next day. Their sidebar keeps links between the three
+ *  boards (in-house, check-out, proceed) instead of the module's nav. */
+const GUEST_BOARD_LINKS = (base: string): SidebarAnchor[] => [
+  { id: 'in-house', label: 'In house', icon: Users, to: `${base}/guests-in-house/in-house` },
+  { id: 'check-out', label: 'Check out clients', icon: LogOut, to: `${base}/guests-in-house/check-out` },
+  { id: 'proceed', label: 'Proceed to next day', icon: CalendarDays, to: `${base}/guests-in-house/proceed` },
+]
+
 function Overview({ workspace, user, basePath }: { workspace: Workspace; user: Employee; basePath: string }) {
   const t = workspace.theme
   const now = useNow(60_000)
@@ -106,11 +117,18 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
         <>
           <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
             <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
-            <h2 className={`relative text-2xl sm:text-3xl ${t.heading}`}>
-              {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
-            </h2>
-            <p className={`relative mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
-            <DeskRoomStats t={t} branch={branchId} />
+            <MoodFloaters />
+            <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center">
+              <div className="min-w-0 flex-1">
+                <h2 className={`text-2xl sm:text-3xl ${t.heading}`}>
+                  {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
+                  <WavingHand />
+                </h2>
+                <p className={`mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
+                <DeskRoomStats t={t} branch={branchId} />
+              </div>
+              <DaySessionClock t={t} me={user} basePath={basePath} />
+            </div>
           </section>
           <FrontDeskRooms
             t={t}
@@ -377,6 +395,234 @@ function DeskRoomStats({ t, branch }: { t: WorkspaceTheme; branch?: number }) {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** Slow-drifting emojis behind the desk greeting — each on its own lazy float
+ *  cycle, kept faint so they read as ambience, not decoration noise. */
+const GREETING_FLOATERS = [
+  { e: '✨', left: '4%', top: '14%', size: '1rem', dur: 6.5, delay: 0 },
+  { e: '🛎️', left: '44%', top: '6%', size: '1.15rem', dur: 8, delay: 1.1 },
+  { e: '☕', left: '82%', top: '72%', size: '1rem', dur: 7.5, delay: 0.6 },
+  { e: '💛', left: '62%', top: '84%', size: '0.9rem', dur: 6, delay: 2 },
+  { e: '🌿', left: '28%', top: '88%', size: '1rem', dur: 9, delay: 1.6 },
+]
+
+function MoodFloaters() {
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      {GREETING_FLOATERS.map((f, i) => (
+        <motion.span
+          key={i}
+          className="absolute opacity-40 dark:opacity-30"
+          style={{ left: f.left, top: f.top, fontSize: f.size }}
+          animate={{ y: [0, -10, 0], rotate: [-10, 10, -10] }}
+          transition={{ duration: f.dur, delay: f.delay, repeat: Infinity, ease: 'easeInOut' }}
+        >
+          {f.e}
+        </motion.span>
+      ))}
+    </div>
+  )
+}
+
+/** The wave next to the greeting — loops a friendly hello. */
+function WavingHand() {
+  return (
+    <motion.span
+      aria-hidden
+      className="ml-2 inline-block"
+      style={{ transformOrigin: '70% 70%' }}
+      animate={{ rotate: [0, 16, -8, 16, -4, 10, 0] }}
+      transition={{ duration: 1.8, repeat: Infinity, repeatDelay: 1.4, ease: 'easeInOut' }}
+    >
+      👋
+    </motion.span>
+  )
+}
+
+/** The clock's emotion — a gently wobbling face that pops between
+ *  expressions as the session's mood changes. */
+function MoodFace({ emoji, className = 'text-2xl' }: { emoji: string; className?: string }) {
+  return (
+    <motion.span
+      key={emoji}
+      aria-hidden
+      className={`inline-block ${className}`}
+      initial={{ scale: 0.3, opacity: 0, rotate: -24 }}
+      animate={{ scale: 1, opacity: 1, rotate: [0, -12, 12, -6, 0], y: [0, -4, 0] }}
+      transition={{
+        scale: { type: 'spring', stiffness: 300, damping: 14 },
+        opacity: { duration: 0.25 },
+        rotate: { duration: 2.8, repeat: Infinity, ease: 'easeInOut' },
+        y: { duration: 2.4, repeat: Infinity, ease: 'easeInOut' },
+      }}
+    >
+      {emoji}
+    </motion.span>
+  )
+}
+
+/** How the clock feels about the day — cheerful while it runs, antsy as
+ *  closing nears, asleep once the day is done or never started. */
+const sessionMood = (open: boolean, leftMs: number | null): { emoji: string; line: string } => {
+  if (!open) return { emoji: '😴', line: 'Desk asleep — no day session yet' }
+  if (leftMs != null && leftMs <= 0) return { emoji: '🌙', line: 'Past closing — time to wrap up' }
+  if (leftMs != null && leftMs <= 3_600_000) return { emoji: '😅', line: 'Closing time is coming up' }
+  return { emoji: '😊', line: 'Day session running smoothly' }
+}
+
+const CLOCK_TICKS = Array.from({ length: 60 }, (_, i) => i)
+
+/** A live analog face — hour and minute hands plus a ticking second hand,
+ *  with the share of the branch day already run as a coloured rim arc. */
+function WallClock({ now, progress, tone, className = 'size-36 sm:size-40' }: { now: Date; progress: number | null; tone: string; className?: string }) {
+  const C = 2 * Math.PI * 74
+  const hrDeg = (now.getHours() % 12) * 30 + now.getMinutes() * 0.5
+  const minDeg = now.getMinutes() * 6 + now.getSeconds() * 0.1
+  const secDeg = now.getSeconds() * 6
+  return (
+    <div className={`relative ${className}`}>
+      <svg viewBox="0 0 160 160" className="absolute inset-0 size-full -rotate-90" aria-hidden>
+        <circle cx="80" cy="80" r="74" fill="none" strokeWidth="5" className="stroke-slate-500/20" />
+        {progress != null && (
+          <circle
+            cx="80" cy="80" r="74" fill="none" strokeWidth="5" strokeLinecap="round"
+            className={`transition-[stroke-dashoffset] duration-1000 ease-linear ${tone}`}
+            strokeDasharray={C}
+            strokeDashoffset={C * (1 - progress)}
+          />
+        )}
+      </svg>
+      <div className="absolute inset-[10px] rounded-full bg-white/70 shadow-inner ring-1 ring-slate-900/10 dark:bg-slate-900/60 dark:ring-white/15">
+        {CLOCK_TICKS.map((i) => (
+          <span key={i} className="absolute inset-0" style={{ transform: `rotate(${i * 6}deg)` }}>
+            <span className={`absolute left-1/2 top-[3%] -translate-x-1/2 rounded-full ${i % 5 === 0 ? 'h-[8%] w-[2px] bg-slate-500/70 dark:bg-slate-300/60' : 'h-[4%] w-px bg-slate-400/40 dark:bg-slate-500/40'}`} />
+          </span>
+        ))}
+        <span className="absolute inset-0" style={{ transform: `rotate(${hrDeg}deg)` }}>
+          <span className="absolute bottom-1/2 left-1/2 h-[24%] w-[4px] -translate-x-1/2 rounded-full bg-slate-800 dark:bg-slate-100" />
+        </span>
+        <span className="absolute inset-0" style={{ transform: `rotate(${minDeg}deg)` }}>
+          <span className="absolute bottom-1/2 left-1/2 h-[36%] w-[3px] -translate-x-1/2 rounded-full bg-slate-700 dark:bg-slate-200" />
+        </span>
+        <span className="absolute inset-0 transition-transform duration-200" style={{ transform: `rotate(${secDeg}deg)` }}>
+          <span className="absolute bottom-1/2 left-1/2 h-[42%] w-px -translate-x-1/2 rounded-full bg-rose-500" />
+          <span className="absolute left-1/2 top-1/2 h-[12%] w-px -translate-x-1/2 rounded-full bg-rose-500" />
+        </span>
+        <span className="absolute left-1/2 top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-rose-500 ring-2 ring-white/80 dark:ring-slate-800" />
+      </div>
+    </div>
+  )
+}
+
+/** The branch's day session drawn as a wall clock on the reception
+ *  dashboard — the face ticks live, the rim arc counts the day down to the
+ *  branch's closing time, and the counter + end-day actions sit beneath it.
+ *  Receptionists only: the shared session doubles as their clock-in. */
+function DaySessionClock({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
+  const gated = me.role === 'branch_receptionist' && !!me.branch
+  const { data: open, reload, resolved } = useApi(async () => (gated ? await bnb.currentTill() : null), [gated])
+  const profile = useBranchProfile().data
+  const now = useNow(1000)
+  const [busy, setBusy] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [closing, setClosing] = useState<TillSession | null>(null)
+
+  usePoll(reload, 30_000, gated)
+
+  // A till action anywhere in the app (open/close) refreshes the clock at once.
+  useEffect(() => {
+    if (!gated) return
+    window.addEventListener(TILL_CHANGED, reload)
+    return () => window.removeEventListener(TILL_CHANGED, reload)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gated])
+
+  if (!gated) return null
+
+  const bound = dayBound(profile?.closes_at, now)
+  const leftMs = bound ? bound.getTime() - now.getTime() : null
+  const ranMs = open ? now.getTime() - Date.parse(open.opened_at) : 0
+  const progress = open && bound ? Math.min(1, Math.max(0, ranMs / (bound.getTime() - Date.parse(open.opened_at)))) : null
+  // Ending the day waits on the branch's set closing time — a session still
+  // open from an earlier day is already past its own bound. The backend
+  // enforces the same bound (the manager role closes early).
+  const endable = !!open && (!bound || now >= bound || Date.parse(open.opened_at) < new Date(now).setHours(0, 0, 0, 0))
+  const closesLabel = profile?.closes_at?.slice(0, 5)
+  const mood = sessionMood(!!open, leftMs)
+  const tone = leftMs == null ? 'stroke-emerald-500' : leftMs <= 0 ? 'stroke-rose-500' : leftMs <= 3_600_000 ? 'stroke-amber-500' : 'stroke-emerald-500'
+
+  /** The close dialog needs the full session (expected figures) — the clock
+   *  polls only the light status, so it's fetched on tap. */
+  const endDay = async () => {
+    setBusy(true)
+    try {
+      const list = await bnb.tills({ open: '1' })
+      const s = list.find((x) => x.id === open?.id) ?? list[0]
+      if (s) setClosing(s)
+    } catch { /* leave the clock alone on a failed fetch */ } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className={`relative w-full shrink-0 overflow-hidden p-3 sm:p-4 lg:w-auto ${t.radius} ${t.chip}`}>
+      <div className="flex items-center gap-3.5 sm:gap-4">
+        <WallClock now={now} progress={progress} tone={tone} className="size-24 shrink-0 sm:size-28" />
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5">
+            <MoodFace emoji={mood.emoji} className="text-base" />
+            <span className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${t.muted}`}>Day session</span>
+          </p>
+          {!resolved ? (
+            <div className="mt-2 h-9 w-32 animate-pulse rounded-lg bg-current opacity-10" />
+          ) : open ? (
+            <>
+              <p className={`mt-0.5 flex flex-wrap items-baseline gap-x-2 text-lg font-bold leading-tight tabular-nums ${t.heading}`}>
+                {leftMs != null ? elapsed(Math.max(0, leftMs)) : elapsed(ranMs)}
+                <span className={`text-[11px] font-normal ${t.muted}`}>
+                  {leftMs != null
+                    ? leftMs > 0
+                      ? `left · ends 🌙 ${closesLabel}`
+                      : 'past closing 🌙'
+                    : 'running ✨'}
+                </span>
+              </p>
+              <p className={`mt-0.5 truncate text-[11px] ${t.muted}`}>
+                {mood.line} · 🚪 {fmtT(open.opened_at)}{open.opened_by_name ? ` by ${open.opened_by_name}` : ''}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Link to={`${basePath}/accounts/counter`} className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold ${t.radius} ${t.navIdle}`}>
+                  <Calculator className="size-3" /> Counter
+                </Link>
+                <button
+                  type="button" disabled={busy || !endable} onClick={endDay}
+                  title={!endable && closesLabel ? `The day can be ended at ${closesLabel}` : 'End the day'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}
+                >
+                  <DoorClosed className="size-3" /> {busy ? 'Loading…' : 'End the day'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className={`mt-1 text-xs ${t.muted}`}>No day session is open — start the day to wake the desk. ✨</p>
+              <button
+                type="button" onClick={() => setOpening(true)}
+                className={`mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold ${t.radius} ${t.navActive}`}
+              >
+                <Sunrise className="size-3" /> Start the day
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <AnimatePresence>
+        {opening && <OpenTillDialog t={t} me={me} onClose={() => setOpening(false)} onSaved={() => { setOpening(false); reload() }} />}
+        {closing && <CloseTillDialog t={t} me={me} session={closing} onClose={() => setClosing(null)} onSaved={() => { setClosing(null); reload() }} />}
+      </AnimatePresence>
     </div>
   )
 }
@@ -1037,6 +1283,8 @@ export default function RolePage() {
         <DayRestPage item={active} t={workspace.theme} me={user} />
       ) : active.slug === 'check-out' ? (
         <CheckOutsPage item={active} t={workspace.theme} me={user} />
+      ) : active.slug === 'proceed' ? (
+        <ProceedPage item={active} t={workspace.theme} me={user} />
       ) : active.slug === 'in-house' ? (
         <GuestsInHousePage item={active} t={workspace.theme} me={user} />
       ) : (
@@ -1147,7 +1395,9 @@ export default function RolePage() {
           ? /** The portal's way out sits first — "All clients" lands on the
              *  dashboard, then the in-page section anchors follow. */
             [{ id: 'all-clients', label: 'All clients', icon: Contact, to: basePath }, ...CLIENT_PORTAL_LINKS]
-          : undefined
+          : recep?.slug === 'guests-in-house' && ['in-house', 'check-out', 'proceed'].includes(active.slug)
+            ? GUEST_BOARD_LINKS(basePath).filter((a) => a.id !== active.slug)
+            : undefined
       }
       hideLinks={
         /** The kiosk is the guest self-service screen — its sidebar shows

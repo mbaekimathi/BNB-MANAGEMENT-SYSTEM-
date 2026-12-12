@@ -1,14 +1,15 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, AlertTriangle, Banknote, CheckCircle2, LogOut, Timer, X } from 'lucide-react'
+import { AlarmClock, Banknote, CheckCircle2, LogOut, Timer, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { Button, Pill } from '../hr/ui'
+import { Button, Flash, Pill } from '../hr/ui'
 import { parseApiError, type Employee } from '../../lib/api'
 import { bnb, clientKey, enabledMethods, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type CheckoutRequest, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { chime, fmtTime } from '../../lib/notifications'
 import { clientPath } from '../../lib/roles'
-import { useNow } from '../../lib/time'
+import { useNow, usePoll } from '../../lib/time'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
 /** The grace hour after a stay's checkout deadline — the desk gets this long
@@ -288,7 +289,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, payOf
   const heldTotal = list.reduce((s, b) => s + Number(b.held), 0)
   /** Any row being checked out with money held needs the settle choice. */
   const settleNeeded = list.some((b) => actionOf(b) === 'checkout' && Number(b.held) > 0)
-  return (
+  return createPortal(
     <motion.div className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto p-3 sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <button type="button" aria-label="Remind me in 30 minutes" onClick={onSnooze} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
@@ -368,12 +369,7 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, payOf
               )}
             </span>
           )}
-          {flash && (
-            <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
-              <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
-              <span className="min-w-0">{flash}</span>
-            </p>
-          )}
+          <Flash message={flash} tone="red" />
           <div className="flex flex-wrap items-center justify-between gap-2">
             {list.length === 0 ? (
               <>
@@ -396,7 +392,8 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, payOf
           </div>
         </footer>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   )
 }
 
@@ -413,8 +410,13 @@ function NagDialog({ t, me, now, list, done, busy, flash, actionOf, okSet, payOf
  *  confirmed row lists what happened — the popup holds on those results a
  *  few seconds, then closes. Dismissing only snoozes 30 minutes; it
  *  re-pops until every overdue stay is confirmed. */
-export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
-  const bookings = useApi(() => bnb.bookings({ status: 'occupied' }))
+/** The occupied-bookings feed — the workspace shell already polls it for the
+ *  checkout notices, so it's handed in instead of fetched twice. */
+type BookingFeed = ReturnType<typeof useApi<Booking[]>>
+
+export function DepartureNags({ t, me, feed }: { t: WorkspaceTheme; me: Employee; feed?: BookingFeed }) {
+  const own = useApi(() => (feed ? Promise.resolve<Booking[]>([]) : bnb.bookings({ status: 'occupied' })), [!!feed])
+  const bookings = feed ?? own
   const now = useNow(30_000).getTime()
   const profile = useBranchProfile().data
   const methods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
@@ -435,12 +437,9 @@ export function DepartureNags({ t, me }: { t: WorkspaceTheme; me: Employee }) {
   const [hold, setHold] = useState(false)
   const rang = useRef(false)
 
-  // Stay fresh — departures and check-ins elsewhere land within a minute.
-  useEffect(() => {
-    const t = setInterval(bookings.reload, 60_000)
-    return () => clearInterval(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Stay fresh — departures and check-ins elsewhere land within a minute. A
+  // shared feed is already polled by the shell.
+  usePoll(bookings.reload, 60_000, !feed)
 
   /** Every occupied stay past the grace hour. A row confirmed here, or
    *  checked out elsewhere since the fetch, is stale — not due again. */

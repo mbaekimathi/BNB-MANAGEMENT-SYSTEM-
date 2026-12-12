@@ -101,7 +101,7 @@ export default function RoomReport(props: AccountPageProps) {
 }
 
 function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, overlaps, rangeText, profile , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch, activity_from: fromISO, activity_to: toISO }), [branch, fromISO, toISO])
@@ -137,20 +137,22 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  "Occupied" cell. Money filed inside the window on an older stay
      *  still lists via `moneyed`. */
     const live = all.filter(
-      (b) => b.status !== 'cancelled' && (inRange(b.start) || (b.status === 'occupied' && overlaps(b.start, b.end))),
+      (b) => b.status !== 'cancelled' && forStaff(b.created_by) && (inRange(b.start) || (b.status === 'occupied' && overlaps(b.start, b.end))),
     )
     /** Stays outside the window whose money still filed inside it — a past
      *  stay's credit repayment or a future stay's prepayment landed in the
      *  till, so the room's ledger lists them too (the general report's
      *  "moneyed" rule; a cancelled booking's real receipts count the same). */
     const stayIds = new Set(live.map((b) => b.id))
+    /** Money filed by the picked member pulls another member's booking into
+     *  their view — the row then shows only that member's own legs. */
     const moneyed = all.filter(
-      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p))),
+      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)),
     )
     const ledger = [...live, ...moneyed]
     /** Non-commission spending paid in the period — the Expense stat. */
     const spends = (expenses.data ?? []).filter(
-      (e) => e.category !== 'commission' && e.payment_status === 'paid' && inRange(e.created_at),
+      (e) => e.category !== 'commission' && e.payment_status === 'paid' && inRange(e.created_at) && forStaff(e.created_by),
     )
     const rows: StayRow[] = ledger.map((b) => {
       /** Money filed inside the period — nulled payments count as no money.
@@ -158,13 +160,13 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
        *  `paysIn` holds the legs the till counts as received; refund legs
        *  (money handed back) stay out of the channel figures and Total but
        *  still feed the balance so a refund re-opens what the guest owes. */
-      const pays = (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p)))
+      const pays = (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p)) && forStaff(p.created_by))
       const paysIn = pays.filter(moneyIn)
       const refunds = sum(pays.filter(refundLeg).map((p) => Number(p.amount)))
       /** Settled before the period — earlier payments plus the deposit when the
        *  booking itself predates the window. */
       const payBefore =
-        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from).map((p) => Number(p.amount))) +
+        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from && forStaff(p.created_by)).map((p) => Number(p.amount))) +
         (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
       /** Deposit received inside the period — money in though it has no channel. */
       const depositIn = Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? Number(b.deposit) : 0
@@ -264,7 +266,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       deposit: sum(rows.map((r) => Math.max(0, -r.closing))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, activeStays.data, rooms.data, expenses.data, fromD, toD, fromISO, toISO, wdCash])
+  }, [bookings.data, activeStays.data, rooms.data, expenses.data, fromD, toD, fromISO, toISO, staffFilter.selected, wdCash])
 
   /** Period length in days — nights sold ÷ room-nights available = occupancy. */
   const days = Math.max(1, Math.round((+new Date(`${toD}T00:00:00`) - +new Date(`${fromD}T00:00:00`)) / 86400000) + 1)
@@ -305,7 +307,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); activeStays.reload(); rooms.reload(); expenses.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} landscape />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); activeStays.reload(); rooms.reload(); expenses.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Room stay report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} landscape />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload() }} /></Panel>
@@ -573,7 +575,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 )}
               </p>
             )}
-            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
+            <CorrectionsPanel t={t} me={me} rows={(corrections.data ?? []).filter((c) => forStaff(c.corrected_by))} multi={scope === 'All branches'} />
           </SheetFrame>
         </>
       )}

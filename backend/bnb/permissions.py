@@ -146,38 +146,6 @@ class CanSellKiosk(BasePermission):
         return user.role in allowed
 
 
-class TillOwnerWriteOnly(BasePermission):
-    """While a till session is open at the branch, only the receptionist who
-    opened it may create or change records — everyone else stays read-only so
-    nothing is altered outside the accountable session. When no till is open
-    this passes; the existing per-endpoint checks already stop money records."""
-
-    message = "Another receptionist has the till open — you're in view-only mode until they close it."
-
-    def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
-        user = request.user
-        if not (user and user.is_authenticated):
-            return False
-        # A colleague's "please close" ping — and clocking the holder out to
-        # free the till — are the only writes a non-owner receptionist gets.
-        # The actions themselves check the session is open and not theirs.
-        if getattr(view, "action", None) in ("request_close", "clock_out"):
-            return True
-        # The lock is on the front-desk role; managers and company roles keep
-        # their oversight writes, and other staff keep theirs.
-        if user.role != User.Role.BRANCH_RECEPTIONIST or user.branch_id is None:
-            return True
-        from .models import TillSession  # local import — permissions load early
-        session = (
-            TillSession.objects.filter(branch_id=user.branch_id, closed_at__isnull=True)
-            .only("opened_by_id")
-            .first()
-        )
-        return session is None or session.opened_by_id == user.id
-
-
 class CanManageBranchProfile(BasePermission):
     """Branch staff can read their branch's settings; only the manager (and Admin/IT Support) edits them."""
 

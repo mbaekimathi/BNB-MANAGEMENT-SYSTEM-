@@ -17,6 +17,7 @@ backend/media/
 
 # Local DB dumps
 backups/
+backend/backup_*.sql
 
 # Deploy artifacts — the docroot + Passenger restart flags are wired on the
 # server by deploy.sh, not tracked in git.

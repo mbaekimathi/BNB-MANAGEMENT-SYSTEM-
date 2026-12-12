@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlarmClock, ArrowUpRight, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, Clock, Globe, Hourglass, IdCard, LogIn, LogOut, Mail, MessageSquare, Phone, Printer, Receipt, RefreshCw, Search, Users, Wallet } from 'lucide-react'
+import { AlarmClock, ArrowUpRight, Ban, BedDouble, Building2, CalendarCheck, CalendarClock, CalendarPlus, Clock, Globe, Hourglass, IdCard, LogIn, LogOut, Mail, MessageSquare, Phone, Printer, Receipt, RefreshCw, Search, Users, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
@@ -376,12 +376,13 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
   const now = useNow(30_000).getTime()
   const base = rolePath(me.role)
 
-  const txns = useMemo(() => {
-    const rank = (b: Booking) => ({ 'In house': 0, Reserved: 1, 'Day rest': 2 })[txnType(b)]
-    return (data ?? [])
-      .filter((b) => b.status === 'occupied' || b.status === 'reserved')
-      .sort((a, b) => rank(a) - rank(b) || a.end.localeCompare(b.end))
-  }, [data])
+  const txns = useMemo(
+    () =>
+      (data ?? [])
+        .filter((b) => b.status === 'occupied' || b.status === 'reserved')
+        .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id),
+    [data],
+  )
   const match = (b: Booking) => !q || `${b.guest_name} ${b.room_name} ${b.guest_phone} ${b.guest_email} ${b.guest_id_number} ${(b.companions ?? []).map((c) => `${c.name} ${c.id_number} ${c.phone} ${c.email}`).join(' ')}`.toLowerCase().includes(q.toLowerCase())
   const list = txns.filter(match).filter((b) => (!pay || payState(b) === pay) && (!room || txnType(b) === room))
   const count = (label: string) => txns.filter((b) => txnType(b) === label).length
@@ -1018,6 +1019,304 @@ function DepartureRow({ t, b, i, now, checked, disabled, onToggle, to }: {
       </td>
       <td className="px-3 py-3 align-top">
         <PayState t={t} b={b} />
+      </td>
+      <td className="px-3 py-3 align-top">
+        <Pill tone={left.tone}><Clock className="mr-1 inline size-3" />{left.text}</Pill>
+      </td>
+      <td className="px-3 py-3 align-top">
+        <div className="flex items-center justify-end">
+          <LinkButton t={t} to={to} title={`Open ${b.guest_name}'s portal`}>
+            <ArrowUpRight className="size-3.5" /> Portal
+          </LinkButton>
+        </div>
+      </td>
+    </motion.tr>
+  )
+}
+
+/** Nights a proceed adds — the advance's coverage when it reaches the next
+ *  checkout boundary, else the nights needed to get there on credit. */
+const proceedNights = (b: Booking, now: number) =>
+  b.proceed_nights > 0 ? b.proceed_nights : Math.max(1, Math.ceil((now - new Date(b.end).getTime()) / 86_400_000))
+
+/** In-house guests staying on past their booked checkout — the desk ticks
+ *  them off and rolls each stay to its next night boundary: on the advance
+ *  held where it covers the nights, on credit where it doesn't. */
+export function ProceedPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
+  const { data, error, loading, reload, setData } = useApi(() => bnb.bookings({ status: 'occupied' }))
+  const [q, setQ] = useState('')
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [flash, setFlash] = useState({ text: '', bad: false })
+  const now = useNow(30_000).getTime()
+  const base = rolePath(me.role)
+
+  const due = useMemo(
+    () =>
+      (data ?? [])
+        .filter(
+          (b) =>
+            b.status === 'occupied' &&
+            b.kind !== 'day_rest' &&
+            b.room != null &&
+            (sameDay(b.end, now) || new Date(b.end).getTime() < now),
+        )
+        .sort((a, b) => a.end.localeCompare(b.end)),
+    [data, now],
+  )
+  const match = (b: Booking) => !q || `${b.guest_name} ${b.room_name} ${b.guest_phone} ${b.guest_email} ${b.guest_id_number} ${(b.companions ?? []).map((c) => `${c.name} ${c.id_number} ${c.phone} ${c.email}`).join(' ')}`.toLowerCase().includes(q.toLowerCase())
+  const list = due.filter(match)
+  const chosen = list.filter((b) => picked.has(b.id))
+  const allPicked = list.length > 0 && chosen.length === list.length
+  /** Picked stays whose advance can't reach the boundary — they proceed on credit. */
+  const onCredit = chosen.filter((b) => b.proceed_nights === 0).length
+  const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
+
+  function toggle(id: number) {
+    setPicked((s) => {
+      const next = new Set(s)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function toggleAll() {
+    setPicked((s) => {
+      const next = new Set(s)
+      if (allPicked) list.forEach((b) => next.delete(b.id))
+      else list.forEach((b) => next.add(b.id))
+      return next
+    })
+  }
+
+  /** Roll every ticked stay to its next checkout boundary — a failure stops nothing else. */
+  async function proceed() {
+    if (!chosen.length || busy) return
+    setBusy(true)
+    setFlash({ text: '', bad: false })
+    const done: Booking[] = []
+    const credited: string[] = []
+    const failed: string[] = []
+    for (const b of chosen) {
+      try {
+        const next = await bnb.proceedBooking(b.id, b.proceed_nights > 0 ? undefined : { credit: true })
+        done.push(next)
+        if (b.proceed_nights === 0) credited.push(b.guest_name)
+      } catch (err) {
+        failed.push(`${b.guest_name}: ${parseApiError(err).message}`)
+      }
+    }
+    if (done.length) setData((l) => l?.map((x) => done.find((d) => d.id === x.id) ?? x) ?? null)
+    setPicked((s) => {
+      const next = new Set(s)
+      done.forEach((d) => next.delete(d.id))
+      return next
+    })
+    setFlash({
+      text: [
+        done.length ? `${done.length} ${done.length === 1 ? 'stay' : 'stays'} rolled to the next day.` : '',
+        credited.length ? `${credited.join(', ')} ${credited.length === 1 ? 'proceeds' : 'proceed'} on credit — the nights accrue on their accounts.` : '',
+        ...failed,
+      ]
+        .filter(Boolean)
+        .join(' '),
+      bad: !!failed.length,
+    })
+    setBusy(false)
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader t={t} icon={item.icon} title={item.label} text={item.description} actions={<LiveBadge t={t} />} />
+
+      <BoardLinks t={t} base={base} active="proceed" />
+
+      {!me.branch ? (
+        <Panel t={t}>
+          <Empty
+            t={t}
+            icon={Building2}
+            title="No branch allocated yet"
+            text="Your account isn't assigned to a BnB branch, so there are no guests to roll on. Ask your manager or IT support to allocate you."
+          />
+        </Panel>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <Stat t={t} i={0} icon={Users} label="Staying on" value={data ? due.length : '—'} />
+            <Stat t={t} i={1} icon={Wallet} label="Advance covers" value={data ? due.filter((b) => b.proceed_nights > 0).length : '—'} />
+            <Stat t={t} i={2} icon={AlarmClock} label="On credit" value={data ? due.filter((b) => b.proceed_nights === 0).length : '—'} />
+            <Stat t={t} i={3} icon={CalendarPlus} label="Selected" value={chosen.length} />
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative sm:max-w-xs sm:flex-1">
+              <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search guest, room or phone"
+                className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+              />
+            </div>
+            <Button t={t} variant="ghost" onClick={reload} className="sm:ml-auto">
+              <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            </Button>
+          </div>
+
+          <Flash message={flash.text} tone={flash.bad ? 'red' : 'green'} />
+
+          {error ? (
+            <ErrorNote t={t} message={error} onRetry={reload} />
+          ) : loading && !data ? (
+            <Panel t={t}><Loading t={t} /></Panel>
+          ) : (
+            <Panel t={t} title="Proceed to the next day" actions={<BoardCount t={t} n={list.length} dot="bg-sky-500" />}>
+              {!list.length ? (
+                <Empty
+                  t={t}
+                  icon={CalendarPlus}
+                  title={due.length ? 'No guests match your search' : 'Nobody is staying on'}
+                  text={due.length ? 'Try a different search.' : 'Guests whose checkout is due — or already past — but who are staying on appear here to be rolled to the next day.'}
+                />
+              ) : (
+                <>
+                  <div className="mb-3 flex flex-wrap items-center gap-3">
+                    <span className={`text-xs font-semibold ${t.muted}`}>
+                      {chosen.length ? `${chosen.length} of ${list.length} selected` : 'Tick the guests staying on'}
+                    </span>
+                    {onCredit > 0 && <span className={`text-[11px] ${t.muted}`}>· {onCredit} {onCredit === 1 ? 'proceeds' : 'proceed'} on credit — the nights accrue on their account</span>}
+                    <div className="ml-auto flex items-center gap-2">
+                      {chosen.length > 0 && (
+                        <Button t={t} variant="ghost" disabled={busy} onClick={() => setPicked(new Set())} className="h-8 px-2.5">
+                          Clear
+                        </Button>
+                      )}
+                      <Button t={t} busy={busy} disabled={!chosen.length} onClick={() => void proceed()} className="h-8 px-2.5">
+                        <CalendarPlus className="size-3.5" /> Proceed{chosen.length ? ` ${chosen.length}` : ''}
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[64rem] table-fixed border-collapse">
+                      <thead>
+                        <tr className={`border-b ${t.sidebarDivider}`}>
+                          <th className={`w-11 ${th}`}>
+                            <input
+                              type="checkbox"
+                              checked={allPicked}
+                              onChange={toggleAll}
+                              aria-label="Select all guests staying on"
+                              className="size-4 cursor-pointer accent-sky-500"
+                            />
+                          </th>
+                          <th className={th}>Guest</th>
+                          <th className={`w-40 ${th}`}>Room</th>
+                          <th className={`w-52 ${th}`}>Checkout was</th>
+                          <th className={`w-48 ${th}`}>Proceeds on</th>
+                          <th className={`w-36 ${th}`}>Status</th>
+                          <th className={`w-28 ${th} text-right`}>Portal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <AnimatePresence initial={false}>
+                          {list.map((b, i) => (
+                            <ProceedRow
+                              key={b.id} t={t} b={b} i={i} now={now}
+                              checked={picked.has(b.id)} disabled={busy}
+                              onToggle={() => toggle(b.id)}
+                              to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                            />
+                          ))}
+                        </AnimatePresence>
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </Panel>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** A staying-on row — tick box, guest, room, the checkout that passed, what
+ *  the proceed runs on (advance or credit), the countdown and the portal
+ *  shortcut, aligned to the board's columns. */
+function ProceedRow({ t, b, i, now, checked, disabled, onToggle, to }: {
+  t: WorkspaceTheme
+  b: Booking
+  i: number
+  now: number
+  checked: boolean
+  disabled: boolean
+  onToggle: () => void
+  to: string
+}) {
+  const left = timeLeft(b.end, now)
+  const covers = b.proceed_nights
+  const nights = proceedNights(b, now)
+  const lands = fmtD(new Date(new Date(b.end).getTime() + nights * 86_400_000).toISOString())
+  return (
+    <motion.tr
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0 }}
+      transition={{ delay: Math.min(i, 10) * 0.03, duration: 0.25 }}
+      className={`border-b transition-colors last:border-b-0 ${t.sidebarDivider} ${checked ? 'bg-sky-500/[0.07]' : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'}`}
+    >
+      <td className="px-3 py-3 align-top">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={onToggle}
+          aria-label={`Select ${b.guest_name} to proceed to the next day`}
+          className="mt-1 size-4 cursor-pointer accent-sky-500 disabled:cursor-not-allowed"
+        />
+      </td>
+      <td className="max-w-0 px-3 py-3 align-top">
+        <Link to={to} title={`Open ${b.guest_name}'s portal`} className="group flex min-w-0 gap-3">
+          <span className={`grid size-10 shrink-0 place-items-center text-xs font-bold ${t.radius} ${t.iconBox}`}>
+            {initials(b.guest_name)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold group-hover:underline">{b.guest_name}</p>
+            {b.guest_phone && (
+              <p className={`truncate text-xs ${t.muted}`}>
+                <Phone className="mr-1 inline size-3" />{b.guest_phone}
+              </p>
+            )}
+            {b.guest_id_number && (
+              <p className={`truncate text-xs ${t.muted}`}>
+                <IdCard className="mr-1 inline size-3" />{b.guest_id_type_label ?? 'ID'} {b.guest_id_number}
+              </p>
+            )}
+          </div>
+        </Link>
+      </td>
+      <td className="px-3 py-3 align-top text-xs">
+        <p className="flex items-center gap-1.5 font-medium">
+          <BedDouble className="size-3.5 shrink-0" /><span className="truncate">{b.room_name}</span>
+        </p>
+        <p className={`mt-1 ${t.muted}`}>
+          <Users className="mr-1 inline size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
+        </p>
+      </td>
+      <td className="px-3 py-3 align-top text-xs">
+        <p className={`font-medium ${left.tone === 'red' ? 'text-rose-600 dark:text-rose-400' : ''}`}>
+          <CalendarClock className="mr-1 inline size-3" />{fmtDT(b.end)}
+        </p>
+        <p className={`mt-0.5 ${t.muted}`}>In {fmtD(b.start)} · {stayLength(b)}</p>
+      </td>
+      <td className="px-3 py-3 align-top">
+        <Pill tone={covers > 0 ? 'green' : 'amber'}>
+          {covers > 0 ? `${covers} ${covers === 1 ? 'night' : 'nights'} on advance` : `+${nights} ${nights === 1 ? 'night' : 'nights'} on credit`}
+        </Pill>
+        <p className={`mt-1 text-[11px] ${t.muted}`}>to {lands}</p>
       </td>
       <td className="px-3 py-3 align-top">
         <Pill tone={left.tone}><Clock className="mr-1 inline size-3" />{left.text}</Pill>

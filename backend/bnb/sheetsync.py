@@ -15,6 +15,7 @@ server was off.
 import json
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
@@ -57,6 +58,13 @@ _timers: dict[int, threading.Timer] = {}
 _timers_lock = threading.Lock()
 _push_locks: dict[int, threading.Lock] = defaultdict(threading.Lock)
 
+# Whether a branch has sync switched on and an Apps Script URL — cached a
+# minute so a branch without sync doesn't pay a BranchSettings UPDATE
+# roundtrip on every watched-model save. `_settings_saved` drops the entry
+# when the config is saved, so enabling it still pushes right away.
+_SYNC_FLAG_TTL = 60
+_sync_flag: dict[int, tuple[float, bool]] = {}
+
 
 # ── dirty marking + scheduling ────────────────────────────────────────────
 
@@ -84,9 +92,13 @@ def mark_branch_dirty(branch_id):
     the data the mirror reads is already settled."""
     if not branch_id:
         return
+    hit = _sync_flag.get(branch_id)
+    if hit and not hit[1] and time.monotonic() - hit[0] < _SYNC_FLAG_TTL:
+        return  # known unsynced — the UPDATE below can't mark anything
     marked = BranchSettings.objects.filter(
         branch_id=branch_id, sheet_sync_enabled=True
     ).exclude(sheet_webapp_url="").update(sheet_dirty=True, sheet_dirty_at=timezone.now())
+    _sync_flag[branch_id] = (time.monotonic(), bool(marked))
     if marked:
         _schedule(branch_id, DEBOUNCE_SECONDS)
 
@@ -131,6 +143,7 @@ for _model in WATCHED:
 def _settings_saved(sender, instance, **kwargs):
     """Saving the sync config (e.g. first enabling it) pushes right away — the
     dirty write itself goes through `.update()`, so no recursion."""
+    _sync_flag.pop(instance.branch_id, None)
     if instance.sheet_sync_enabled and instance.sheet_webapp_url:
         transaction.on_commit(lambda: mark_branch_dirty(instance.branch_id))
 

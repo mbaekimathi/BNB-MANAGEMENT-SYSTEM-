@@ -83,6 +83,15 @@ class CancelBookingTests(APITestCase):
         self.assertEqual(r.json()["vouchers"][0]["code"], v.code)
         self.assertIsNone(r.json()["vouchers"][0]["redeemed_at"])
 
+    def test_vouchered_money_leaves_the_held_figure(self):
+        # The voucher already stands for the 15000 — the cancelled booking
+        # can't still show it as advance held, or the same money would
+        # release twice (once as the voucher, once from the booking).
+        b = self.book(paid=True)
+        self.cancel(b, settle="voucher")
+        r = self.client.get(f"/api/bnb/bookings/{b.pk}/")
+        self.assertEqual(Decimal(r.json()["held"]), Decimal("0"))
+
     def test_refund_needs_method_and_till(self):
         b = self.book(paid=True)
         self.assertEqual(self.cancel(b, settle="refund").status_code, 400)

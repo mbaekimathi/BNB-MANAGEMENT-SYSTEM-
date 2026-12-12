@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, Stat, Textarea } from '../../components/hr/ui'
+import { Button, Empty, ErrorNote, Flash, Input, Loading, Panel, Pill, PinField, Stat, Textarea } from '../../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
 import { bnb, DRAWING_LABEL, EXPENSE_CATEGORIES, methodOn, useBranchProfile, type DrawingMethod, type PaymentMethod, type TillSession } from '../../lib/bnb'
 import { formatMoney, useApi } from '../../lib/hr'
@@ -37,13 +37,10 @@ export default function Counter({ t, me, view }: AccountPageProps) {
   const [open, setOpen] = useState<Set<number>>(new Set())
 
   const sessions = data ?? []
-  /** A session belongs to the receptionist who opened it — this page only ever
-   *  shows the signed-in cashier's own sessions. An open till held by someone
-   *  else just locks the counter; its figures stay theirs alone. */
-  const mine = sessions.filter((s) => s.opened_by === me.id)
-  const current = mine.find((s) => s.status === 'open')
-  const held = sessions.find((s) => s.status === 'open' && s.opened_by !== me.id)
-  const history = mine.filter((s) => s.status === 'closed')
+  /** One shared day session per branch — any receptionist works on it, and
+   *  the full registered-session history lists below. */
+  const current = sessions.find((s) => s.status === 'open')
+  const history = sessions.filter((s) => s.status === 'closed')
 
   /** The sidebar's action links route here as sub-slugs — 'drawing' and
    *  'edit' pop their dialogs over this page; closing returns to the till's
@@ -65,7 +62,7 @@ export default function Counter({ t, me, view }: AccountPageProps) {
   const effDialog =
     dialog ||
     (data && current && viewAction ? viewAction : '') ||
-    (data && !current && !held && params.has('open') ? 'open' as const : '' as const)
+    (data && !current && params.has('open') ? 'open' as const : '' as const)
 
   const toggle = (id: number) =>
     setOpen((s) => {
@@ -87,9 +84,9 @@ export default function Counter({ t, me, view }: AccountPageProps) {
       {/* Till status + actions */}
       <Panel t={t} actions={
         <div className="flex flex-wrap gap-2">
-          {!current && !held && (
+          {!current && (
             <Button t={t} onClick={() => pick('open')} disabled={!data}>
-              <DoorOpen className="size-3.5" /> Open till
+              <DoorOpen className="size-3.5" /> Start the day
             </Button>
           )}
           {current && (
@@ -100,7 +97,7 @@ export default function Counter({ t, me, view }: AccountPageProps) {
                 </Button>
               )}
               <Button t={t} variant="danger" onClick={() => pick('close')}>
-                <DoorClosed className="size-3.5" /> Close till
+                <DoorClosed className="size-3.5" /> End the day
               </Button>
             </>
           )}
@@ -113,22 +110,15 @@ export default function Counter({ t, me, view }: AccountPageProps) {
           <div className="min-w-0 flex-1">
             {current ? (
               <>
-                <p className={`text-sm font-semibold`}>Your till is open — since {fmtDT(current.opened_at)}</p>
+                <p className={`text-sm font-semibold`}>Day session open — since {fmtDT(current.opened_at)}</p>
                 <p className={`text-xs ${t.muted}`}>
-                  Opened by you{current.note ? ` · “${current.note}”` : ''}
-                </p>
-              </>
-            ) : held ? (
-              <>
-                <p className="text-sm font-semibold">Till held by {held.opened_by_name ?? 'another cashier'}</p>
-                <p className={`text-xs ${t.muted}`}>
-                  Open since {fmtDT(held.opened_at)} — you're in view-only mode until they close it. Only your own sessions show below.
+                  Opened by {current.opened_by_name ?? 'the desk'}{current.note ? ` · “${current.note}”` : ''}
                 </p>
               </>
             ) : (
               <>
-                <p className="text-sm font-semibold">Till closed</p>
-                <p className={`text-xs ${t.muted}`}>Open the till to start taking cash at the counter.</p>
+                <p className="text-sm font-semibold">No day session</p>
+                <p className={`text-xs ${t.muted}`}>Start the day to open the branch's shared session and take cash at the counter.</p>
               </>
             )}
           </div>
@@ -151,17 +141,17 @@ export default function Counter({ t, me, view }: AccountPageProps) {
                 <Stat t={t} i={3} icon={HandCoins} label="Commissions" value={formatMoney(commOut(current, 'cash') + commOut(current, 'mpesa') + commOut(current, 'visa'))} hint="referral payouts · within money out" />
                 <Stat t={t} i={4} icon={Scale} label="Expected" value={formatMoney(Number(current.expected) + Number(current.expected_mpesa) + Number(current.expected_card))} hint="across all channels" />
               </div>
-              <TillReport t={t} s={current} title="Your current till" />
+              <TillReport t={t} s={current} title="Today's session" />
             </>
           )}
 
-          <Panel t={t} title="Your till history">
+          <Panel t={t} title="Day sessions">
             {!history.length ? (
               <Empty
                 t={t}
                 icon={Calculator}
-                title="No till sessions yet"
-                text="Every till you've opened and closed is listed here with its full report."
+                title="No day sessions yet"
+                text="Every day session the branch has opened and closed is listed here with its full report."
               />
             ) : (
               <ul className="space-y-2">
@@ -178,8 +168,8 @@ export default function Counter({ t, me, view }: AccountPageProps) {
         {effDialog === 'open' && <OpenTillDialog t={t} me={me} onClose={() => pick('')} onSaved={saved} />}
         {effDialog === 'drawing' && current && <DrawingDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
         {effDialog === 'edit' && current && <EditTillDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
-        {effDialog === 'close' && current && <CloseTillDialog t={t} session={current} onClose={() => pick('')} onSaved={saved} />}
-        {data && viewAction && !current && <TillGateDialog t={t} onClose={() => pick('')} owner={held?.opened_by_name} />}
+        {effDialog === 'close' && current && <CloseTillDialog t={t} me={me} session={current} onClose={() => pick('')} onSaved={saved} />}
+        {data && viewAction && !current && <TillGateDialog t={t} onClose={() => pick('')} />}
       </AnimatePresence>
     </>
   )
@@ -227,7 +217,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
   const rows: TillRow[] = [
     {
       label: 'Opening',
-      hint: `${s.opened_by_name ?? 'staff'} · ${fmtDT(s.opened_at)}`,
+      hint: `${s.opened_by_name ?? 'the desk'} · ${fmtDT(s.opened_at)}`,
       mpesa: num(s.opening_mpesa), cash: num(s.opening_float), visa: num(s.opening_card),
     },
     {
@@ -429,18 +419,26 @@ export function HistoryRow({ t, s, i, open, onToggle, showOwner = false, onEdit 
 
 /* ---------------- The three popups ---------------- */
 
-function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Employee; onClose: () => void; onSaved: (msg: string) => void }) {
+/** Starting the day opens the branch's shared session — the balances come
+ *  first, then a front-desk user confirms with their 6-digit staff code. */
+export function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Employee; onClose: () => void; onSaved: (msg: string) => void }) {
   const profile = useBranchProfile().data
+  /** Front-desk users (a personal receptionist or a shared desk login) clock
+   *  in with their code; other roles open without one. */
+  const needsCode = me.role === 'branch_receptionist' || me.reception_of !== null
+  const [step, setStep] = useState(1)
+  const onCodeStep = needsCode && step === 2
   const [cash, setCash] = useState('')
   const [mpesa, setMpesa] = useState('')
   const [card, setCard] = useState('')
   const [note, setNote] = useState('')
+  const [code, setCode] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function submit(e: FormEvent) {
-    e.preventDefault()
+  async function save(staffCode: string) {
+    if (busy) return
     setBusy(true)
     setErrors({})
     setMessage('')
@@ -450,40 +448,74 @@ function OpenTillDialog({ t, me, onClose, onSaved }: { t: WorkspaceTheme; me: Em
         opening_mpesa: Number(mpesa) || 0,
         opening_card: Number(card) || 0,
         note: note.trim(),
+        ...(needsCode && { staff_code: staffCode }),
       })
-      onSaved(`Till opened by ${me.first_name} — cash ${formatMoney(Number(cash) || 0)} · M-Pesa ${formatMoney(Number(mpesa) || 0)} · card ${formatMoney(Number(card) || 0)}.`)
+      onSaved(`Day started — ${me.first_name} clocked in · cash ${formatMoney(Number(cash) || 0)} · M-Pesa ${formatMoney(Number(mpesa) || 0)} · card ${formatMoney(Number(card) || 0)}.`)
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)
       setMessage(p.message)
+      if (p.fields.staff_code) setStep(2)
     } finally {
       setBusy(false)
     }
   }
 
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (needsCode && step === 1) {
+      setStep(2)
+      return
+    }
+    void save(code)
+  }
+
   return (
-    <Dialog t={t} title="Open till" text="Start the counter session with the opening balances on hand." icon={DoorOpen} onClose={onClose} onSubmit={submit}
-      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Open till" />}>
-      <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
-        <p className={`text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Opening balances</p>
-        {methodOn(profile, 'cash') && (
-          <Input t={t} label="Cash" type="number" min="0" step="0.01" required autoFocus
-            placeholder="Cash in the drawer to start with"
-            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.opening_float} />
-        )}
-        {methodOn(profile, 'mpesa') && (
-          <Input t={t} label="M-Pesa" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
-            placeholder="M-Pesa balance to start with"
-            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.opening_mpesa} />
-        )}
-        {methodOn(profile, 'visa') && (
-          <Input t={t} label="Credit card" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
-            placeholder="Card balance to start with"
-            value={card} onChange={(e) => setCard(e.target.value)} error={errors.opening_card} />
-        )}
-        <Textarea t={t} label="Note (optional)" placeholder="Anything the next shift should know."
-          value={note} onChange={(e) => setNote(e.target.value)} error={errors.note} />
-      </div>
+    <Dialog t={t}
+      title={onCodeStep ? 'Clock in' : 'Start the day'}
+      text={onCodeStep
+        ? 'Confirm with your staff code — this opens the day session and starts your shift.'
+        : 'Open the shared day session with the opening balances on hand.'}
+      icon={DoorOpen} onClose={onClose} onSubmit={submit}
+      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy}
+        submitLabel={needsCode && step === 1 ? 'Continue' : needsCode ? 'Clock in & start the day' : 'Start the day'} />}>
+      {!onCodeStep ? (
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
+          <div className={`flex items-center justify-between gap-3 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
+            <span className={t.muted}>
+              Today — {new Date().toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}
+            </span>
+            <span className="font-semibold tabular-nums">
+              {profile === undefined ? '… → …'
+                : profile?.opens_at || profile?.closes_at
+                  ? `${profile.opens_at?.slice(0, 5) ?? '—'} → ${profile.closes_at?.slice(0, 5) ?? '—'}`
+                  : 'hours not set'}
+            </span>
+          </div>
+          <p className={`text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Opening balances</p>
+          {methodOn(profile, 'cash') && (
+            <Input t={t} label="Cash" type="number" min="0" step="0.01" required autoFocus
+              placeholder="Cash in the drawer to start with"
+              value={cash} onChange={(e) => setCash(e.target.value)} error={errors.opening_float} />
+          )}
+          {methodOn(profile, 'mpesa') && (
+            <Input t={t} label="M-Pesa" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+              placeholder="M-Pesa balance to start with"
+              value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.opening_mpesa} />
+          )}
+          {methodOn(profile, 'visa') && (
+            <Input t={t} label="Credit card" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+              placeholder="Card balance to start with"
+              value={card} onChange={(e) => setCard(e.target.value)} error={errors.opening_card} />
+          )}
+          <Textarea t={t} label="Note (optional)" placeholder="Anything the next shift should know."
+            value={note} onChange={(e) => setNote(e.target.value)} error={errors.note} />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 py-8">
+          <PinField t={t} value={code} onChange={setCode} onComplete={(c) => void save(c)} error={errors.staff_code} />
+        </div>
+      )}
     </Dialog>
   )
 }
@@ -575,12 +607,25 @@ export function DrawingDialog({ t, session, onClose, onSaved }: { t: WorkspaceTh
   )
 }
 
-function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; session: TillSession; onClose: () => void; onSaved: (msg: string) => void }) {
+/** Ending the day closes the branch's shared session — count each channel,
+ *  register any closing drawings, then confirm with a 6-digit staff code. */
+export function CloseTillDialog({ t, me, session, onClose, onSaved }: { t: WorkspaceTheme; me?: Employee; session: TillSession; onClose: () => void; onSaved: (msg: string) => void }) {
   const profile = useBranchProfile().data
+  /** Front-desk users (a personal receptionist or a shared desk login) clock
+   *  out with their code; other roles close without one. */
+  const needsCode = !!me && (me.role === 'branch_receptionist' || me.reception_of !== null)
+  const [step, setStep] = useState(1)
+  const onCodeStep = needsCode && step === 2
   const [cash, setCash] = useState('')
   const [mpesa, setMpesa] = useState('')
   const [card, setCard] = useState('')
   const [note, setNote] = useState('')
+  const [dCash, setDCash] = useState('')
+  const [dMpesa, setDMpesa] = useState('')
+  const [dCard, setDCard] = useState('')
+  const [dReason, setDReason] = useState('')
+  const [dGivenTo, setDGivenTo] = useState('')
+  const [code, setCode] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -597,79 +642,143 @@ function CloseTillDialog({ t, session, onClose, onSaved }: { t: WorkspaceTheme; 
     .map((c) => ({ label: c.label, diff: Number(c.value) - c.expected }))
   const balanced = diffs.length > 0 && diffs.every((d) => d.diff === 0)
 
-  async function submit(e: FormEvent) {
-    e.preventDefault()
+  /** Closing drawings — one entry per enabled channel that has an amount. */
+  const drawingEntries = ([
+    ['cash', dCash],
+    ['mpesa', dMpesa],
+    ['visa', dCard],
+  ] as [DrawingMethod, string][])
+    .filter(([m, v]) => methodOn(profile, m) && v.trim() !== '')
+    .map(([method, v]) => ({ method, amount: Number(v) }))
+
+  async function save(staffCode: string) {
+    if (busy) return
     setBusy(true)
     setErrors({})
     setMessage('')
     try {
+      if (drawingEntries.length) {
+        await bnb.registerDrawings(session.id, drawingEntries.map((en) => ({
+          ...en,
+          reason: dReason.trim(),
+          given_to: dGivenTo.trim(),
+          ...(needsCode && { staff_code: staffCode }),
+        })))
+      }
       await bnb.closeTill(session.id, {
         closing_count: methodOn(profile, 'cash') ? Number(cash) : Number(session.expected),
         closing_mpesa: methodOn(profile, 'mpesa') ? (mpesa === '' ? null : Number(mpesa)) : null,
         closing_card: methodOn(profile, 'visa') ? (card === '' ? null : Number(card)) : null,
         closing_note: note.trim(),
+        ...(needsCode && { staff_code: staffCode }),
       })
-      onSaved('Till closed — the session report is saved in the history below.')
+      onSaved('Day ended — the session report is saved in the history.')
     } catch (err) {
       const p = parseApiError(err)
       setErrors(p.fields)
       setMessage(p.message)
+      if (p.fields.staff_code) setStep(2)
     } finally {
       setBusy(false)
     }
   }
 
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (needsCode && step === 1) {
+      setStep(2)
+      return
+    }
+    void save(code)
+  }
+
   return (
-    <Dialog t={t} title="Close till" text="Count each channel — the report compares every count against what it should hold." icon={DoorClosed} onClose={onClose} onSubmit={submit}
-      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy} submitLabel="Close till" />}>
-      <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
-        <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
+    <Dialog t={t}
+      title={onCodeStep ? 'Clock out' : 'End the day'}
+      text={onCodeStep
+        ? 'Confirm with your staff code — this closes the day session and ends your shift.'
+        : 'Count each channel and register closing drawings — the report compares every count against what it should hold.'}
+      icon={DoorClosed} onClose={onClose} onSubmit={submit}
+      footer={<DialogFooter t={t} message={message} onClose={onClose} busy={busy}
+        submitLabel={needsCode && step === 1 ? 'Continue' : needsCode ? 'Clock out & end the day' : 'End the day'} />}>
+      {!onCodeStep ? (
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
+          <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
+            {methodOn(profile, 'cash') && (
+              <div className="flex items-center justify-between gap-3">
+                <span className={t.muted}>Expected — cash</span>
+                <span className="font-semibold">{formatMoney(session.expected)}</span>
+              </div>
+            )}
+            {methodOn(profile, 'mpesa') && (
+              <div className="flex items-center justify-between gap-3">
+                <span className={t.muted}>Expected — M-Pesa</span>
+                <span className="font-semibold">{formatMoney(session.expected_mpesa)}</span>
+              </div>
+            )}
+            {methodOn(profile, 'visa') && (
+              <div className="flex items-center justify-between gap-3">
+                <span className={t.muted}>Expected — Visa card</span>
+                <span className="font-semibold">{formatMoney(session.expected_card)}</span>
+              </div>
+            )}
+          </div>
           {methodOn(profile, 'cash') && (
-            <div className="flex items-center justify-between gap-3">
-              <span className={t.muted}>Expected — cash</span>
-              <span className="font-semibold">{formatMoney(session.expected)}</span>
-            </div>
+            <Input t={t} label="Cash counted" type="number" min="0" step="0.01" required autoFocus
+              placeholder="Cash counted in the drawer"
+              value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
           )}
           {methodOn(profile, 'mpesa') && (
-            <div className="flex items-center justify-between gap-3">
-              <span className={t.muted}>Expected — M-Pesa</span>
-              <span className="font-semibold">{formatMoney(session.expected_mpesa)}</span>
-            </div>
+            <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
+              placeholder="M-Pesa balance at close"
+              value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
           )}
           {methodOn(profile, 'visa') && (
-            <div className="flex items-center justify-between gap-3">
-              <span className={t.muted}>Expected — Visa card</span>
-              <span className="font-semibold">{formatMoney(session.expected_card)}</span>
-            </div>
+            <Input t={t} label="Visa card counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
+              placeholder="Card balance at close"
+              value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
           )}
+          {diffs.length > 0 && (
+            <p className={`text-xs ${balanced ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
+              {balanced
+                ? 'Balanced — every count matches its expected total.'
+                : diffs.map((d) => d.diff === 0
+                    ? `${d.label} balanced`
+                    : `${d.label} ${formatMoney(Math.abs(d.diff))} ${d.diff > 0 ? 'over' : 'short'}`).join(' · ')}
+            </p>
+          )}
+          <p className={`mt-1 text-xs font-semibold uppercase tracking-wide ${t.muted}`}>Drawings at close (optional)</p>
+          {methodOn(profile, 'cash') && (
+            <Input t={t} label="Cash drawn" type="number" min="0.01" step="0.01"
+              placeholder="Drawn from the drawer at close"
+              value={dCash} onChange={(e) => setDCash(e.target.value)} error={errors.cash} />
+          )}
+          {methodOn(profile, 'mpesa') && (
+            <Input t={t} label="M-Pesa drawn" type="number" min="0.01" step="0.01"
+              placeholder="Drawn from the M-Pesa line at close"
+              value={dMpesa} onChange={(e) => setDMpesa(e.target.value)} error={errors.mpesa} />
+          )}
+          {methodOn(profile, 'visa') && (
+            <Input t={t} label="Visa drawn" type="number" min="0.01" step="0.01"
+              placeholder="Drawn from the card account at close"
+              value={dCard} onChange={(e) => setDCard(e.target.value)} error={errors.visa} />
+          )}
+          {drawingEntries.length > 0 && (
+            <>
+              <Input t={t} label="Reason" placeholder="e.g. Banking drop, petty cash"
+                value={dReason} onChange={(e) => setDReason(e.target.value)} error={errors.reason} />
+              <Input t={t} label="Given to" placeholder="Who received the money"
+                value={dGivenTo} onChange={(e) => setDGivenTo(e.target.value)} error={errors.given_to} />
+            </>
+          )}
+          <Textarea t={t} label="Closing note (optional)" placeholder="Handover notes for the next shift."
+            value={note} onChange={(e) => setNote(e.target.value)} error={errors.closing_note} />
         </div>
-        {methodOn(profile, 'cash') && (
-          <Input t={t} label="Cash counted" type="number" min="0" step="0.01" required autoFocus
-            placeholder="Cash counted in the drawer"
-            value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
-        )}
-        {methodOn(profile, 'mpesa') && (
-          <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
-            placeholder="M-Pesa balance at close"
-            value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
-        )}
-        {methodOn(profile, 'visa') && (
-          <Input t={t} label="Visa card counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
-            placeholder="Card balance at close"
-            value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
-        )}
-        {diffs.length > 0 && (
-          <p className={`text-xs ${balanced ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
-            {balanced
-              ? 'Balanced — every count matches its expected total.'
-              : diffs.map((d) => d.diff === 0
-                  ? `${d.label} balanced`
-                  : `${d.label} ${formatMoney(Math.abs(d.diff))} ${d.diff > 0 ? 'over' : 'short'}`).join(' · ')}
-          </p>
-        )}
-        <Textarea t={t} label="Closing note (optional)" placeholder="Handover notes for the next shift."
-          value={note} onChange={(e) => setNote(e.target.value)} error={errors.closing_note} />
-      </div>
+      ) : (
+        <div className="flex flex-col gap-3 overflow-y-auto px-5 py-8">
+          <PinField t={t} value={code} onChange={setCode} onComplete={(c) => void save(c)} error={errors.staff_code} />
+        </div>
+      )}
     </Dialog>
   )
 }

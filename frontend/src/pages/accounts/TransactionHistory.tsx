@@ -47,7 +47,7 @@ interface Txn {
  *  one chronological ledger — filterable by kind and searchable by name,
  *  receipt, supplier or reason. */
 export default function TransactionHistory({ t, me, item }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, from, to, inRange, sessionLabel, sessionFilter, rangeText , tillsApi } = useReportRange(me)
+  const { fromD, toD, from, to, inRange, sessionLabel, sessionFilter, staffFilter, forStaff, rangeText , tillsApi } = useReportRange(me)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   const bookings = useApi(() => bnb.bookings({ activity_from: fromISO, activity_to: toISO, limit: 500 }), [fromISO, toISO])
@@ -65,7 +65,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
         /** Payments file under their till stamp (`created_at`) — the same
          *  window the holding session's report buckets them in. */
         const at = p.created_at
-        if (!inRange(at)) continue
+        if (!inRange(at) || !forStaff(p.created_by)) continue
         rows.push({
           key: `pay-${p.id}`,
           at,
@@ -73,13 +73,13 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
           title: p.payer || b.guest_name,
           sub: `${b.guest_name} · ${b.room_name ?? 'Room not allocated'} · receipt ${p.receipt_number || '—'}${p.paid_at ? ` · paid ${fmtDT(p.paid_at)}` : ''}${p.note ? ` · ${p.note}` : ''}`,
           channel: p.method_label,
-          by: null,
+          by: p.created_by_name,
           amount: Number(p.amount),
           voided: !!p.voided_at,
           link: portal,
         })
       }
-      if (Number(b.deposit ?? 0) > 0 && inRange(b.created_at))
+      if (Number(b.deposit ?? 0) > 0 && inRange(b.created_at) && forStaff(b.created_by))
         rows.push({
           key: `dep-${b.id}`,
           at: b.created_at,
@@ -93,6 +93,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
         })
     }
     for (const e of expenses.data ?? [])
+      if (forStaff(e.created_by))
       rows.push({
         key: `exp-${e.id}`,
         at: e.created_at,
@@ -106,6 +107,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
         link: null,
       })
     for (const s of purchases.data ?? [])
+      if (forStaff(s.created_by))
       rows.push({
         key: `stk-${s.id}`,
         at: s.created_at,
@@ -119,6 +121,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
         link: null,
       })
     for (const c of corrections.data ?? [])
+      if (forStaff(c.corrected_by))
       rows.push({
         key: `edit-${c.id}`,
         at: c.created_at,
@@ -135,7 +138,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
       })
     for (const s of sessionFilter.sessions)
       for (const d of s.drawings ?? [])
-        if (inRange(d.created_at))
+        if (inRange(d.created_at) && forStaff(d.created_by))
           rows.push({
             key: `drw-${s.id}-${d.id}`,
             at: d.created_at,
@@ -148,7 +151,7 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
             link: null,
           })
     return rows.sort((a, b) => b.at.localeCompare(a.at))
-  }, [bookings.data, expenses.data, purchases.data, corrections.data, sessionFilter.sessions, inRange, me])
+  }, [bookings.data, expenses.data, purchases.data, corrections.data, sessionFilter.sessions, forStaff, inRange, me])
 
   const counts = useMemo(() => {
     const c: Record<TxnKind, number> = { payment: 0, expense: 0, edit: 0, stock: 0, drawing: 0 }
@@ -178,9 +181,9 @@ export default function TransactionHistory({ t, me, item }: AccountPageProps) {
   return (
     <div data-report-root className="space-y-5">
       <RangePanel
-        t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD}
+        t={t} fromD={fromD} toD={toD}
         onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Transaction history" me={me} item={item}
-        sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText}
+        sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText}
       />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">

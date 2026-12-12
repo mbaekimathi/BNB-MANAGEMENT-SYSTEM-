@@ -70,7 +70,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 }
 
 function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
   // Rows are bookings registered inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -78,7 +78,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
-    const rows = rowsOf(all, inRange)
+    const rows = rowsOf(all.filter((b) => forStaff(b.created_by)), inRange)
     /** Rollup per client — several referenced bookings roll into one line
      *  holding every KRA reference they registered. */
     const byId = new Map(all.map((b) => [b.id, b]))
@@ -104,7 +104,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
       paid: sum(rows.map((r) => r.paid)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, fromD, toD])
+  }, [bookings.data, fromD, toD, staffFilter.selected])
 
   const ready = Boolean(bookings.data)
   const error = bookings.error
@@ -112,7 +112,7 @@ function KraStatementBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); tillsApi.reload() }} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); tillsApi.reload() }} ready={ready} title="KRA statement" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>

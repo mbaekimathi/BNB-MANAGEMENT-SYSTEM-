@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, type LucideIcon } from 'lucide-react'
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, User, type LucideIcon } from 'lucide-react'
+import { Component, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { bnb, earnedAt, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
-import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
+import { formatDate, formatMoney, todayISO, useApi, type EmployeeBrief } from '../../lib/hr'
 import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
@@ -256,13 +256,15 @@ export function useRangeDays(employee?: number) {
   return { fromD, toD, setFromD, setToD }
 }
 
-/** The shared from/to state every report uses. With a branch shift window, a
- *  selected date means that shift session — clock-in through clock-out, rolling
- *  into the next day for overnight shifts — rather than midnight-to-midnight.
- *  `resolveSpan` can pin the picked days to real sessions instead of the
- *  template; its result wins when it resolves. Pass `employee` to persist the
- *  pick — the same range then opens on every report page. `days` supplies the
- *  pick state when the caller hoisted it with `useRangeDays`. */
+/** The shared from/to state the date-filtered list pages use (transaction and
+ *  kiosk history — the reports themselves filter by registered session via
+ *  `useReportRange`). With a branch shift window, a selected date means that
+ *  shift session — clock-in through clock-out, rolling into the next day for
+ *  overnight shifts — rather than midnight-to-midnight. `resolveSpan` can pin
+ *  the picked days to real sessions instead of the template; its result wins
+ *  when it resolves. Pass `employee` to persist the pick — the same range
+ *  then opens on every page using it. `days` supplies the pick state when
+ *  the caller hoisted it with `useRangeDays`. */
 export function useRange(
   session?: SessionWindow | null,
   resolveSpan?: ((fromD: string, toD: string) => SessionSpan | null) | null,
@@ -295,145 +297,122 @@ export interface SessionFilter {
   select: (id: number | null) => void
 }
 
-/** localStorage key of the report's session pick — one pick shared by every
- *  report page so the filter chosen on one report holds on the next. Scoped
- *  per employee and day, so a pick resets each morning back to following the
- *  receptionist's session; 'all' = All sessions, a number = one session,
- *  absent = follow the receptionist's session. */
-const sessionPickKey = (employee: number) => `report-session-pick:${employee}:${todayISO()}`
+/** localStorage keys of the report's two picks — one pick shared by every
+ *  report page so the filter chosen on one report holds on the next. 'all' =
+ *  All sessions / All staff, a number = one pick, absent = follow the
+ *  defaults (the open session; a receptionist's own filings). */
+const sessionPickKey = (employee: number) => `report-session-pick:${employee}`
+const staffPickKey = (employee: number) => `report-staff-pick:${employee}`
 
-/** Reports read the caller's branch settings and switch their date ranges to
- *  the configured staff-shift session when the manager enabled it. Company
- *  reports stay calendar-based unless Admin/IT Support picked one branch.
- *  For a receptionist the picked days bind to the till sessions they actually
- *  held — opening the till is their clock-in — falling back to the template
- *  on days they held none. Picking one session narrows the report to its
- *  window; 'All sessions' keeps the period's whole window. */
+/** The staff filter every report carries — `staff` are the members a record's
+ *  `created_by` can name (shared desk accounts excluded server-side, since
+ *  their filings land on the member whose code approved them), `selected`
+ *  narrows every record to that member (null = All staff — the general
+ *  overview). */
+export interface StaffFilter {
+  staff: EmployeeBrief[]
+  selected: number | null
+  select: (id: number | null) => void
+}
+
+/** Local calendar date ("YYYY-MM-DD") of a stamp — slicing the ISO string
+ *  would read its UTC date, which lags local time. */
+export const isoDay = (iso: string | Date) => {
+  const d = iso instanceof Date ? iso : new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Reports filter by the registered day sessions — the session menu IS the
+ *  period: picking one narrows every figure to that session's open→close
+ *  window, 'All sessions' covers them all. A receptionist's figures can be
+ *  isolated inside the session with the staff pick — every record files
+ *  under the member whose staff code approved it (`created_by`), so the
+ *  same session reports per receptionist or as the whole-desk overview.
+ *  Defaults: the open session (latest session when none is open); a
+ *  personal receptionist defaults to their own filings, everyone else to
+ *  All staff. `branch` scopes both lists for company roles. */
 export function useReportRange(me: Employee, branch?: number) {
-  const receptionist = me.role === 'branch_receptionist'
   const canReadSettings = isBranchRole(me.role) || (['admin', 'it_support'].includes(me.role) && !!branch)
   const profile = useApi(
     () => (canReadSettings ? bnb.myBranch(branch ? { branch } : {}) : Promise.resolve(null)),
     [canReadSettings, branch],
   )
-  /** Days hoisted before the till fetch — the fetch bounds itself to the
-   *  picked window instead of pulling the newest 500 sessions outright, so a
-   *  report only ever pays for the sessions it can actually show. The
-   *  endpoint's overlap rule (opened ≤ to, closed ≥ from or still open)
-   *  returns a superset of the membership filters below: boundary-crossing
-   *  and still-open sessions all survive to be claimed or dropped the same
-   *  way the unbounded list's were. */
-  const days = useRangeDays(me.id)
-  const tills = useApi(
-    () => bnb.tills({ limit: 500, branch, from: `${days.fromD}T00:00:00`, to: `${days.toD}T23:59:59.999` }),
-    [branch, days.fromD, days.toD],
+  const tills = useApi(() => bnb.tills({ limit: 500, branch }), [branch])
+  /** Registered sessions, oldest first — SessionMenu lists them newest-first. */
+  const sessions = useMemo(
+    () => [...(tills.data ?? [])].sort((a, b) => a.opened_at.localeCompare(b.opened_at)),
+    [tills.data],
   )
-  const p = profile.data
-  const bySession = !!p?.reports_by_session
-  const session = bySession ? { start: p!.shift_clock_in, end: p!.shift_clock_out } : null
-  const resolveSpan = useCallback(
-    (fromD: string, toD: string): SessionSpan | null => {
-      if (!bySession) return null
-      const dayFrom = new Date(`${fromD}T00:00:00`)
-      const dayTo = new Date(`${toD}T23:59:59.999`)
-      // A session's business day is the date it opened — an overnight till
-      // closing this morning is yesterday's session, so matching on overlap
-      // would bind the picked day to the previous night's window instead of
-      // the session that actually starts it. Over a wider window the rule
-      // flips to where the session ENDED: a 30th–1st till is the new
-      // month's session, counted once and complete.
-      const mine = (tills.data ?? []).filter((s) => {
-        if (s.opened_by !== me.id) return false
-        const end = s.closed_at ? new Date(s.closed_at) : new Date()
-        return fromD === toD
-          ? new Date(s.opened_at) >= dayFrom && new Date(s.opened_at) <= dayTo
-          : end >= dayFrom && end <= dayTo
-      })
-      if (!mine.length) return null
-      return {
-        from: new Date(Math.min(...mine.map((s) => +new Date(s.opened_at)))),
-        to: new Date(Math.max(...mine.map((s) => (s.closed_at ? +new Date(s.closed_at) : Date.now())))),
-        open: mine.some((s) => !s.closed_at),
-      }
-    },
-    [bySession, tills.data, me.id],
-  )
-  const r = useRange(session, receptionist ? resolveSpan : null, me.id, days)
-  /** Till sessions overlapping the period — the report can filter down to
-   *  one. Until the user picks, a receptionist's filter follows their own
-   *  session: the latest they held in the period — the still-open till when
-   *  it's theirs — so their report defaults to their own figures rather than
-   *  every session's. Other users follow the desk's open till. Picking any
-   *  option — 'All sessions' included — ends the follow. */
-  /** Sessions the picker can narrow to — a till belongs to the day it
-   *  OPENED: an overnight "5–6" session is the 5th's, so a 6–7 filter lists
-   *  only tills started inside the picked days (one may still close past the
-   *  period's end). The endpoint's overlap bounds already guarantee a
-   *  superset, so this is a pure containment check on the open date. */
-  const dayStart = new Date(`${r.fromD}T00:00:00`)
-  const dayEnd = new Date(`${r.toD}T23:59:59.999`)
-  const sessions = (tills.data ?? [])
-    .filter((s) => {
-      const opened = new Date(s.opened_at)
-      return opened >= dayStart && opened <= dayEnd
-    })
-    .sort((a, b) => a.opened_at.localeCompare(b.opened_at))
   const pickKey = sessionPickKey(me.id)
   const [sessionId, setSessionId] = useState<number | null | undefined>(() => {
     const v = localStorage.getItem(pickKey)
     return v == null ? undefined : v === 'all' ? null : Number(v)
   })
-  const openSession = sessions.find((s) => !s.closed_at && s.opened_by === me.id) ?? sessions.find((s) => !s.closed_at)
-  const ownSession = receptionist ? sessions.filter((s) => s.opened_by === me.id).at(-1) : undefined
-  const picked = sessionId === undefined ? ((ownSession ?? openSession)?.id ?? null) : sessionId
-  // A picked session outside the current period is inert — the dropdown falls
-  // back to 'All sessions' and the pick re-activates if its session returns.
+  /** Until the user picks, the filter follows the live day — the open session
+   *  when one's running, else the latest registered one. Picking any option —
+   *  'All sessions' included — ends the follow. */
+  const openSession = sessions.find((s) => !s.closed_at)
+  const picked = sessionId === undefined ? (openSession ?? sessions.at(-1))?.id ?? null : sessionId
   const sel = sessions.find((s) => s.id === picked) ?? null
-  /** Pick a session — persisted so the choice holds on every report page. */
   const select = (id: number | null) => {
     setSessionId(id)
     localStorage.setItem(pickKey, id == null ? 'all' : String(id))
   }
-  /** The selected session's real window — an open session stays bounded by the
-   *  period's own end (no records exist past now anyway), keeping the report's
-   *  query params stable instead of chasing a moving "now". */
-  const from = sel ? new Date(sel.opened_at) : r.from
-  const to = sel?.closed_at ? new Date(sel.closed_at) : r.to
+  /** A stable "now" bound — an open session ends at now, but a fresh Date each
+   *  render would change the query params and refetch the report in a loop.
+   *  It re-stamps on a sessions refetch so freshly filed records stay inside. */
+  // eslint-disable-next-line react-hooks/exhaustive-deps, react/purity
+  const now = useMemo(() => new Date(), [tills.data, picked])
+  /** The report's window — the picked session's own span; 'All sessions'
+   *  spans the first open to now; no sessions falls back to today. */
+  const from = sel ? new Date(sel.opened_at) : sessions.length ? new Date(sessions[0].opened_at) : new Date(`${todayISO()}T00:00:00`)
+  const to = sel?.closed_at ? new Date(sel.closed_at) : now
   const inRange = (iso: string) => {
     const d = new Date(iso)
     return d >= from && d <= to
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
   const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select }
+  /** The session's own staff — the members who filed records inside the
+   *  picked session's window; 'All sessions' lists every branch member. */
+  const staffApi = useApi(
+    () => bnb.tillStaff({ ...(branch ? { branch } : {}), ...(sel ? { session: sel.id } : {}) }),
+    [branch, sel?.id],
+  )
+  /** Staff pick — persisted across report pages like the session pick. A
+   *  personal receptionist defaults to their own filings; a shared desk or a
+   *  manager starts on the whole-desk overview. */
+  const staffKey = staffPickKey(me.id)
+  const [staffId, setStaffId] = useState<number | null>(() => {
+    const v = localStorage.getItem(staffKey)
+    if (v != null) return v === 'all' ? null : Number(v)
+    return me.role === 'branch_receptionist' && me.reception_of == null ? me.id : null
+  })
+  const selectStaff = (id: number | null) => {
+    setStaffId(id)
+    localStorage.setItem(staffKey, id == null ? 'all' : String(id))
+  }
+  const staffFilter: StaffFilter = { staff: staffApi.data ?? [], selected: staffId, select: selectStaff }
+  /** Does a record's `created_by` pass the staff pick? Rows with no actor
+   *  (system-generated) only show under All staff. */
+  const forStaff = (createdBy: number | null | undefined) => staffId == null || createdBy === staffId
   /** The period the report actually covers — the bound session's own dates
-   *  when one's picked (an overnight till reads "5 Dec — 6 Dec", "5 Dec —
-   *  now" while it runs), else the picked days. Sheets reuse it as their
-   *  banner's date line so the paper matches the filter. */
+   *  (an overnight till reads "5 Dec — 6 Dec", "5 Dec — now" while it runs). */
   const dmDate = (d: Date) => d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
   const rangeText = sel
     ? sel.closed_at && from.toDateString() === to.toDateString()
       ? dmDate(from)
       : `${dmDate(from)} — ${sel.closed_at ? dmDate(to) : 'now'}`
-    : r.fromD === r.toD ? formatDate(r.fromD) : `${formatDate(r.fromD)} — ${formatDate(r.toD)}`
-  const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  /** Session chip text — times alone inside a day; once the window crosses
-   *  midnight both dates print, so an overnight till reads as the "5–6"
-   *  session instead of looking like it opened on the picked day. */
-  const spanLabel = (a: Date, b: Date | null) => {
-    const bD = b ?? new Date()
-    const end = b ? hm(b) : 'now'
-    return a.toDateString() === bD.toDateString()
-      ? `${hm(a)}–${end}`
-      : `${fmtD(a.toISOString())}, ${hm(a)} – ${fmtD(bD.toISOString())}, ${end}`
+    : sessions.length
+      ? `${dmDate(from)} — ${dmDate(to)}`
+      : 'Today'
+  const sessionLabel = sel ? 'Day session' : ''
+  const staffName = staffFilter.staff.find((s) => s.id === staffId)?.full_name ?? null
+  return {
+    fromD: isoDay(from), toD: isoDay(to), from, to, inRange, overlaps,
+    sessionFilter, staffFilter, forStaff, staffName,
+    sessionLabel, rangeText, profile: profile.data, tillsApi: tills,
   }
-  const sessionLabel = sel
-    ? sel.opened_by_name ?? 'Session'
-    : r.live
-      ? `Session ${spanLabel(r.from, r.live.open ? null : r.to)}`
-      : session?.start && session?.end
-        ? `Shift ${spanLabel(r.from, r.to)}`
-        : ''
-  return { ...r, from, to, inRange, overlaps, sessionFilter, sessionLabel, rangeText, profile: p, tillsApi: tills }
 }
 
 type RangeMode = 'period' | 'month' | 'year'
@@ -500,8 +479,8 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
       >
         <Clock className={`size-3.5 shrink-0 ${t.muted}`} />
         <span className="min-w-0 flex-1 truncate text-left">
-          {sel ? sel.opened_by_name ?? 'Till' : 'All sessions'}
-          <span className={`text-[11px] ${t.muted}`}> · {sel ? span(sel) : filter.sessions.length}</span>
+          {sel ? span(sel) : 'All sessions'}
+          <span className={`text-[11px] ${t.muted}`}> · {sel ? 'day session' : filter.sessions.length}</span>
         </span>
         {sel && !sel.closed_at && liveDot}
         <ChevronDown className={`size-3.5 shrink-0 opacity-60 transition ${open ? 'rotate-180' : ''}`} />
@@ -528,7 +507,7 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium">All sessions</span>
-                    <span className={`block truncate text-[11px] ${t.muted}`}>{filter.sessions.length} till{filter.sessions.length === 1 ? '' : 's'} in this period</span>
+                    <span className={`block truncate text-[11px] ${t.muted}`}>{filter.sessions.length} session{filter.sessions.length === 1 ? '' : 's'} on record</span>
                   </span>
                   {!sel && <Check className="size-3.5 shrink-0" />}
                 </button>
@@ -545,11 +524,102 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
                   >
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
-                        <span className="truncate text-[13px] font-medium">{s.opened_by_name ?? 'Till'}</span>
+                        <span className="truncate text-[13px] font-medium">{span(s)}</span>
                         {!s.closed_at && liveBadge}
-                        {manyBranches && s.branch_name && <span className={`truncate text-[10px] ${t.muted}`}>{s.branch_name}</span>}
                       </span>
-                      <span className={`block truncate text-[11px] ${t.muted}`}>{span(s)}</span>
+                      <span className={`block truncate text-[11px] ${t.muted}`}>
+                        {manyBranches && s.branch_name ? s.branch_name : 'Day session'}
+                      </span>
+                    </span>
+                    {s.id === filter.selected && <Check className="size-3.5 shrink-0" />}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+}
+
+/** The staff pick as a compact chip menu — mirrors SessionMenu. 'All staff'
+ *  keeps the whole-desk overview; a member narrows every record to their
+ *  filings (`created_by`). */
+function StaffMenu({ t, filter, inSession }: { t: WorkspaceTheme; filter: StaffFilter; inSession?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const sel = filter.staff.find((s) => s.id === filter.selected) ?? null
+  const selLabel = sel ? sel.full_name : filter.selected != null ? 'Former member' : 'All staff'
+  return (
+    <div ref={ref} className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className={`flex h-9 w-full items-center gap-1.5 px-2.5 text-sm outline-none transition focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+      >
+        <User className={`size-3.5 shrink-0 ${t.muted}`} />
+        <span className="min-w-0 flex-1 truncate text-left">
+          {selLabel}
+          <span className={`text-[11px] ${t.muted}`}> · {sel ? sel.role_label : filter.staff.length}</span>
+        </span>
+        <ChevronDown className={`size-3.5 shrink-0 opacity-60 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="listbox"
+            aria-label="Staff member"
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.15 }}
+            className={`absolute right-0 top-full z-30 mt-1 w-full min-w-64 max-w-[calc(100vw-3rem)] overflow-hidden shadow-xl ${t.radius} ${t.card}`}
+          >
+            <ul className="max-h-64 overflow-y-auto py-1">
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!sel && filter.selected == null}
+                  onClick={() => { filter.select(null); setOpen(false) }}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">All staff</span>
+                    <span className={`block truncate text-[11px] ${t.muted}`}>{inSession ? 'Everyone who filed in this session' : 'Whole-desk overview — every member\'s filings'}</span>
+                  </span>
+                  {filter.selected == null && <Check className="size-3.5 shrink-0" />}
+                </button>
+              </li>
+              <li aria-hidden className={`mx-3 my-1 border-t ${GRID}`} />
+              {filter.staff.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={s.id === filter.selected}
+                    onClick={() => { filter.select(s.id); setOpen(false) }}
+                    className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-slate-900/5 dark:hover:bg-white/5"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="truncate text-[13px] font-medium">{s.full_name}</span>
+                      <span className={`block truncate text-[11px] ${t.muted}`}>{s.role_label}</span>
                     </span>
                     {s.id === filter.selected && <Check className="size-3.5 shrink-0" />}
                   </button>
@@ -565,12 +635,12 @@ function SessionMenu({ t, filter }: { t: WorkspaceTheme; filter: SessionFilter }
 
 /** Report banner + period picker + Print/PDF — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, landscape }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, staffFilter, landscape }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
-  setFromD: (d: string) => void
-  setToD: (d: string) => void
+  setFromD?: (d: string) => void
+  setToD?: (d: string) => void
   ready: boolean
   /** Document title used on the printed letterhead and the PDF header. */
   title: string
@@ -585,9 +655,14 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
   /** The covered period's text — the bound session's own dates when one's
    *  picked; falls back to the picked days when absent. */
   rangeText?: string
-  /** Till sessions in the period — the open session is the default; picking
-   *  one narrows the report to that session's window. */
+  /** Registered till sessions — the open session is the default; picking one
+   *  narrows the report to that session's window. Its presence switches the
+   *  panel to report mode: sessions (plus the staff pick) replace the date
+   *  range picker entirely. */
   sessionFilter?: SessionFilter
+  /** The branch's desk members — picking one narrows every record to that
+   *  member's filings (`created_by`), null keeps the whole-desk overview. */
+  staffFilter?: StaffFilter
   /** Wide ledgers download their PDF in landscape so the columns fit. */
   landscape?: boolean
   /** Intercepts the Print button — receives the resolved doc meta so the
@@ -621,30 +696,41 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
    *  (and the printed period): a till running overnight reads "5 Dec — 6 Dec",
    *  not just the picked day. */
   const selSession = sessionFilter?.sessions.find((s) => s.id === sessionFilter.selected) ?? null
-  /** Local calendar date ("YYYY-MM-DD") of an ISO stamp — slicing the string
-   *  would read its UTC date, which lags local time. */
-  const isoDay = (iso: string) => {
-    const d = new Date(iso)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  }
+  const sessionMode = !!sessionFilter
+  /** The picked member's name rides the printed header — a per-member paper
+   *  shows whose filings it reports. */
+  const selStaff = staffFilter?.staff.find((s) => s.id === staffFilter.selected)?.full_name ?? null
+  const docLabel = [sessionLabel, selStaff && `by ${selStaff}`].filter(Boolean).join(' · ') || undefined
   const doc = selSession
-    ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: sessionLabel || undefined }
-    : { title, fromD, toD, me, landscape, session: sessionLabel || undefined }
+    ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: docLabel }
+    : { title, fromD, toD, me, landscape, session: docLabel }
   const pdf = () => {
     setPdfBusy(true)
     downloadReportPdf(doc)
       .catch(() => window.alert('Could not generate the PDF. Please try again.'))
       .finally(() => setPdfBusy(false))
   }
-  const applyPeriod = (f: string, e: string) => { setPerFrom(f); setPerTo(e); setFromD(f); setToD(e) }
-  const applyMonth = (m: string) => { setMonth(m); setFromD(`${m}-01`); setToD(monthEnd(m)) }
-  const applyYear = (y: string) => { setYear(y); setFromD(`${y}-01-01`); setToD(`${y}-12-31`) }
+  const applyPeriod = (f: string, e: string) => { setPerFrom(f); setPerTo(e); setFromD?.(f); setToD?.(e) }
+  const applyMonth = (m: string) => { setMonth(m); setFromD?.(`${m}-01`); setToD?.(monthEnd(m)) }
+  const applyYear = (y: string) => { setYear(y); setFromD?.(`${y}-01-01`); setToD?.(`${y}-12-31`) }
   const choose = (m: RangeMode) => {
     setMode(m)
     if (m === 'period') applyPeriod(perFrom, perTo)
     else if (m === 'month') applyMonth(month)
     else applyYear(year)
   }
+  /** The mode's fields are a draft — the report keeps the current range
+   *  until Apply commits them, so mid-edit typing never refetches. */
+  const draft: [string, string] =
+    mode === 'period'
+      ? [perFrom, perTo]
+      : mode === 'month'
+        ? [`${month}-01`, monthEnd(month)]
+        : [`${year}-01-01`, `${year}-12-31`]
+  const pending = draft[0] !== fromD || draft[1] !== toD
+  const draftOk = Boolean(draft[0] && draft[1]) && draft[0] <= draft[1]
+  const applyDraft = () => { setFromD?.(draft[0]); setToD?.(draft[1]) }
+  const draftKey = (e: { key: string }) => { if (e.key === 'Enter' && pending && draftOk) applyDraft() }
   const lbl = `text-[11px] font-medium ${t.muted}`
   const field = `h-9 w-full bg-transparent px-2.5 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring} [color-scheme:light] dark:[color-scheme:dark]`
   /** The date filter's text — the bound session's own dates when one's
@@ -682,6 +768,8 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
           </div>
         </div>
         <div className={`mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t ${GRID} pt-3`}>
+          {!sessionMode && (
+          <>
           <div className="flex flex-wrap gap-1">
             {RANGE_MODES.map((m) => (
               <button
@@ -697,14 +785,14 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
               <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
                 <span className={lbl}>From</span>
                 <input
-                  type="date" value={perFrom} max={perTo} onChange={(e) => applyPeriod(e.target.value || perFrom, perTo)}
+                  type="date" value={perFrom} max={perTo} onChange={(e) => setPerFrom(e.target.value || perFrom)} onKeyDown={draftKey}
                   className={`${field} sm:w-40`}
                 />
               </label>
               <label className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
                 <span className={lbl}>To</span>
                 <input
-                  type="date" value={perTo} min={perFrom} max={allowFuture ? undefined : todayISO()} onChange={(e) => applyPeriod(perFrom, e.target.value || perTo)}
+                  type="date" value={perTo} min={perFrom} max={allowFuture ? undefined : todayISO()} onChange={(e) => setPerTo(e.target.value || perTo)} onKeyDown={draftKey}
                   className={`${field} sm:w-40`}
                 />
               </label>
@@ -714,7 +802,7 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
             <label className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Month</span>
               <input
-                type="month" value={month} max={allowFuture ? undefined : todayISO().slice(0, 7)} onChange={(e) => applyMonth(e.target.value || month)}
+                type="month" value={month} max={allowFuture ? undefined : todayISO().slice(0, 7)} onChange={(e) => setMonth(e.target.value || month)} onKeyDown={draftKey}
                 className={`${field} sm:w-40`}
               />
             </label>
@@ -723,20 +811,40 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
             <label className="flex w-full items-center gap-1.5 sm:w-auto">
               <span className={lbl}>Year</span>
               <select
-                value={year} onChange={(e) => applyYear(e.target.value)}
+                value={year} onChange={(e) => setYear(e.target.value)}
                 className={`${field} sm:w-28 [&>option]:bg-white [&>option]:text-slate-900 dark:[&>option]:bg-slate-900 dark:[&>option]:text-slate-100`}
               >
                 {years.map((y) => <option key={y} value={y}>{y}</option>)}
               </select>
             </label>
           )}
-          {sessionFilter && sessionFilter.sessions.length > 0 && (
-            <div className="flex w-full items-center gap-1.5 sm:w-auto">
-              <span className={lbl}>Session</span>
-              <SessionMenu t={t} filter={sessionFilter} />
-            </div>
+          <Button
+            t={t}
+            onClick={applyDraft}
+            disabled={!pending || !draftOk}
+            title={pending ? 'Update the report for the picked range' : 'The report already shows this range'}
+          >
+            Apply
+          </Button>
+          </>
           )}
-          <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}{sessionLabel ? ` · ${sessionLabel}` : ''}</span>
+          {sessionMode && (
+            <>
+              {sessionFilter.sessions.length > 0 && (
+                <div className="flex w-full items-center gap-1.5 sm:w-auto">
+                  <span className={lbl}>Session</span>
+                  <SessionMenu t={t} filter={sessionFilter} />
+                </div>
+              )}
+              {staffFilter && (
+                <div className="flex w-full items-center gap-1.5 sm:w-auto">
+                  <span className={lbl}>Staff</span>
+                  <StaffMenu t={t} filter={staffFilter} inSession={!!sessionFilter?.selected} />
+                </div>
+              )}
+            </>
+          )}
+          <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}{sessionLabel ? ` · ${sessionLabel}` : ''}{selStaff ? ` · ${selStaff}` : ''}</span>
         </div>
       </section>
     </div>

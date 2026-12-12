@@ -177,7 +177,6 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
             key={pane.room.id}
             room={pane.room}
             bookings={bookings}
-            me={me}
             open={openTill}
             loaded={loaded}
             onBack={back}
@@ -233,7 +232,7 @@ export function BotPanel({ me, t, onClose, full }: { me: Employee; t: WorkspaceT
           <WaAvatar name={me.full_name || me.first_name} photo={me.photo} className="size-10" />
           <div className="min-w-0 flex-1">
             <p className={`truncate text-[15px] font-semibold ${wa.text}`}>{me.branch_name ?? 'Front desk'}</p>
-            <p className={`truncate text-[11.5px] ${wa.muted}`}>{openTill ? `Till open · ${openTill.opened_by_name ?? 'you'}` : 'Till closed'}</p>
+            <p className={`truncate text-[11.5px] ${wa.muted}`}>{openTill ? `Day session open · ${openTill.opened_by_name ?? 'you'}` : 'Day session closed'}</p>
           </div>
           <button
             type="button"

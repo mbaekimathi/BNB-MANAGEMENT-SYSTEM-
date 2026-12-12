@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion'
 import { AlertTriangle, CreditCard, Lock, LogIn, Ticket, Wallet, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Input, Select } from '../components/hr/ui'
+import { Button, Flash, Input, Select } from '../components/hr/ui'
 import { parseApiError } from '../lib/api'
 import { bnb, CHECKIN_METHODS, clientKey, enabledMethods, methodNeedsRef, stayLength, useBranchProfile, type Booking, type CheckinRequest, type PaymentMethod, type TillSession, type TillStatus } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
@@ -148,13 +148,13 @@ export function TillPick({ t, open, sessions, value, onChange, required, dayIso 
         t={t} label="Received into" required={required} value={value} onChange={(e) => onChange(e.target.value)}
       >
         {open ? (
-          <option value="">Current till · {open.opened_by_name ?? 'open now'} · {fmtDT(open.opened_at)} – now</option>
+          <option value="">Current day session · {open.opened_by_name ?? 'open now'} · {fmtDT(open.opened_at)} – now</option>
         ) : (
           <option value="" disabled>Pick the receptionist's till</option>
         )}
         {shown.map((s) => (
           <option key={s.id} value={s.id}>
-            {s.opened_by_name ?? 'Till'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
+            {s.opened_by_name ?? 'Day session'} · {fmtDT(s.opened_at)}{s.closed_at ? ` – ${fmtDT(s.closed_at)}` : ' – now'}
           </option>
         ))}
       </Select>
@@ -377,7 +377,7 @@ export function CheckinPayFields({ t, due, pay, setPay, tillOpen, err }: {
           The till is closed — no money can be collected. The guest can still check in and settle the {formatMoney(due)} balance later.
         </p>
       )}
-      {err && <p className="mt-2 text-[11px] text-rose-500">{err}</p>}
+      <Flash message={err ?? ''} tone="red" />
     </div>
   )
 }
@@ -529,7 +529,7 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
               </span>
             </p>
           )}
-          {err && <p className={`px-3 py-2.5 text-xs text-rose-500 ${t.radius} ${t.chip}`}>{err}</p>}
+          <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">

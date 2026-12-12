@@ -21,7 +21,7 @@ interface FormState {
 
 const EMPTY_FORM: FormState = { category: 'supplies', name: '', amount: '', supplier_name: '', supplier_phone: '', payment_status: 'paid' }
 
-export default function Expenses({ t, me }: AccountPageProps) {
+export default function Expenses({ t }: AccountPageProps) {
   const { data, error, loading, reload, setData } = useApi(bnb.expenses)
   const suppliers = useApi(bnb.suppliers)
   const tills = useApi(bnb.currentTill)
@@ -40,7 +40,6 @@ export default function Expenses({ t, me }: AccountPageProps) {
   /** Records are tied to a till session — the popup only opens on a till this
    *  user holds (receptionists are locked to the session they opened). */
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const totals = {
     /** Commission payouts split off ordinary spending — they're expenses with
      *  the 'commission' category, but the cards report them apart. */
@@ -203,7 +202,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
       </Panel>
 
       <AnimatePresence>
-        {params.has('register') && (mine ? (
+        {params.has('register') && (open ? (
           <Dialog t={t} title="Register an expense" text="Record branch spending — it lands in the expense records below." icon={Banknote}
             onClose={close} onSubmit={submit}
             footer={<DialogFooter t={t} message={flash.bad ? flash.text : ''} onClose={close} busy={busy} submitLabel="Register expense" />}>
@@ -223,7 +222,7 @@ export default function Expenses({ t, me }: AccountPageProps) {
             </div>
           </Dialog>
         ) : tills.resolved ? (
-          <TillGateDialog t={t} onClose={close} owner={open && me.role === 'branch_receptionist' ? open.opened_by_name : null} />
+          <TillGateDialog t={t} onClose={close} />
         ) : null)}
       </AnimatePresence>
     </>

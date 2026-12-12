@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { bnb, clientKey, type Booking } from './bnb'
 import { useApi } from './hr'
-import { useNow } from './time'
+import { useNow, usePoll } from './time'
 
 /** A reminder lands this long before a stay's checkout time. */
 export const WARN_BEFORE_MS = 30 * 60_000
@@ -167,26 +167,25 @@ export function useDeskNotices() {
  *  is mounted. At 30 minutes to a stay's end an amber reminder logs; when the
  *  deadline hits a red alert logs. Each fires once — the log itself dedupes,
  *  so a reload can't raise the same notice twice. */
-export function useCheckoutNoticeWatcher(enabled = true) {
-  const bookings = useApi(
-    () => (enabled ? bnb.bookings({ status: 'occupied' }) : Promise.resolve<Booking[]>([])),
-    [enabled],
+/** `shared` lets the workspace shell hand in the occupied list it already
+ *  polls for the departure nags — otherwise the watcher fetches (and re-fetches
+ *  every 60s) the same heavy response itself. */
+export function useCheckoutNoticeWatcher(enabled = true, shared?: Booking[] | null) {
+  const own = useApi(
+    () => (enabled && shared === undefined ? bnb.bookings({ status: 'occupied' }) : Promise.resolve<Booking[]>([])),
+    [enabled, shared === undefined],
   )
   const now = useNow(15_000).getTime()
   const fired = useRef(new Set<string>())
+  const bookings = shared !== undefined ? shared : own.data
 
   // Keep the booking list fresh — new check-ins and check-outs land within a minute.
-  useEffect(() => {
-    if (!enabled) return
-    const t = setInterval(bookings.reload, 60_000)
-    return () => clearInterval(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled])
+  usePoll(own.reload, 60_000, enabled && shared === undefined)
 
   useEffect(() => {
     if (!enabled) return
     const fresh: DeskNotice[] = []
-    for (const b of bookings.data ?? []) {
+    for (const b of bookings ?? []) {
       const ms = new Date(b.end).getTime() - now
       const stage: DeskNotice['stage'] | null = ms <= 0 ? 'due' : ms <= WARN_BEFORE_MS ? 'warn' : null
       if (!stage || (stage === 'due' && !sameDay(b.end, now))) continue
@@ -210,5 +209,5 @@ export function useCheckoutNoticeWatcher(enabled = true) {
       chime(fresh.some((n) => n.stage === 'due') ? 2 : 1)
       pushNotices(fresh)
     }
-  }, [now, bookings.data, enabled])
+  }, [now, bookings, enabled])
 }

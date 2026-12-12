@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import { Lock, X, type LucideIcon } from 'lucide-react'
 import type { FormEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, Flash } from '../../components/hr/ui'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
@@ -15,7 +16,9 @@ export function Dialog({ t, title, text, icon: Icon, onClose, onSubmit, children
   children: ReactNode
   footer: ReactNode
 }) {
-  return (
+  // Portalled to <body> — a backdrop-filter/transform on any ancestor (like the
+  // sticky header) would otherwise capture `fixed` and clip the dialog to it.
+  return createPortal(
     <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.form
@@ -42,18 +45,18 @@ export function Dialog({ t, title, text, icon: Icon, onClose, onSubmit, children
         {children}
         {footer}
       </motion.form>
-    </motion.div>
+    </motion.div>,
+    document.body,
   )
 }
 
-/** Shown when a register link is hit but this user can't register — either the
- *  till is closed (nobody holds a session) or another receptionist's session is
- *  open (`owner`), which puts this user in view-only mode. */
-export function TillGateDialog({ t, onClose, owner }: { t: WorkspaceTheme; onClose: () => void; owner?: string | null }) {
+/** Shown when a register link is hit but no day session is open — records
+ *  are tied to the day's session. */
+export function TillGateDialog({ t, onClose }: { t: WorkspaceTheme; onClose: () => void }) {
   return (
     <Dialog t={t}
-      title={owner ? 'View only' : 'Till closed'}
-      text={owner ? `${owner} has the till open` : 'Records are tied to a till session'}
+      title="No day session"
+      text="Records are tied to the day's session"
       icon={Lock}
       onClose={onClose} onSubmit={(e) => { e.preventDefault(); onClose() }}
       footer={
@@ -64,9 +67,7 @@ export function TillGateDialog({ t, onClose, owner }: { t: WorkspaceTheme; onClo
         </footer>
       }>
       <p className={`px-5 py-5 text-sm ${t.muted}`}>
-        {owner
-          ? `${owner} opened the till — you can look around but can't change anything until they close it.`
-          : 'Open the till on the Counter page first — once a session is open you can register here, and the record is filed under that session.'}
+        Start the day on the Counter page first — once a session is open you can register here, and the record is filed under that session.
       </p>
     </Dialog>
   )

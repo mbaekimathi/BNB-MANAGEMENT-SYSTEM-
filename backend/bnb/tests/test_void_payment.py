@@ -230,27 +230,38 @@ class VoidPaymentTests(APITestCase):
         return b
 
     def test_referral_payout_claws_back(self):
-        """Nulling the settling payment drops what the client paid under the
-        room bill — the whole voucher un-matures and its payout claws back."""
+        """Nulling a payment un-covers the days its money paid — the voucher
+        drops to the days still covered in full and the difference claws
+        back off the referrer's payouts."""
         self.client.force_authenticate(self.recep)
         room = Room.objects.create(branch=self.branch, name="Suite 9", room_type=Room.Type.TWIN, price="5000", commission="500")
         b = self.referred(room)
-        # The first part-payment matures nothing; the second settles the bill
-        # and pays the whole voucher out in one payout.
+        # The first payment covers two billed days in full — their share of
+        # the voucher pays out; the second covers the last day.
         self.pay(b, amount="10000", method="cash")
-        self.assertFalse(Expense.objects.filter(referral__booking=b).exists())
+        self.assertEqual(
+            Expense.objects.filter(referral__booking=b).aggregate(s=Sum("amount"))["s"],
+            Decimal("1000.00"),
+        )
         with patch("bnb.views._RESUBMIT_WINDOW", timedelta(seconds=0)):
             self.pay(b, amount="5000", method="cash")
         legs = list(BookingPayment.objects.filter(booking=b).order_by("pk"))
-        self.assertEqual(Expense.objects.get(referral__booking=b).amount, Decimal("1500"))
+        self.assertEqual(
+            Expense.objects.filter(referral__booking=b).aggregate(s=Sum("amount"))["s"],
+            Decimal("1500.00"),
+        )
         self.client.force_authenticate(self.manager)
         r = self.void(b, legs[1], reason="Payment reversed")
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["applied"]["commission_reverted"], "1500.00")
-        self.assertFalse(Expense.objects.filter(referral__booking=b).exists())
+        # Back to two covered days — the third day's payout claws back.
+        self.assertEqual(r.json()["applied"]["commission_reverted"], "500.00")
+        self.assertEqual(
+            Expense.objects.filter(referral__booking=b).aggregate(s=Sum("amount"))["s"],
+            Decimal("1000.00"),
+        )
         ref = Referral.objects.get(booking=b)
         ref.booking = Booking.objects.get(pk=b.pk)
-        self.assertEqual(ref.matured_commission, Decimal("0"))
+        self.assertEqual(ref.matured_commission, Decimal("1000.00"))
         self.assertEqual(ref.outstanding_commission, Decimal("0"))
 
     def test_referral_full_claw_drops_the_payout(self):

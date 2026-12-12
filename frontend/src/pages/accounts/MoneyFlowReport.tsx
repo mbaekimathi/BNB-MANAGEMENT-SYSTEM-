@@ -32,7 +32,7 @@ export default function MoneyFlowReport(props: AccountPageProps) {
 }
 
 function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, overlaps, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -58,7 +58,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
-    const live = all.filter((b) => b.status !== 'cancelled')
+    const live = all.filter((b) => b.status !== 'cancelled' && forStaff(b.created_by))
     const stays = live.filter((b) => overlaps(b.start, b.end))
     /** The period's till sessions — a till belongs to the day it opened, so
      *  the filter's list already claims the ones this period owns. A picked
@@ -84,6 +84,12 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  straight, so it decides when recorded; a legacy row without one falls
      *  back to the window test. */
     const belongs = (sid: number | null | undefined, iso: string) => (sid != null ? sessionIds.has(sid) : inSession(iso))
+    /** Which listed session a filing stamp lands in — a refund's operator is
+     *  whoever held that till. */
+    const sessionOf = (iso: string) => {
+      const d = new Date(iso)
+      return sessions.find((s) => d >= new Date(s.opened_at) && d < new Date(s.closed_at ?? Date.now()))
+    }
     /** Guest receipts filed inside the period's sessions — the actual money
      *  coming in. The same legs the till counts: any booking status (a
      *  cancelled booking's receipt really entered the drawer), live payments
@@ -94,23 +100,23 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  through a till channel (voucher credit that settles a left-owing
      *  balance still shows — under Credits paid). */
     const SETTLE_METHODS: PaymentMethod[] = ['voucher', 'later', 'balance']
-    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && !SETTLE_METHODS.includes(p.method) && inSession(fileTime(p)))
+    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && !SETTLE_METHODS.includes(p.method) && inSession(fileTime(p)) && forStaff(p.created_by))
       .sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p)))
     /** Refunds handed back through the period's sessions — negative legs,
      *  money out of the till like a drawing. */
-    const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inSession(fileTime(p)))
+    const refunds = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => refundLeg(p) && inSession(fileTime(p)) && forStaff(p.created_by))
     const by = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     /** Branch spending filed under the period's sessions. */
-    const exp = (expenses.data ?? []).filter((e) => belongs(e.session, e.created_at))
-    const pur = (purchases.data ?? []).filter((p) => belongs(p.session, p.created_at))
+    const exp = (expenses.data ?? []).filter((e) => belongs(e.session, e.created_at) && forStaff(e.created_by))
+    const pur = (purchases.data ?? []).filter((p) => belongs(p.session, p.created_at) && forStaff(p.created_by))
     /** Kiosk takings in the period — held at the kiosk, never in the till;
      *  the kiosk needs no session, so its money keeps the calendar window. */
-    const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at))
+    const kiosk = (kioskSales.data ?? []).filter((r) => inRange(r.created_at) && forStaff(r.created_by))
     /** Kiosk stock deliveries — `amount_paid` is what actually left the branch. */
-    const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at))
+    const kPur = (kioskBuys.data ?? []).filter((p) => inRange(p.created_at) && forStaff(p.created_by))
     /** Money pulled out of the till mid-session, per channel — a drawing's
      *  stamp sits inside its own session's window by construction. */
-    const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d })))
+    const drawings = sessions.flatMap((s) => s.drawings.map((d) => ({ s, d }))).filter(({ d }) => forStaff(d.created_by))
     /** Unified money-out ledger — expenses, stock buys and till drawings, oldest
      *  first. Commission rows carry their voucher (`ref`) so they can list the
      *  referred client, the house and the receipt in their own columns. */
@@ -146,7 +152,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         status: p.payment_status_label, tone: KIOSK_PAY_TONE[p.payment_status] ?? 'slate' as Tone,
         amount: Number(p.total), counted: p.payment_status === 'paid',
         refId: null as number | null, ref: null as Expense['referral_detail'],
-        session: null as number | null, by: null as string | null,
+        session: null as number | null, by: p.created_by_name,
       })),
       ...refunds.map(({ b, p }) => ({
         id: `r${p.id}`, at: fileTime(p), kind: 'Refund', branch: b.branch_name,
@@ -154,7 +160,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
         status: p.method_label, tone: 'teal' as Tone,
         amount: -Number(p.amount), counted: true,
         refId: null as number | null, ref: null as Expense['referral_detail'],
-        session: null as number | null, by: null as string | null,
+        session: null as number | null, by: p.created_by_name ?? ((s) => s ? s.opened_by_name : null)(sessionOf(fileTime(p))) ?? null,
       })),
     ].sort((a, b) => a.at.localeCompare(b.at))
     return {
@@ -165,7 +171,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** Legacy deposits recorded inside the period's sessions — the other
        *  half of advances in. A deposit can't be collected with the till
        *  closed, so its stamp always lands inside a session window. */
-      depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at)).map((b) => Number(b.deposit))),
+      depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at) && forStaff(b.created_by)).map((b) => Number(b.deposit))),
       /** Advance money still held at period end — everything collected on
        *  reservations yet to arrive, plus overpayments owed back to guests. */
       advHeld: sum(live.map((b) => {
@@ -182,7 +188,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** VAT share of the period's collections — a memo figure: of the money
        *  in, how much is invoiced VAT on tax-referenced bookings. */
       taxIn: sum(payments.map(({ b, p }) => taxShare(b, Number(p.amount)))) +
-        sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at)).map((b) => taxShare(b, Number(b.deposit)))),
+        sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at) && forStaff(b.created_by)).map((b) => taxShare(b, Number(b.deposit)))),
       /** VAT share handed back with the period's refunds — a negative memo. */
       taxRef: sum(refunds.map(({ b, p }) => taxShare(b, Number(p.amount)))),
       cashIn: by('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : [])),
@@ -234,11 +240,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** Credit vouchers issued by room changes inside the period. */
       credits: sum(live.flatMap((b) => (b.vouchers ?? []).filter((v) => inRange(v.created_at))).map((v) => Number(v.amount))),
       /** Referral gift vouchers redeemed inside the period. */
-      gifts: (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at)),
-      giftTotal: sum((referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at)).map((r) => Number(r.commission))),
+      gifts: (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at) && forStaff(r.redeemed_by)),
+      giftTotal: sum((referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at) && forStaff(r.redeemed_by)).map((r) => Number(r.commission))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, expenses.data, purchases.data, tills.data, referrals.data, kioskSales.data, kioskBuys.data, fromD, toD, sessionFilter.selected, wdCash])
+  }, [bookings.data, expenses.data, purchases.data, tills.data, referrals.data, kioskSales.data, kioskBuys.data, fromD, toD, sessionFilter.selected, staffFilter.selected, wdCash])
 
   /** Spending has no recorded channel — like the shift report, it's paid out of the
    *  cash drawer — unless the expense names the channel it left through (e.g. a
@@ -351,7 +357,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
       const s = r.session != null ? sessionById.get(r.session) : undefined
       const key = s ? `s${s.id}` : r.session != null ? `x${r.session}` : 'none'
       const label = s
-        ? `${s.opened_by_name ?? 'Till'} · ${sessionSpan(s)}`
+        ? `${s.opened_by_name ?? 'Day session'} · ${sessionSpan(s)}`
         : r.session != null
           ? `Session #${r.session}${r.by ? ` · ${r.by}` : ''}`
           : r.by ? `Recorded by ${r.by}` : 'No till session'
@@ -365,7 +371,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); corrections.reload(); kioskSales.reload(); kioskBuys.reload() }} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); corrections.reload(); kioskSales.reload(); kioskBuys.reload() }} ready={ready} title="General money flow report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); expenses.reload(); purchases.reload(); tills.reload(); referrals.reload(); kioskSales.reload(); kioskBuys.reload() }} /></Panel>
@@ -492,6 +498,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                             <th className={`${TH} ${t.muted}`}>House</th>
                             <th className={`${TH} ${t.muted}`}>Paid to</th>
                             <th className={`${TH} ${t.muted}`}>Status</th>
+                            <th className={`${TH} ${t.muted}`}>By</th>
                             <th className={`${TH} text-right ${TXT.fuchsia}`}>Amount</th>
                           </tr>
                         </thead>
@@ -531,13 +538,14 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                                 {r.payeePhone && <span className={`block text-[10px] ${t.muted}`}>{r.payeePhone}</span>}
                               </td>
                               <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
+                              <td className={`${TD} ${t.muted}`}>{r.by ?? dash}</td>
                               <td className={`${TD} text-right font-semibold ${TXT.fuchsia}`}>{formatMoney(r.amount)}</td>
                             </tr>
                           ))}
                         </tbody>
                         <tfoot>
                           <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
-                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={7}>Session total — {g.rows.length} {g.rows.length === 1 ? 'payout' : 'payouts'}</td>
+                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={8}>Session total — {g.rows.length} {g.rows.length === 1 ? 'payout' : 'payouts'}</td>
                             <td className={`px-2 py-2.5 text-right ${TXT.fuchsia}`}>{formatMoney(g.total)}</td>
                           </tr>
                         </tfoot>
@@ -563,6 +571,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                             <th className={`${TH} ${t.muted}`}>Details</th>
                             <th className={`${TH} ${t.muted}`}>Paid to</th>
                             <th className={`${TH} ${t.muted}`}>Status</th>
+                            <th className={`${TH} ${t.muted}`}>By</th>
                             <th className={`${TH} text-right ${TXT.rose}`}>Amount</th>
                           </tr>
                         </thead>
@@ -578,13 +587,14 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                               </td>
                               <td className={TD}>{r.payee}</td>
                               <td className={TD}><Pill tone={r.tone}>{r.status}</Pill></td>
+                              <td className={`${TD} ${t.muted}`}>{r.by ?? dash}</td>
                               <td className={`${TD} text-right font-semibold ${TXT.rose}`}>{formatMoney(r.amount)}</td>
                             </tr>
                           ))}
                         </tbody>
                         <tfoot>
                           <tr className="bg-slate-200 text-xs font-bold text-slate-900 dark:bg-slate-900 dark:text-white">
-                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={6}>Total expenses</td>
+                            <td className={`border-r ${GRID} px-2 py-2.5`} colSpan={7}>Total expenses</td>
                             <td className={`px-2 py-2.5 text-right ${TXT.rose}`}>{formatMoney(totalOut - report.commPaid)}</td>
                           </tr>
                         </tfoot>
@@ -594,7 +604,7 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                 )}
               </>
             )}
-            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
+            <CorrectionsPanel t={t} me={me} rows={(corrections.data ?? []).filter((c) => forStaff(c.corrected_by))} multi={multi} />
           </section>
         </>
       )}

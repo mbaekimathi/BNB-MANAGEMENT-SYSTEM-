@@ -58,11 +58,11 @@ export default function PrepaymentReport(props: AccountPageProps) {
   )
 }
 
-function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
+function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean, forStaff: (id: number | null | undefined) => boolean): Row[] {
   const rows: Row[] = []
   for (const b of bookings) {
     // Legacy deposits carry no payment row — list them as their own channel.
-    if (Number(b.deposit) > 0 && inRange(b.created_at)) {
+    if (Number(b.deposit) > 0 && inRange(b.created_at) && forStaff(b.created_by)) {
       rows.push({
         key: `dep-${b.id}`, booking: b.id, ckey: clientKey(b), when: b.created_at, guest: b.guest_name, payer: b.guest_name,
         room: b.room_name ?? 'Not allocated', roomId: b.room, method: 'Deposit', methodKey: 'deposit',
@@ -71,7 +71,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
       })
     }
     for (const p of b.payments ?? []) {
-      if (!p.prepayment || p.voided_at || !inRange(fileTime(p))) continue
+      if (!p.prepayment || p.voided_at || !inRange(fileTime(p)) || !forStaff(p.created_by)) continue
       rows.push({
         key: `pay-${p.id}`, booking: b.id, ckey: clientKey(b), when: fileTime(p), guest: b.guest_name, payer: p.payer,
         room: b.room_name ?? 'Not allocated', roomId: b.room, method: p.method_label, methodKey: p.method,
@@ -85,7 +85,7 @@ function rowsOf(bookings: Booking[], inRange: (iso: string) => boolean): Row[] {
 
 function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText, profile , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   /** Period-touched and live stays ride along — money filed in the window on
@@ -99,7 +99,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
     /** Channels switched off in branch settings drop out — their rows and
      *  rollup buckets vanish; the legacy 'deposit' bucket always shows. */
     const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
-    const rows = rowsOf(all, inRange).filter((r) => methodOn(profile, r.methodKey))
+    const rows = rowsOf(all, inRange, forStaff).filter((r) => methodOn(profile, r.methodKey))
     /** Rollup per channel — cash/M-Pesa/… plus the legacy deposit bucket. */
     const byMethod = new Map<string, { method: string; key: string; n: number; total: number }>()
     for (const r of rows) {
@@ -138,7 +138,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
     const byOver = new Map<string, { name: string; phone: string; stays: number; rooms: Set<string>; status: Set<string>; inSession: boolean; balance: number }>()
     for (const b of all) {
       const over = checkoutRelease(b, +to)
-      if (over <= 0) continue
+      if (over <= 0 || !forStaff(b.created_by)) continue
       const c = byOver.get(clientKey(b)) ?? { name: b.guest_name, phone: b.guest_phone, stays: 0, rooms: new Set(), status: new Set(), inSession: false, balance: 0 }
       c.stays += 1
       if (b.room_name) c.rooms.add(b.room_name)
@@ -167,7 +167,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
       overpaidTotal: sum(overpaid.map((c) => c.balance)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO])
+  }, [bookings.data, touched.data, activeStays.data, fromD, toD, fromISO, toISO, staffFilter.selected])
 
   const ready = Boolean(bookings.data && touched.data && activeStays.data)
   const error = bookings.error || touched.error || activeStays.error
@@ -177,7 +177,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Advances report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={bookings.reload} /></Panel>
@@ -406,7 +406,7 @@ function PrepaymentReportBody({ t, me, item, branch, scope }: AccountPageProps) 
                     </div>
                   ))
                 )}
-            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
+            <CorrectionsPanel t={t} me={me} rows={(corrections.data ?? []).filter((c) => forStaff(c.corrected_by))} multi={scope === 'All branches'} />
             </>
           </SheetFrame>
         </>

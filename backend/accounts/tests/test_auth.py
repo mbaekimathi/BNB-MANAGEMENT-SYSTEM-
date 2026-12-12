@@ -2,6 +2,7 @@ import io
 import shutil
 import tempfile
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
@@ -9,6 +10,7 @@ from PIL import Image
 from rest_framework.test import APITestCase
 
 from accounts.models import User
+from bnb.models import Branch
 
 MEDIA = tempfile.mkdtemp()
 PASSWORD = "Sunrise-Suite-42"
@@ -117,3 +119,91 @@ class AuthFlowTests(APITestCase):
         res = self.login(code="111111", password="nope")
         self.assertEqual(res.status_code, 400)
         self.assertIn("Incorrect", str(res.data["detail"]))
+
+
+def make_branch(code="909090", password="desk-pass-1", status=Branch.Status.ACTIVE):
+    branch = Branch(
+        name="Lake House", phone="0700000000", email=f"{code}@b.test",
+        location="Nakuru", code=code, status=status,
+    )
+    branch.set_password(password)
+    branch.save()
+    return branch
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class ReceptionLoginTests(APITestCase):
+    """The shop's own code + password opens its shared reception desk — no
+    personal employee account needed on the front-desk computer."""
+
+    def setUp(self):
+        # Login is throttled per-IP through the cache — reset the counters so
+        # each test starts with a fresh allowance.
+        cache.clear()
+
+    def login(self, code, password, reception=True):
+        return self.client.post(
+            reverse("auth-login"), {"code": code, "password": password, "reception": reception}, format="json"
+        )
+
+    def test_branch_code_signs_into_its_reception_desk(self):
+        branch = make_branch()
+        res = self.login(code="909090", password="desk-pass-1")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["user"]["role"], "branch_receptionist")
+        self.assertEqual(res.data["user"]["branch"], branch.id)
+        self.assertEqual(res.data["user"]["branch_name"], "Lake House")
+
+        desk = User.objects.get(reception_of=branch)
+        self.assertEqual(desk.branch, branch)
+        # The desk account is shared — a second sign-in reuses it, and its
+        # random internal code can't itself sign in (the password is unusable).
+        res2 = self.login(code="909090", password="desk-pass-1")
+        self.assertEqual(res2.data["user"]["id"], desk.id)
+        self.assertEqual(self.login(code=desk.code, password="desk-pass-1").status_code, 400)
+
+        me = self.client.get(reverse("auth-me"), HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+        self.assertEqual(me.status_code, 200, me.data)
+        self.assertEqual(me.data["branch"], branch.id)
+
+    def test_branch_wrong_password_gives_generic_error(self):
+        make_branch()
+        res = self.login(code="909090", password="nope")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("Incorrect", str(res.data["detail"]))
+
+    def test_suspended_branch_cannot_open_its_desk(self):
+        make_branch(status=Branch.Status.SUSPENDED)
+        res = self.login(code="909090", password="desk-pass-1")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("suspended", str(res.data["detail"]))
+        self.assertFalse(User.objects.filter(reception_of__isnull=False).exists())
+
+    def test_deleting_the_branch_removes_its_desk_account(self):
+        branch = make_branch()
+        self.assertEqual(self.login(code="909090", password="desk-pass-1").status_code, 200)
+        branch.delete()
+        self.assertFalse(User.objects.filter(reception_of__isnull=False).exists())
+
+    def test_branch_code_needs_reception_mode(self):
+        make_branch()
+        res = self.login(code="909090", password="desk-pass-1", reception=False)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(User.objects.filter(reception_of__isnull=False).exists())
+
+    def test_employee_and_branch_can_share_a_code(self):
+        """Same 6 digits, different accounts — the mode decides which page opens."""
+        branch = make_branch()
+        User.objects.create_user(
+            code="909090", password=PASSWORD, first_name="Amina", last_name="Otieno",
+            email="amina@mail.test", phone="0712345678",
+            role=User.Role.BRANCH_MANAGER, status=User.Status.ACTIVE,
+        )
+        res = self.login(code="909090", password=PASSWORD, reception=False)
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["user"]["role"], "branch_manager")
+
+        res = self.login(code="909090", password="desk-pass-1")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["user"]["role"], "branch_receptionist")
+        self.assertEqual(res.data["user"]["branch"], branch.id)

@@ -338,7 +338,6 @@ export function RegisterClientPage({ item, t, me, back, again, mode = 'reserve',
     return [...clients, ...extra]
   }, [clients, referralList.data])
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
 
   return (
     <div className="space-y-5">
@@ -367,7 +366,7 @@ export function RegisterClientPage({ item, t, me, back, again, mode = 'reserve',
           )}
           <RegisterForm t={t} rooms={rooms.data ?? []} bookings={live} clients={clients} referrers={refPool} packages={(pkgs.data ?? []).filter((x) => x.status === 'active')}
             onDone={(a) => navigate(a && again ? again : back)} initialMode={mode} doneLabel={doneLabel} reloadBookings={reload} initialRoom={presetRoom}
-            tillOpen={!!open} tillMine={mine} tillOwner={open?.opened_by_name} modeTo={modeTo} />
+            tillOpen={!!open} modeTo={modeTo} />
         </>
       )}
     </div>
@@ -820,7 +819,7 @@ export function AllocateRoomDialog({ t, b, bookings, onAllocated, onCheckin, onC
           )}
         </>
       )}
-      {err && <p className="text-[11px] text-rose-500">{err}</p>}
+      <Flash message={err} tone="red" />
     </Popup>
   )
 }
@@ -845,13 +844,27 @@ const digits = (v: string) => v.replace(/\D/g, '')
 /** The last 9 digits — identifies a local number across +254 and 07 formats alike. */
 const tail9 = (v: string) => digits(v).slice(-9)
 
-/** Known clients keyed by phone. Bookings arrive newest-first, so the freshest
- *  details win while older stays fill any gaps (email, ID, nationality…). */
+/** A name comparable across casing and punctuation — keys phoneless clients. */
+const normName = (v: string) => v.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim().replace(/\s+/g, ' ')
+/** Same name, or one name extending the other at a word boundary ("ANN" ⊂ "ANN NJERI"). */
+const nameLike = (a: string, b: string) => {
+  const x = normName(a), y = normName(b)
+  if (!x || !y) return false
+  if (x === y) return true
+  const [sh, lg] = x.length <= y.length ? [x, y] : [y, x]
+  return sh.length >= 3 && lg.startsWith(`${sh} `)
+}
+
+/** Known clients keyed by phone — guests without one key on their name so a
+ *  repeat phoneless stay still surfaces in the suggestions. Bookings arrive
+ *  newest-first, so the freshest details win while older stays fill any gaps
+ *  (email, ID, nationality…). */
 function clientDirectory(bookings: Booking[]): GuestRef[] {
   const map = new Map<string, GuestRef>()
   const add = (g: GuestRef) => {
-    const key = tail9(g.phone)
-    if (key.length < 9 || !g.name.trim()) return
+    if (!g.name.trim()) return
+    const ph = tail9(g.phone)
+    const key = ph.length >= 9 ? `p:${ph}` : `n:${normName(g.name)}`
     const prev = map.get(key)
     map.set(key, prev ? {
       name: prev.name || g.name, phone: prev.phone || g.phone, email: prev.email || g.email,
@@ -893,7 +906,7 @@ function SuggestList({ t, items, onPick }: { t: WorkspaceTheme; items: GuestRef[
               <span className={`grid size-7 shrink-0 place-items-center text-[10px] font-bold ${t.radius} ${t.iconBox}`}>{initials(g.name)}</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold">{g.name}</span>
-                <span className={`block truncate text-xs ${t.muted}`}>{g.phone}</span>
+                <span className={`block truncate text-xs ${t.muted}`}>{g.phone || (g.id_number ? `ID ${g.id_number}` : 'No phone on record')}</span>
               </span>
             </button>
           </li>
@@ -1005,7 +1018,7 @@ function Popup({ t, onClose, icon: Icon, title, sub, children, foot }: {
 
 export type RegisterMode = 'reserve' | 'stay' | 'dayrest'
 
-function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone, initialMode = 'reserve', doneLabel = 'Back to reservations', reloadBookings, tillOpen = true, tillMine = true, tillOwner, initialRoom, modeTo }: { t: WorkspaceTheme; rooms: Room[]; bookings: Booking[]; clients: GuestRef[]; referrers: GuestRef[]; packages: ExtraPackage[]; onDone: (again?: boolean) => void; initialMode?: RegisterMode; doneLabel?: string; reloadBookings?: () => void; tillOpen?: boolean; tillMine?: boolean; tillOwner?: string | null; initialRoom?: number; modeTo?: (m: RegisterMode) => void }) {
+function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone, initialMode = 'reserve', doneLabel = 'Back to reservations', reloadBookings, tillOpen = true, initialRoom, modeTo }: { t: WorkspaceTheme; rooms: Room[]; bookings: Booking[]; clients: GuestRef[]; referrers: GuestRef[]; packages: ExtraPackage[]; onDone: (again?: boolean) => void; initialMode?: RegisterMode; doneLabel?: string; reloadBookings?: () => void; tillOpen?: boolean; initialRoom?: number; modeTo?: (m: RegisterMode) => void }) {
   const [mode, setMode] = useState<RegisterMode>(initialMode)
   const [form, setForm] = useState(() => ({ ...blank, start: localDT(new Date()), room: initialRoom ? String(initialRoom) : '' }))
   const [roomType, setRoomType] = useState('')
@@ -1020,6 +1033,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const [extrasOpen, setExtrasOpen] = useState(false)
   // Which suggestion list is open: 'p'/'n' main guest, 'rp'/'rn' referrer.
   const [suggest, setSuggest] = useState<string | null>(null)
+  /** Answered same-or-different check for a phoneless name twin — keyed by the
+   *  matched client's name so retyping the name keeps the answer. */
+  const [twinAns, setTwinAns] = useState<{ key: string; ans: 'same' | 'diff' } | null>(null)
   // The referral popup — an optional extra on card 3, opened by its add button.
   const [refOpen, setRefOpen] = useState(false)
   /** Bookings.com referral — recorded without a phone or a voucher fee. */
@@ -1104,9 +1120,21 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const phoneDone = phoneComplete(form.guest_phone)
   const knownRef = phoneDone ? clients.find((c) => tail9(c.phone) === tail9(form.guest_phone)) : undefined
   const known = !!knownRef
+  /** A registered client with no phone whose name matches the typed one — the
+   *  desk must say whether this is the same person before another name-keyed
+   *  phoneless record blurs the two clients together. */
+  const twin = !digits(form.guest_phone)
+    ? clients.find((c) => !tail9(c.phone) && nameLike(c.name, form.guest_name))
+    : undefined
+  const twinAnswered = twin && twinAns?.key === normName(twin.name) ? twinAns.ans : null
+  /** A 'different person' answer still needs something telling the namesakes
+   *  apart — a phone number, or an ID/email under 'Add more details'. */
+  const diffIdOk = !!digits(form.guest_phone) || !!form.guest_email.trim() || !!form.guest_id_number.trim()
+  /** Identified by phone, or confirmed as the same phoneless client on file. */
+  const returning = known || twinAnswered === 'same'
   // Outstanding house-held credit on the matched client's rollup key — looked
   // up once the client is identified so their advance shows before check-in.
-  const creditKey = knownRef ? clientKeyOf(knownRef) : ''
+  const creditKey = knownRef ? clientKeyOf(knownRef) : twinAnswered === 'same' && twin ? clientKeyOf(twin) : ''
   const [credit, setCredit] = useState<ClientCredit | null>(null)
   const [applyCredit, setApplyCredit] = useState(true)
   useEffect(() => {
@@ -1137,6 +1165,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       guest_nationality: g.nationality || f.guest_nationality,
       guest_notes: g.notes || f.guest_notes,
     }))
+    // Picking a suggestion is itself the 'same person' answer — a phoneless
+    // pick confirms the returning guest rather than a new namesake.
+    setTwinAns({ key: normName(g.name), ans: 'same' })
     setSuggest(null)
   }
   const pickReferrer = (g: GuestRef) => {
@@ -1167,26 +1198,47 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
 
   // Room ids blocked by live bookings over a period — a room can't be booked
   // over a live booking. The map keeps the strongest blocker per room
-  // ('occupied' beats 'reserved') so the picker can order and label them.
+  // ('occupied' beats 'reserved') so the picker can order and label them —
+  // and a reserved blocker names the booking a check-in can displace.
   const blockersFor = (s: Date | null, e: Date | null) => {
-    const taken = new Map<number, BookingStatus>()
+    const taken = new Map<number, Booking>()
     if (s && e) {
       for (const b of bookings) {
         if (b.room == null) continue
         if (new Date(b.start) < e && new Date(b.end) > s) {
-          if (b.status === 'occupied' || taken.get(b.room) !== 'occupied') taken.set(b.room, b.status)
+          if (b.status === 'occupied' || taken.get(b.room)?.status !== 'occupied') taken.set(b.room, b)
         }
       }
     }
     return taken
   }
   const busyFor = (s: Date | null, e: Date | null) => new Set(blockersFor(s, e).keys())
-  const busyRooms = useMemo(
-    () => busyFor(start, end),
+  const blockers = useMemo(
+    () => blockersFor(start, end),
     [bookings, form.start, days, hours], // eslint-disable-line react-hooks/exhaustive-deps -- start/end derive from form.start+span
   )
+  const busyRooms = useMemo(() => new Set(blockers.keys()), [blockers])
 
   const usable = (r: Room) => r.status === 'active' && !busyRooms.has(r.id)
+  /** The live booking holding the picked room over the stay window, if any. */
+  const chosenBlocker = chosen ? blockers.get(chosen.id) : undefined
+  /** A check-in may take a room a reservation still holds — the holder keeps
+   *  the booking but gives the room up. A reservation can't bump another one. */
+  const bumpable = mode !== 'reserve' && chosenBlocker?.status === 'reserved'
+  /** How the holder gives the room up — 'drop' leaves their booking roomless
+   *  (keeping everything else on it), 'move' reallocates them to `to` first. */
+  const [bump, setBump] = useState<{ pick: 'drop' | 'move'; to: string }>({ pick: 'drop', to: '' })
+  /** Rooms the displaced booking can move to — free over its own window. */
+  const relocFree =
+    bumpable && chosenBlocker && chosen
+      ? rooms.filter(
+          (r) =>
+            r.id !== chosen.id &&
+            r.status === 'active' &&
+            !busyFor(new Date(chosenBlocker.start), new Date(chosenBlocker.end)).has(r.id),
+        )
+      : []
+  const bumpReady = !bumpable || bump.pick === 'drop' || relocFree.some((r) => String(r.id) === bump.to)
 
   // Room categories present at this branch — the picker filters by these.
   const roomTypes = useMemo(() => {
@@ -1344,19 +1396,22 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // The room share of the bill — packages bill on top but their sales aren't
   // room payments, so the voucher neither earns on them nor waits on them.
   const roomBill = payers.reduce((n, p) => n + charge(p), 0)
-  // The voucher's full value — it matures all or nothing: the whole voucher
-  // once the collected room payment covers the room bill, nothing on a
-  // partial payment. A reservation earns nothing yet either way — its voucher
-  // settles once the stay is paid in full after check-in.
+  // The voucher's full value — it matures day by day: each billed day whose
+  // share of the room bill the collected payment covers in full earns its
+  // share of the voucher, so money paid ahead matures the days it covers at
+  // once and a part-paid day earns nothing yet. A reservation earns nothing
+  // yet either way — its voucher settles as the client pays after check-in.
   const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
   const refSet = form.ref_commission.trim() !== ''
   // Bookings.com referrals carry no fee — the voucher is worth nothing.
   const refFull = refOta ? 0 : refSet ? (Number(form.ref_commission) || 0) : refAuto
-  const refMatured = refFull <= 0 || mode === 'reserve' ? 0
-    : roomBill > 0 && paidNow >= roomBill ? refFull : 0
-  // The commission payout — 'paid' needs the room bill settled in full; a
-  // part-payment matures nothing so the voucher stays not-paid and pays out
-  // automatically once the client clears the bill.
+  const refTotal = dayRest ? 1 : days
+  const refDays = Math.min(refTotal, roomBill > 0 ? Math.floor((paidNow * refTotal) / roomBill) : 0)
+  const refMatured = refFull <= 0 || mode === 'reserve' || !refDays ? 0
+    : Math.floor((refFull * refDays * 100) / refTotal) / 100
+  // The commission payout — 'paid' hands over whatever the payment matured;
+  // covering a day in full earns its share, so any matured amount settles
+  // on the spot and the rest pays out as the client covers each day.
   const refStatus: 'paid' | 'partial' | 'not_paid' =
     mode === 'reserve' || refMatured <= 0 ? 'not_paid'
       : (form.ref_payout_status || 'paid') as 'paid' | 'partial' | 'not_paid'
@@ -1400,11 +1455,16 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     if (!start || !end) { go(2); return setErrors({ start: 'Pick the move-in date and time.' }) }
     // A reservation can be taken without a room — it's allocated at check-in.
     if (mode !== 'reserve' && !chosen) { go(2); return setErrors({ room: 'Choose a room to continue.' }) }
-    if (chosen && !usable(chosen)) { go(2); return setErrors({ room: `${chosen.name} isn't free for that period — pick another.` }) }
+    if (chosen && !usable(chosen) && !(bumpable && bumpReady)) {
+      go(2)
+      return setErrors({
+        room: bumpable
+          ? `Pick which room ${chosenBlocker!.guest_name} moves to — or leave their booking without a room.`
+          : `${chosen.name} isn't free for that period — pick another.`,
+      })
+    }
     if (modeLocked) {
-      return setMessage(foreign
-        ? `${tillOwner ?? 'Another receptionist'} has the till open — you're in view-only mode until they close it.`
-        : 'The till is closed — open it on the Counter page before registering a client or collecting money.')
+      return setMessage('The till is closed — open it on the Counter page before registering a client or collecting money.')
     }
     if (!cardOk(3)) { go(3); return }
     setSaving(true)
@@ -1413,6 +1473,11 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     try {
       const saved = await bnb.registerBooking({
         room: chosen ? chosen.id : null,
+        // A room a reservation still holds — the holder gives it up: moved to
+        // `displace_to`, or left roomless keeping the rest of their booking.
+        ...(bumpable && chosenBlocker
+          ? { displace: chosenBlocker.id, displace_to: bump.pick === 'move' ? Number(bump.to) : null }
+          : {}),
         guest_name: form.guest_name,
         guest_phone: form.guest_phone.trim(),
         guest_email: form.guest_email.trim(),
@@ -1529,11 +1594,14 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         setRefOpen(false)
         setRefOta(false)
         setSuggest(null)
+        setTwinAns(null)
+        setBump({ pick: 'drop', to: '' })
         setMode(initialMode)
         setCard(0)
         setDir(1)
-        reloadBookings?.()
       }
+      // A displaced reservation's row changes too — refresh the lists either way.
+      reloadBookings?.()
       onDone(again)
     } catch (err) {
       const { message, fields } = parseApiError(err)
@@ -1548,15 +1616,14 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     }
   }
 
-  /** Another receptionist's till means view-only — no registrations at all.
-   *  Check-ins and day rests additionally need this user's own open till. */
-  const foreign = tillOpen && !tillMine
-  const modeLocked = foreign || (mode !== 'reserve' && !tillOpen)
+  /** Check-ins and day rests need the branch's day session open — any
+   *  receptionist works inside it. */
+  const modeLocked = mode !== 'reserve' && !tillOpen
 
   const modeCard = (m: 'reserve' | 'stay' | 'dayrest', icon: LucideIcon, title: string, text: string) => {
     const Icon = icon
     const sel = mode === m
-    const locked = foreign || (m !== 'reserve' && !tillOpen)
+    const locked = m !== 'reserve' && !tillOpen
     return (
       <button
         type="button" role="radio" aria-checked={sel}
@@ -1572,7 +1639,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         </span>
         <span className="min-w-0">
           <span className="block text-sm font-semibold">{title}</span>
-          <span className={`block truncate text-[11px] ${sel ? 'opacity-75' : t.muted}`}>{locked ? (foreign ? 'View only' : 'Till closed') : text}</span>
+          <span className={`block truncate text-[11px] ${sel ? 'opacity-75' : t.muted}`}>{locked ? 'Till closed' : text}</span>
         </span>
         {sel && (
           <motion.span initial={{ scale: 0.4, rotate: -45 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 500, damping: 20 }} className="ml-auto shrink-0">
@@ -1621,21 +1688,22 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
 
   /** Photo-card room grid backing the room popup. `sel` is the picked room id.
    *  `blockers` maps room id → the live booking holding it over the picked window,
-   *  so the grid can sort free → reserved → occupied → out of service. */
-  const roomGrid = (type: string, setType: (v: string) => void, sel: string, ok: (r: Room) => boolean, pick: (id: string) => void, blockers: Map<number, BookingStatus>) => {
+   *  so the grid can sort free → reserved → occupied → out of service. On a
+   *  check-in a reserved room stays pickable — the holder's booking gives it up. */
+  const roomGrid = (type: string, setType: (v: string) => void, sel: string, ok: (r: Room) => boolean, pick: (id: string) => void, blockers: Map<number, Booking>) => {
     const q = roomQ.trim().toLowerCase()
     const rank = (r: Room) => {
       if (ok(r)) return 0
       if (r.status !== 'active') return 3
-      return blockers.get(r.id) === 'reserved' ? 1 : 2
+      return blockers.get(r.id)?.status === 'reserved' ? 1 : 2
     }
     const list = (type ? rooms.filter((r) => r.room_type === type) : [...rooms])
       .filter((r) => !q || `${r.name} ${r.type_label}`.toLowerCase().includes(q))
       .sort((a, b) => rank(a) - rank(b))
     const blockedLabel = (r: Room) => {
       if (r.status !== 'active') return r.status_label
-      const st = blockers.get(r.id)
-      return st === 'reserved' ? 'Reserved for that period' : st === 'occupied' ? 'Occupied for that period' : 'Booked for that period'
+      const st = blockers.get(r.id)?.status
+      return st === 'reserved' ? `Reserved · ${blockers.get(r.id)?.guest_name ?? 'for that period'}` : st === 'occupied' ? 'Occupied for that period' : 'Booked for that period'
     }
     return (
       <div className="flex min-w-0 flex-col gap-2">
@@ -1665,15 +1733,17 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room">
             {list.map((r) => {
               const free = ok(r)
+              // Check-ins can bump a reservation off its room — it stays pickable.
+              const bumpablePick = mode !== 'reserve' && !free && blockers.get(r.id)?.status === 'reserved'
               const selR = sel === String(r.id)
               return (
                 <motion.button
                   layout
-                  key={r.id} type="button" role="radio" aria-checked={selR} disabled={!free && !selR}
+                  key={r.id} type="button" role="radio" aria-checked={selR} disabled={!free && !selR && !bumpablePick}
                   onClick={() => pick(String(r.id))}
-                  whileHover={free ? { scale: 1.015 } : undefined} whileTap={free ? { scale: 0.98 } : undefined}
+                  whileHover={free || bumpablePick ? { scale: 1.015 } : undefined} whileTap={free || bumpablePick ? { scale: 0.98 } : undefined}
                   className={`flex items-center gap-3 p-2.5 text-left transition disabled:cursor-not-allowed ${t.radius} ${
-                    selR ? t.navActive : free ? `${t.chip} ${t.cardHover}` : `${t.chip} opacity-50`
+                    selR ? t.navActive : free || bumpablePick ? `${t.chip} ${t.cardHover}` : `${t.chip} opacity-50`
                   }`}
                 >
                   <span className={`grid size-12 shrink-0 place-items-center overflow-hidden ${t.radius} ${selR ? 'bg-white/15' : t.iconBox}`}>
@@ -1762,8 +1832,18 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           </span>
         </button>
         {errors.room && <p className={`border-t px-3 py-1.5 text-[11px] text-rose-500 ${t.sidebarDivider}`}>{errors.room}</p>}
-        {!errors.room && chosen && !usable(chosen) && (
+        {!errors.room && chosen && !usable(chosen) && !bumpable && (
           <p className={`border-t px-3 py-1.5 text-[11px] text-rose-500 ${t.sidebarDivider}`}>{chosen.name} isn't free for that period — pick another room.</p>
+        )}
+        {/* A bumped room — the holder's booking gives it up as resolved. */}
+        {!errors.room && bumpable && chosenBlocker && (
+          <p className={`border-t px-3 py-1.5 text-[11px] text-amber-600 dark:text-amber-400 ${t.sidebarDivider}`}>
+            {bump.pick === 'drop'
+              ? `${chosenBlocker.guest_name} keeps the booking — it'll wait on reservations with no room.`
+              : bumpReady
+                ? `${chosenBlocker.guest_name} moves to ${relocFree.find((r) => String(r.id) === bump.to)?.name ?? 'another room'} — this guest takes ${chosen!.name}.`
+                : `Pick which room ${chosenBlocker.guest_name} moves to — open the room picker again.`}
+          </p>
         )}
       </>
     )
@@ -1772,9 +1852,6 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   /** The room popup — allocate or change the guest's room for the stay. */
   const roomDialog = () => {
     if (!roomOpen) return null
-    // Which bookings hold each room over the stay window — drives the
-    // free → reserved → occupied → out-of-service ordering in the picker.
-    const blockers = blockersFor(start, end)
     return (
       <Popup
         key="stay" t={t} icon={CalendarClock}
@@ -1784,9 +1861,75 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       >
         <section>
           <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Room</legend>
-          {roomGrid(roomType, setRoomType, form.room, usable, (id) => { put('room', id); clearErr('room') }, blockers)}
+          {roomGrid(roomType, setRoomType, form.room, usable, (id) => { put('room', id); clearErr('room'); setBump({ pick: 'drop', to: '' }) }, blockers)}
           {errors.room && <span className="mt-1 block text-[11px] text-rose-500">{errors.room}</span>}
         </section>
+
+        {/* Picking a room a reservation still holds — the holder's booking gives
+            it up. The desk picks: they keep the booking without a room, or they
+            move to another free room first. */}
+        {bumpable && chosen && chosenBlocker && (
+          <section>
+            <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>
+              {chosen.name} is reserved
+            </legend>
+            <div className={`space-y-2.5 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              <p className={t.muted}>
+                <span className="font-semibold text-slate-700 dark:text-slate-200">{chosenBlocker.guest_name}</span>
+                {` holds it ${fmtD(chosenBlocker.start)} → ${fmtD(chosenBlocker.end)}. Checking ${form.guest_name.trim() || 'this guest'} in takes the room — the booking keeps everything else.`}
+              </p>
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="radio" name="bump" checked={bump.pick === 'drop'} onChange={() => setBump({ pick: 'drop', to: '' })}
+                  className="mt-0.5 size-4 shrink-0 accent-sky-600"
+                />
+                <span>
+                  <span className="block font-semibold">Keep their booking without a room</span>
+                  <span className={`mt-0.5 block ${t.muted}`}>Stays reserved on the list — the desk allocates a room when they arrive.</span>
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="radio" name="bump" checked={bump.pick === 'move'} onChange={() => setBump((b) => ({ ...b, pick: 'move' }))}
+                  className="mt-0.5 size-4 shrink-0 accent-sky-600"
+                />
+                <span>
+                  <span className="block font-semibold">Move them to another room</span>
+                  <span className={`mt-0.5 block ${t.muted}`}>Their whole stay relocates, then this room goes to {form.guest_name.trim() || 'the new guest'}.</span>
+                </span>
+              </label>
+              {bump.pick === 'move' && (
+                !relocFree.length ? (
+                  <p className={`px-3 py-2 text-[11px] ${t.radius} ${t.chip}`}>No other room is free over their stay — leave their booking without a room instead.</p>
+                ) : (
+                  <div className="grid max-h-48 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room to move them to">
+                    {relocFree.map((r) => {
+                      const selR = bump.to === String(r.id)
+                      return (
+                        <button
+                          key={r.id} type="button" role="radio" aria-checked={selR}
+                          onClick={() => setBump({ pick: 'move', to: String(r.id) })}
+                          className={`flex items-center gap-3 p-2.5 text-left transition ${t.radius} ${selR ? t.navActive : `${t.chip} ${t.cardHover}`}`}
+                        >
+                          <span className={`grid size-10 shrink-0 place-items-center overflow-hidden ${t.radius} ${selR ? 'bg-white/15' : t.iconBox}`}>
+                            {r.photo ? <img src={r.photo} alt="" loading="lazy" className="size-full object-cover" /> : <BedDouble className="size-4" />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold">{r.name}</span>
+                            <span className={`block truncate text-[11px] ${selR ? 'opacity-75' : t.muted}`}>
+                              {r.type_label} · {formatMoney(r.price)}/night · sleeps {r.capacity}
+                            </span>
+                          </span>
+                          {selR && <Check className="size-4 shrink-0" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )
+              )}
+            </div>
+          </section>
+        )}
       </Popup>
     )
   }
@@ -1867,7 +2010,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               >
                 <option value="not_paid">Not paid</option>
                 <option value="partial" disabled={paidNow <= 0}>Partial payment</option>
-                <option value="paid" disabled={paidNow < roomBill}>Paid (full amount)</option>
+                <option value="paid" disabled={refMatured <= 0}>Paid (matured amount)</option>
               </Select>
               <Select
                 t={t} label="Payout method" value={validMethod(payMethods, form.ref_payout_method || 'cash')}
@@ -1888,10 +2031,10 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             </div>
             <p className={`text-[11px] leading-snug ${t.muted}`}>
               {refStatus === 'not_paid'
-                ? 'Pays out automatically once the client pays.'
+                ? 'Pays out automatically as the client covers each day’s rate in full.'
                 : refStatus === 'partial'
                   ? `Pays part of the ${formatMoney(refFull)} voucher now — the rest pays out automatically as the client settles.`
-                  : `Pays the full ${formatMoney(refMatured)} out of the client's payment.`}
+                  : `Pays the ${formatMoney(refMatured)} matured on covered days out of the client's payment.`}
               {!hasRef && ' Applies once the referrer above is saved.'}
             </p>
           </div>
@@ -2019,11 +2162,13 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
 
   /** Card 0 — pick what this booking is. */
   const typeCard = (
-    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Booking type">
-      {modeCard('reserve', CalendarCheck, 'Reserve a room', 'Hold it for a future date')}
-      {modeCard('stay', BedDouble, 'Check in now', 'Guest takes the room today')}
-      {modeCard('dayrest', Hourglass, 'Day rest', 'A few hours in the room')}
-    </div>
+    <>
+      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Booking type">
+        {modeCard('reserve', CalendarCheck, 'Reserve a room', 'Hold it for a future date')}
+        {modeCard('stay', BedDouble, 'Check in now', 'Guest takes the room today')}
+        {modeCard('dayrest', Hourglass, 'Day rest', 'A few hours in the room')}
+      </div>
+    </>
   )
 
   /** Card 1 — the guest's contact details. One guest registers per booking. */
@@ -2039,17 +2184,39 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               <Input t={t} label="Full name" value={form.guest_name} onChange={setUpper('guest_name')} error={errors.guest_name} placeholder="e.g. JANE MWANGI" autoComplete="off" required />
               {suggest === 'n' && <SuggestList t={t} items={nameSug(form.guest_name)} onPick={pickGuest} />}
             </div>
+            {twin && !twinAnswered && (
+              <div className={`flex flex-wrap items-center gap-2 border border-amber-500/40 bg-amber-500/[0.07] px-3 py-2.5 text-xs sm:col-span-2 ${t.radius}`}>
+                <AlertTriangle className="size-4 shrink-0 text-amber-500" />
+                <p className="min-w-0 flex-1">
+                  <b>{twin.name}</b> is registered with a similar name and no phone number — same person or someone new?
+                </p>
+                <div className="flex shrink-0 gap-2">
+                  <Button t={t} onClick={() => pickGuest(twin)}><Check className="size-3.5" /> Same person</Button>
+                  <Button t={t} variant="ghost" onClick={() => setTwinAns({ key: normName(twin.name), ans: 'diff' })}>Different person</Button>
+                </div>
+              </div>
+            )}
+            {twin && twinAnswered === 'diff' && !diffIdOk && (
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 sm:col-span-2 dark:text-amber-400">
+                <AlertTriangle className="size-3.5" /> Tell them apart from {twin.name} — add a phone number or an ID/email under 'Add more details'.
+              </p>
+            )}
             {phoneDone && (
               <p className={`flex items-center gap-1.5 text-[11px] font-semibold sm:col-span-2 ${known ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
                 {known ? <><BadgeCheck className="size-3.5" /> Registered client — details auto-filled</> : <><Sparkles className="size-3.5" /> New client — first booking at this branch</>}
               </p>
             )}
-            {known && creditTotal > 0 && (
+            {twin && twinAnswered === 'same' && (
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 sm:col-span-2 dark:text-emerald-400">
+                <BadgeCheck className="size-3.5" /> Returning client — {twin.name}'s details matched
+              </p>
+            )}
+            {returning && creditTotal > 0 && (
               <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-600 sm:col-span-2 dark:text-sky-400">
                 <Ticket className="size-3.5" /> {formatMoney(creditTotal)} advance credit on their account — applies to this bill on the payment card
               </p>
             )}
-            {known && owedTotal > 0 && (
+            {returning && owedTotal > 0 && (
               <p className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-600 sm:col-span-2 dark:text-amber-400">
                 <AlertTriangle className="size-3.5" /> Still owes {formatMoney(owedTotal)} — checked out on credit last time, the balance stays on their account
               </p>
@@ -2458,7 +2625,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           Gift, () => setRefOpen(true),
           // A returning client still earns their referrer the voucher — the chip
           // flags red so the desk doesn't skip it as an already-known guest.
-          { amber: !known, red: known, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
+          { amber: !returning, red: returning, bad: !!(errors.referrer_name || errors.referrer_phone || errors.referrer_commission || errors.referrer_payout_status || errors.referrer_payout_method || errors.referrer_payout_amount) },
         )}
       </section>
     </div>
@@ -2492,11 +2659,20 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       if (!form.guest_name.trim()) errs.guest_name = "The guest's name is required."
       if (digits(form.guest_phone) && !phoneDone) errs.guest_phone = 'Enter a valid phone number.'
       if (!emailOk(form.guest_email)) errs.guest_email = 'Enter a valid email address.'
+      // A phoneless lookalike must be resolved before the guest goes on file —
+      // 'same' merges them, 'different' needs a phone or an ID/email telling
+      // the two apart.
+      if (twin && !twinAnswered) errs.guest_name = `Confirm whether this is ${twin.name} or someone new.`
+      else if (twinAnswered === 'diff' && !diffIdOk) errs.guest_phone = `Add a phone number or an ID/email — ${twin!.name} has the same name with no phone on record.`
     } else if (i === 2) {
       if (!start || !end) errs.start = `Pick the ${mode === 'reserve' ? 'move-in' : 'check-in'} date and time.`
       // Rooms are optional on a reservation — a picked one must still be free.
       if (!chosen) { if (mode !== 'reserve') errs.room = 'Choose a room to continue.' }
-      else if (!usable(chosen)) errs.room = `${chosen.name} isn't free for that period — pick another.`
+      else if (!usable(chosen) && !(bumpable && bumpReady)) {
+        errs.room = bumpable
+          ? `Pick which room ${chosenBlocker!.guest_name} moves to — or leave their booking without a room.`
+          : `${chosen.name} isn't free for that period — pick another.`
+      }
     } else if (i === 3) {
       if (mode === 'reserve' && !tillOpen) {
         // The till's closed — the reservation is taken without money, so
@@ -2548,7 +2724,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
       // — never more than the whole thing.
       if (hasRef && refStatus === 'partial') {
         if (!(refPayAmount > 0)) errs.referrer_payout_amount = 'Enter the amount to pay out.'
-        else if (refPayAmount > refMatured) errs.referrer_payout_amount = `Only ${formatMoney(refMatured)} has matured — the client hasn't settled the room bill in full.`
+        else if (refPayAmount > refMatured) errs.referrer_payout_amount = `Only ${formatMoney(refMatured)} has matured — the rest waits on the client covering the remaining days in full.`
       }
     }
     setErrors((prev) => ({ ...Object.fromEntries(Object.entries(prev).filter(([k]) => !cardField(i, k))), ...errs }))
@@ -2594,10 +2770,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           <Empty
             t={t}
             icon={Lock}
-            title={foreign ? 'View only' : 'Till closed'}
-            text={foreign
-              ? `${tillOwner ?? 'Another receptionist'} has the till open — you can look around but can't register clients or collect money until they close it.`
-              : 'Checking a client in needs an open till — open it on the Counter page under Accounts, then come back. Reservations can still be taken.'}
+            title="Till closed"
+            text="Checking a client in needs an open till — open it on the Counter page under Accounts, then come back. Reservations can still be taken."
           />
         </Panel>
       </div>

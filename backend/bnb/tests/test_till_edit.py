@@ -78,11 +78,15 @@ class TillEditTests(APITestCase):
         self.assertEqual(self.till.closing_count, Decimal("420"))
         self.assertEqual(self.till.closing_note, "kira semula")
 
-    def test_colleague_view_only_while_session_open(self):
+    def test_colleague_edits_shared_open_session(self):
+        """The day session is the branch's — any receptionist on it corrects
+        the opening balances while it's still open."""
         self.client.force_authenticate(self.waiting)
         r = self.client.patch(f"/api/bnb/tills/{self.till.id}/",
                               {"opening_float": 250}, format="json")
-        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.status_code, 200, r.content)
+        self.till.refresh_from_db()
+        self.assertEqual(self.till.opening_float, Decimal("250"))
 
     def test_staff_cannot_patch(self):
         self.client.force_authenticate(self.staffer)

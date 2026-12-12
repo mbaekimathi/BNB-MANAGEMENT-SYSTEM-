@@ -12,7 +12,6 @@ from rest_framework.views import APIView
 
 from accounts.models import User, six_digit_code
 from accounts.serializers import UserSerializer
-from bnb.models import Branch
 
 from .models import Attendance, LeaveRequest, PayrollEntry, TaskAssignment, TaskType
 from .permissions import IsActiveStaff, IsBranchManager, IsHRStaff
@@ -52,7 +51,7 @@ class HRSummaryView(APIView):
     def get(self, request):
         today = timezone.localdate()
         month = today.replace(day=1)
-        users = User.objects.select_related("branch")
+        users = User.objects.select_related("branch").filter(reception_of__isnull=True)
         by_status = dict(users.values_list("status").annotate(n=Count("id")).values_list("status", "n"))
         by_role = dict(users.values_list("role").annotate(n=Count("id")).values_list("role", "n"))
         attendance = dict(
@@ -91,7 +90,7 @@ class EmployeeViewSet(
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
     def get_queryset(self):
-        qs = User.objects.select_related("branch")
+        qs = User.objects.select_related("branch").filter(reception_of__isnull=True)
         params = self.request.query_params
         if q := params.get("q", "").strip():
             qs = qs.filter(
@@ -126,13 +125,14 @@ class EmployeeViewSet(
 
     @action(detail=False, methods=["get"], url_path="code-check")
     def code_check(self, request):
-        """Live availability check — sign-in codes are unique across employees and branches."""
+        """Live availability check — employee codes are unique across employees
+        (a branch holding the same code is unrelated)."""
         code = request.query_params.get("code", "")
         try:
             six_digit_code(code)
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
-        taken = User.objects.filter(code=code).exists() or Branch.objects.filter(code=code).exists()
+        taken = User.objects.filter(code=code).exists()
         return Response({"code": code, "available": not taken})
 
     @action(detail=False, methods=["get"], url_path="email-check")
@@ -145,7 +145,7 @@ class EmployeeViewSet(
 
     @action(detail=False)
     def choices(self, request):
-        qs = User.objects.filter(status=User.Status.ACTIVE).order_by("first_name", "last_name")
+        qs = User.objects.filter(status=User.Status.ACTIVE, reception_of__isnull=True).order_by("first_name", "last_name")
         return Response(EmployeeBriefSerializer(qs, many=True).data)
 
     def _set_status(self, request, new_status, role=None, branch=None):
@@ -189,7 +189,7 @@ class BranchTeamViewSet(
     def get_queryset(self):
         user = self.request.user
         qs = (
-            User.objects.select_related("branch").filter(branch_id=user.branch_id)
+            User.objects.select_related("branch").filter(branch_id=user.branch_id, reception_of__isnull=True)
             if user.branch_id else User.objects.none()
         )
         params = self.request.query_params

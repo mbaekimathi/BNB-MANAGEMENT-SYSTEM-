@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Bell, CheckCircle2, Eraser, X } from 'lucide-react'
+import { Bell, CheckCircle2, Eraser, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Button, Pill } from '../hr/ui'
+import { Button, Flash, Pill } from '../hr/ui'
 import { parseApiError } from '../../lib/api'
 import { bnb, type ClientClearRequest } from '../../lib/bnb'
 import { formatDate, useApi } from '../../lib/hr'
 import { chime, fmtTime } from '../../lib/notifications'
-import { useNow } from '../../lib/time'
+import { useNow, usePoll } from '../../lib/time'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
 /** How often a dismissed popup comes back — until every request is decided. */
@@ -112,11 +112,7 @@ export function ClearRequestNags({ t, admin }: { t: WorkspaceTheme; admin: boole
   const rang = useRef(false)
 
   // Stay fresh — requests filed at any branch land within half a minute.
-  useEffect(() => {
-    const id = setInterval(reqs.reload, 30_000)
-    return () => clearInterval(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  usePoll(reqs.reload, 30_000)
 
   const pending = reqs.data ?? []
   const showing = hold || opened || (pending.length > 0 && now >= snoozed)
@@ -267,12 +263,7 @@ export function ClearRequestNags({ t, admin }: { t: WorkspaceTheme; admin: boole
           </ul>
 
           <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 dark:border-white/10">
-            {flash && (
-              <p className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold text-rose-600 ring-1 ring-rose-500/50 dark:text-rose-400 ${t.radius} bg-rose-500/10`}>
-                <AlertTriangle className="size-3.5 shrink-0 animate-pulse" />
-                <span className="min-w-0">{flash}</span>
-              </p>
-            )}
+            <Flash message={flash} tone="red" />
             <div className="flex items-center justify-between gap-2">
               {pending.length === 0 ? (
                 <>

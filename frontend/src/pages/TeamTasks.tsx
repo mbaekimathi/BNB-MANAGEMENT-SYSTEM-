@@ -485,7 +485,7 @@ function AssignTaskForm({ t, state, types, team, onClose, onSaved }: {
               <option value={editing.task_type.id}>{editing.task_type.name}</option>
             )}
           </Select>
-          {!types.length && <Flash message="Register a task type first — use the New type button on the Task types panel." tone="amber" />}
+          {!types.length && <Flash sticky message="Register a task type first — use the New type button on the Task types panel." tone="amber" />}
           <Input t={t} label="Shift day" type="date" value={form.date} onChange={set('date')} error={errors.date} required />
           <div className="grid grid-cols-2 gap-3">
             <Input t={t} label="Start time (optional)" type="time" value={form.start} onChange={set('start')} error={errors.start} />

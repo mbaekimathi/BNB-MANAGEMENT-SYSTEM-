@@ -133,7 +133,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
   const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
   const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
 
-  const foreign = !!open && open.opened_by !== me.id
+  /** The branch's open day session — registrations needing money wait on it. */
 
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [step, setStep] = useState<Step>('menu')
@@ -475,11 +475,6 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
     setDraft(d)
     setApplyCredit(true)
     if (mode) {
-      if (foreign) {
-        bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} has the counter till open — registrations are view-only until they close it.`, chips: [{ act: 'menu', label: 'Back to menu' }] }])
-        setStep('menu')
-        return
-      }
       if (mode !== 'reserve' && !open) {
         bot([
           { text: `The counter till is closed — open it before checking anyone in or collecting money.` },
@@ -491,7 +486,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
       go('phone', d)
     } else go('menu', d)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [foreign, open, presetRoom, go, bot])
+  }, [open, presetRoom, go, bot])
 
   // Opening — the chat goes straight to the options (or jumps into a mode when
   // the URL asked for one). No greeting, no typing delay.
@@ -528,10 +523,6 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
         echo(chipLabel)
         const nd = { ...blankDraft(mode, presetRoom ?? null), guest_name: d.guest_name, guest_phone: d.guest_phone }
         setDraft(nd)
-        if (foreign) {
-          bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} has the counter till open — registrations are view-only until they close it.` }])
-          return go('menu', nd)
-        }
         if (mode !== 'reserve' && !open) {
           bot([
             { text: 'The counter till is closed — open it before checking anyone in or collecting money.' },

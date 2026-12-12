@@ -22,7 +22,7 @@ export default function Report(props: AccountPageProps) {
 }
 
 function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText, profile, tillsApi: tills } = useReportRange(me, branch)
   // Every list is bounded server-side by the period — the page filters the
   // returned rows by the same window, so results match at a fraction of the
   // payload.
@@ -54,7 +54,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
-    const live = all.filter((b) => b.status !== 'cancelled')
+    const live = all.filter((b) => b.status !== 'cancelled' && forStaff(b.created_by))
     /** A stay lists on the day it STARTED — an overnight check-in departing
      *  this morning belongs to the day it opened, like a till session, so a
      *  one-day pick doesn't list the previous evening's entries. A stay that
@@ -67,15 +67,17 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  prepayment or a cancelled booking's receipt landed in the till, so
      *  the ledger lists them too. */
     const stayIds = new Set(stays.map((b) => b.id))
+    /** Money filed by the picked member pulls another member's booking into
+     *  their view — the row then shows only that member's own legs. */
     const moneyed = all.filter(
-      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p))),
+      (b) => !stayIds.has(b.id) && (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)),
     )
     /** Ledger rows — per-booking money split by payment channel. Payments
      *  bucket on their filing stamp (`created_at`), the same rule the till
      *  reports on, so the channel columns always agree with a session's
      *  `*_in` totals. */
     const rows = [...stays, ...moneyed].map((b) => {
-      const pays = (b.payments ?? []).filter((p) => inRange(fileTime(p)))
+      const pays = (b.payments ?? []).filter((p) => inRange(fileTime(p)) && forStaff(p.created_by))
       const by = (...ms: PaymentMethod[]) => sum(pays.filter((p) => moneyIn(p) && ms.includes(p.method)).map((p) => Number(p.amount)))
       const cash = by('cash', ...(wdCash ? (['withdrawal'] as PaymentMethod[]) : []))
       const mpesa = by('mpesa')
@@ -94,7 +96,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       /** Settled before the period — earlier live payments of any method
        *  plus the deposit when the booking itself predates the window. */
       const payBefore =
-        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from).map((p) => Number(p.amount))) +
+        sum((b.payments ?? []).filter((p) => !p.voided_at && new Date(fileTime(p)) < from && forStaff(p.created_by)).map((p) => Number(p.amount))) +
         (new Date(b.created_at) < from ? Number(b.deposit ?? 0) : 0)
       /** Bill balance at period end — the same closing maths the room report
        *  runs: billed-to-date minus everything settled minus refunds (a refund
@@ -188,12 +190,12 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     }))
     /** Money received in the period — the same legs the till counts (any
      *  booking status, live payments only, filed inside the window). */
-    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)))
+    const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by))
     /** Refunds handed back in the period — negative legs, money out of the
      *  till like a drawing. */
-    const refunds = all.flatMap((b) => (b.payments ?? [])).filter((p) => refundLeg(p) && inRange(fileTime(p)))
-    const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at))
-    const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at))
+    const refunds = all.flatMap((b) => (b.payments ?? [])).filter((p) => refundLeg(p) && inRange(fileTime(p)) && forStaff(p.created_by))
+    const exp = (expenses.data ?? []).filter((e) => inRange(e.created_at) && forStaff(e.created_by))
+    const pur = (purchases.data ?? []).filter((p) => inRange(p.created_at) && forStaff(p.created_by))
     /** Till sessions of the period — the "shifts" on the paper form. The
      *  session filter's own list already applies the membership rule (a
      *  picked day counts every session touching it; wider windows claim a
@@ -208,7 +210,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     /** Credit vouchers issued by room changes inside the period. */
     const credits = live.flatMap((b) => (b.vouchers ?? []).map((v) => ({ b, v }))).filter(({ v }) => inRange(v.created_at))
     /** Referral gift vouchers redeemed inside the period — the "commissions" column. */
-    const gifts = (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at))
+    const gifts = (referrals.data ?? []).filter((r) => r.redeemed_at && inRange(r.redeemed_at) && forStaff(r.redeemed_by))
     const giftTotal = sum(gifts.map((r) => Number(r.commission)))
     const byMethod = (...ms: PaymentMethod[]) => sum(payments.filter(({ p }) => ms.includes(p.method)).map(({ p }) => Number(p.amount)))
     return {
@@ -247,7 +249,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       giftTotal,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, expenses.data, purchases.data, referrals.data, tills.data, fromD, toD, wdCash])
+  }, [bookings.data, expenses.data, purchases.data, referrals.data, tills.data, fromD, toD, staffFilter.selected, wdCash])
 
   /** Paid out of the drawer — the form's "PCV (total amount paid for)",
    *  plus cash refunds handed back. */
@@ -336,7 +338,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); corrections.reload(); tills.reload() }} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); corrections.reload(); tills.reload() }} ready={ready} title="Reception cash summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); rooms.reload(); expenses.reload(); purchases.reload(); referrals.reload(); tills.reload() }} /></Panel>
@@ -542,7 +544,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 </table>
               </ListTable>
             )}
-            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={multi} />
+            <CorrectionsPanel t={t} me={me} rows={(corrections.data ?? []).filter((c) => forStaff(c.corrected_by))} multi={multi} />
           </SheetFrame>
         </>
       )}

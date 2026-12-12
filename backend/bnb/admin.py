@@ -18,8 +18,8 @@ class BranchSettingsInline(admin.StackedInline):
             "email_enabled", "sms_enabled", "sms_sender_id",
             "whatsapp_enabled", "whatsapp_number",
         ]}),
-        ("Staff shift & reports", {"fields": [
-            "shift_clock_in", "shift_clock_out", "shift_roles", "reports_by_session",
+        ("Staff shift", {"fields": [
+            "shift_clock_in", "shift_clock_out", "shift_roles",
         ]}),
         ("Billing", {"fields": ["listed_prices_only"]}),
     ]

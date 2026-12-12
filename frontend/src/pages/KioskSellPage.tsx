@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { BadgeCheck, Banknote, Building2, CheckCircle2, CreditCard, Minus, Package, Plus, Printer, Search, ShieldCheck, ShoppingCart, Smartphone, Store, Trash2, Wallet, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Button, Empty, ErrorNote, Flash, Loading, PageHeader, Panel, Pill, Select, type Tone } from '../components/hr/ui'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Button, Empty, ErrorNote, Flash, Loading, PageHeader, Panel, Pill, PinField, Select, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee, type FieldErrors } from '../lib/api'
 import { bnb, enabledMethods, KIOSK_CATEGORIES, KIOSK_METHODS, useBranchProfile, validMethod, type KioskCategory, type KioskItem, type KioskMethod, type KioskReceipt } from '../lib/bnb'
 import { formatMoney, useApi } from '../lib/hr'
@@ -385,7 +385,6 @@ function ApproveForm({ t, total, lines, method, cart, onClose, onDone }: {
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
-  const codeRef = useRef<HTMLInputElement>(null)
   const ready = /^\d{6}$/.test(code)
 
   useEffect(() => {
@@ -394,15 +393,15 @@ function ApproveForm({ t, total, lines, method, cart, onClose, onDone }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  async function save(e: FormEvent) {
-    e.preventDefault()
+  async function save(staffCode: string) {
+    if (saving) return
     setSaving(true)
     setErrors({})
     setMessage('')
     try {
       onDone(await bnb.sellKiosk({
         method,
-        staff_code: code,
+        staff_code: staffCode,
         sale_lines: cart.map((l) => ({ item: l.item, quantity: l.quantity })),
       }))
       onClose()
@@ -415,6 +414,11 @@ function ApproveForm({ t, total, lines, method, cart, onClose, onDone }: {
     }
   }
 
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    void save(code)
+  }
+
   const MethodIcon = METHOD_ICON[method] ?? Wallet
   return (
     <motion.div
@@ -423,7 +427,7 @@ function ApproveForm({ t, total, lines, method, cart, onClose, onDone }: {
     >
       <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" />
       <motion.form
-        onSubmit={save}
+        onSubmit={submit}
         role="dialog" aria-modal="true" aria-label="Approve the sale"
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
@@ -447,36 +451,7 @@ function ApproveForm({ t, total, lines, method, cart, onClose, onDone }: {
         </header>
 
         <div className="px-5 py-6">
-          <p className={`mb-3 text-center text-[11px] font-medium ${t.muted}`}>Staff 6-digit code</p>
-          {/* Segmented PIN — an invisible input carries the value while the
-              boxes mirror each digit. */}
-          <div className="relative mx-auto w-fit cursor-text" onClick={() => codeRef.current?.focus()}>
-            <input
-              ref={codeRef}
-              inputMode="numeric"
-              autoComplete="off"
-              autoFocus
-              maxLength={6}
-              aria-label="Staff 6-digit code"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              required
-              className="absolute inset-0 z-10 w-full opacity-0"
-            />
-            <div className="grid grid-cols-6 gap-2">
-              {Array.from({ length: 6 }, (_, i) => (
-                <span
-                  key={i}
-                  className={`grid size-10 place-items-center text-lg font-bold tabular-nums transition sm:size-11 ${t.radius} ${t.chip} ${
-                    i === code.length ? `${t.ring} ring-2` : ''
-                  } ${code[i] ? t.heading : t.muted}`}
-                >
-                  {code[i] ? '●' : ''}
-                </span>
-              ))}
-            </div>
-          </div>
-          {errors.staff_code && <p className="mt-3 text-center text-[11px] text-rose-500">{errors.staff_code}</p>}
+          <PinField t={t} value={code} onChange={setCode} onComplete={(c) => void save(c)} error={errors.staff_code} />
         </div>
 
         <footer className="space-y-3 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">

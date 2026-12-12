@@ -21,7 +21,7 @@ interface FormState {
 
 const EMPTY_FORM: FormState = { supplier_name: '', supplier_phone: '', item: '', quantity: '1', unit_price: '', payment_status: 'paid' }
 
-export default function StockPurchases({ t, me }: AccountPageProps) {
+export default function StockPurchases({ t }: AccountPageProps) {
   const { data, error, loading, reload, setData } = useApi(bnb.purchases)
   const suppliers = useApi(bnb.suppliers)
   const tills = useApi(bnb.currentTill)
@@ -40,7 +40,6 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
   /** Records are tied to a till session — the popup only opens on a till this
    *  user holds (receptionists are locked to the session they opened). */
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
   const totals = {
     paid: rows.filter((p) => p.payment_status === 'paid').reduce((s, p) => s + Number(p.total), 0),
     pending: rows.filter((p) => p.payment_status === 'pending').reduce((s, p) => s + Number(p.total), 0),
@@ -194,7 +193,7 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
       </Panel>
 
       <AnimatePresence>
-        {params.has('register') && (mine ? (
+        {params.has('register') && (open ? (
           <Dialog t={t} title="Buy stock" text="Record stock bought from a supplier — it lands in the purchases below." icon={ShoppingCart}
             onClose={close} onSubmit={submit}
             footer={<DialogFooter t={t} message={flash.bad ? flash.text : ''} onClose={close} busy={busy} submitLabel="Record purchase" />}>
@@ -212,7 +211,7 @@ export default function StockPurchases({ t, me }: AccountPageProps) {
             </div>
           </Dialog>
         ) : tills.resolved ? (
-          <TillGateDialog t={t} onClose={close} owner={open && me.role === 'branch_receptionist' ? open.opened_by_name : null} />
+          <TillGateDialog t={t} onClose={close} />
         ) : null)}
       </AnimatePresence>
     </>

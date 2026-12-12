@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Inbox, Loader2, type LucideIcon } from 'lucide-react'
-import { Children, cloneElement, isValidElement } from 'react'
+import { AlertTriangle, CheckCircle2, Inbox, Info, Loader2, X, type LucideIcon } from 'lucide-react'
+import { Children, cloneElement, isValidElement, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactElement, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react'
 import { Link, type LinkProps } from 'react-router-dom'
 import type { Employee } from '../../lib/api'
@@ -201,6 +202,56 @@ export function Input({ t, label, error, ...props }: T & InputHTMLAttributes<HTM
   )
 }
 
+/** Segmented 6-digit PIN — an invisible input carries the value while the
+ *  boxes mirror each digit. Used wherever a staff code confirms an action.
+ *  `onComplete` fires the moment the sixth digit lands, so approvals can
+ *  submit themselves instead of waiting for the confirm button. */
+export function PinField({ t, value, onChange, onComplete, label = 'Staff 6-digit code', error, autoFocus = true }: T & {
+  value: string
+  onChange: (code: string) => void
+  onComplete?: (code: string) => void
+  label?: string
+  error?: string
+  autoFocus?: boolean
+}) {
+  const codeRef = useRef<HTMLInputElement>(null)
+  return (
+    <div className="flex flex-col items-center gap-1">
+      {label && <span className={`text-[11px] font-medium ${t.muted}`}>{label}</span>}
+      <div className="relative w-fit cursor-text" onClick={() => codeRef.current?.focus()}>
+        <input
+          ref={codeRef}
+          inputMode="numeric"
+          autoComplete="off"
+          autoFocus={autoFocus}
+          maxLength={6}
+          aria-label={label}
+          value={value}
+          onChange={(e) => {
+            const next = e.target.value.replace(/\D/g, '').slice(0, 6)
+            onChange(next)
+            if (next.length === 6) onComplete?.(next)
+          }}
+          className="absolute inset-0 z-10 w-full opacity-0"
+        />
+        <div className="grid grid-cols-6 gap-2">
+          {Array.from({ length: 6 }, (_, i) => (
+            <span
+              key={i}
+              className={`grid size-10 place-items-center text-lg font-bold tabular-nums transition sm:size-11 ${t.radius} ${t.chip} ${
+                i === value.length ? `${t.ring} ring-2` : ''
+              } ${value[i] ? t.heading : t.muted}`}
+            >
+              {value[i] ? '●' : ''}
+            </span>
+          ))}
+        </div>
+      </div>
+      {error && <span className="text-[11px] text-rose-500">{error}</span>}
+    </div>
+  )
+}
+
 export function Textarea({ t, label, error, ...props }: T & TextareaHTMLAttributes<HTMLTextAreaElement> & { label?: string; error?: string }) {
   return (
     <label className="flex min-w-0 flex-col gap-1">
@@ -260,21 +311,109 @@ export function Empty({ t, icon: Icon = Inbox, title, text }: T & { icon?: Lucid
   )
 }
 
-export function Flash({ message, tone = 'green' }: { message: string; tone?: Tone }) {
+/** How long a toast stays up — errors linger a little longer so they can be read. */
+const FLASH_MS = 5_000
+const FLASH_ERR_MS = 8_000
+
+const FLASH_ICON: Record<Tone, LucideIcon> = {
+  green: CheckCircle2,
+  amber: AlertTriangle,
+  red: AlertTriangle,
+  slate: Info,
+  blue: Info,
+}
+const FLASH_BAR: Record<Tone, string> = {
+  green: 'bg-emerald-500',
+  amber: 'bg-amber-500',
+  red: 'bg-rose-500',
+  slate: 'bg-slate-400',
+  blue: 'bg-sky-500',
+}
+const FLASH_TEXT: Record<Tone, string> = {
+  green: 'text-emerald-600 dark:text-emerald-400',
+  amber: 'text-amber-600 dark:text-amber-400',
+  red: 'text-rose-600 dark:text-rose-400',
+  slate: 'text-slate-500 dark:text-slate-400',
+  blue: 'text-sky-600 dark:text-sky-400',
+}
+
+/** One toast instance — keyed on the message, so every new message remounts it
+ *  with a fresh countdown. Holds its own open state: the timer or the X flips
+ *  it closed and the inner AnimatePresence plays the slide-out. */
+function FlashToast({ message, tone }: { message: string; tone: Tone }) {
+  const [open, setOpen] = useState(true)
+  const ms = tone === 'red' ? FLASH_ERR_MS : FLASH_MS
+
+  useEffect(() => {
+    const t = setTimeout(() => setOpen(false), ms)
+    return () => clearTimeout(t)
+  }, [ms])
+
+  const Icon = FLASH_ICON[tone]
   return (
     <AnimatePresence>
-      {message && (
-        <motion.p
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0 }}
-          className={`rounded-lg px-3 py-2 text-xs ring-1 ring-inset ${TONES[tone]}`}
-          role="status"
+      {open && (
+        <motion.div
+          role={tone === 'red' ? 'alert' : 'status'}
+          initial={{ opacity: 0, y: 16, scale: 0.96 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: 12, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-[90] w-[min(24rem,calc(100vw-2.5rem))] overflow-hidden rounded-xl bg-white text-slate-800 shadow-2xl ring-1 ring-slate-900/10 dark:bg-slate-900 dark:text-slate-100 dark:ring-white/10"
         >
-          {message}
-        </motion.p>
+          <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${FLASH_BAR[tone]}`} />
+          <div className="flex items-start gap-3 py-3 pl-4 pr-2.5">
+            <Icon aria-hidden className={`mt-0.5 size-4 shrink-0 ${FLASH_TEXT[tone]}`} />
+            <p className="min-w-0 flex-1 text-xs font-medium leading-relaxed">{message}</p>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Dismiss notification"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-slate-400 transition hover:bg-slate-900/5 hover:text-slate-600 dark:hover:bg-white/10 dark:hover:text-slate-200"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <motion.span
+            aria-hidden
+            initial={{ scaleX: 1 }}
+            animate={{ scaleX: 0 }}
+            transition={{ duration: ms / 1000, ease: 'linear' }}
+            className={`block h-0.5 origin-left ${FLASH_BAR[tone]} opacity-50`}
+          />
+        </motion.div>
       )}
     </AnimatePresence>
+  )
+}
+
+/** Action feedback as a floating toast — pops in at the bottom-right over the
+ *  page (and any open dialog), then closes itself after a few seconds. The X
+ *  dismisses early; a slim bar drains to show the time left. `sticky` keeps
+ *  the old in-flow banner for messages that must persist (form hints). */
+export function Flash({ message, tone = 'green', sticky = false }: { message: string; tone?: Tone; sticky?: boolean }) {
+  if (sticky) {
+    return (
+      <AnimatePresence>
+        {message && (
+          <motion.p
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            className={`rounded-lg px-3 py-2 text-xs ring-1 ring-inset ${TONES[tone]}`}
+            role="status"
+          >
+            {message}
+          </motion.p>
+        )}
+      </AnimatePresence>
+    )
+  }
+  return createPortal(
+    <AnimatePresence>
+      {message && <FlashToast key={message} message={message} tone={tone} />}
+    </AnimatePresence>,
+    document.body,
   )
 }
 

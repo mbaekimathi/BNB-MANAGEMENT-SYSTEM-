@@ -1,21 +1,25 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, Bell, BellRing, Calculator, Check, ChevronDown, ChevronUp, Clock, DoorClosed, Download, LayoutDashboard, Lock, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { AlarmClock, ArrowLeft, Bell, Calculator, ChevronDown, Clock, DoorClosed, Download, LayoutDashboard, LogIn, LogOut, Menu, MoreHorizontal, Plus, RefreshCw, UserCircle, X, type LucideIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { ThemeToggle } from '../ThemeToggle'
-import { parseApiError, type Employee, type FieldErrors } from '../../lib/api'
-import { bnb, methodOn, TILL_CHANGED, useBranchProfile, type TillClose, type TillStatus } from '../../lib/bnb'
+import { parseApiError, type Employee } from '../../lib/api'
+import { bnb, methodOn, TILL_CHANGED, useBranchProfile, type Booking, type TillSession } from '../../lib/bnb'
 import { formatMoney, hr, useApi, type ClockAction } from '../../lib/hr'
-import { Input, Textarea } from '../hr/ui'
-import { chime, useCheckoutNoticeWatcher, useDeskNotices } from '../../lib/notifications'
-import { useNow } from '../../lib/time'
+import { Flash, Loading } from '../hr/ui'
+import { CloseTillDialog, OpenTillDialog } from '../../pages/accounts/Counter'
+import { Dialog, DialogFooter } from '../../pages/accounts/Dialog'
+import { chime, fmtTime, useCheckoutNoticeWatcher, useDeskNotices, type DeskNotice } from '../../lib/notifications'
+import { dayBound, elapsed, fmtT, useNow, usePoll } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
 import { isBranchRole } from '../../lib/roles'
 import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
 import { ClearRequestNags } from './ClearRequestNags'
 import { DepartureNags } from './DepartureNags'
+import { StaffCodeGate } from './StaffCodeGate'
 
 /** An in-page section the sidebar links to by anchor — the client portal's
  *  sections replace the nav links while a portal is open. */
@@ -390,29 +394,25 @@ function UserMenu({ workspace, user, basePath, onLogout }: {
   )
 }
 
-/** Till gate for receptionists — no open session prompts them to open one ("clock
- *  in"); a session held by a colleague puts the desk into view-only behind a
- *  popup that can ask them to close or dismiss into a corner widget. The owner
- *  sees nothing but a colleague's close request and works normally. Rendered
- *  above the page content. */
-function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: Employee; basePath: string }) {
+/** Till gate for receptionists — the live shift bar. Holding the session shows
+ *  a worked-hours countdown plus clock-out; a session held by a colleague pops
+ *  a "not your session" warning (updates still allowed, filed under the
+ *  updater's name) that dismisses into a draggable corner widget; a closed
+ *  till prompts the clock-in dialog. The branch's open/close times chime the
+ *  day's start and end prompts. Rendered above the page content. */
+function TillGate({ workspace, user }: { workspace: Workspace; user: Employee; basePath: string }) {
   const t = workspace.theme
   const gated = user.role === 'branch_receptionist' && !!user.branch
   const { data, reload } = useApi(async () => ({ open: gated ? await bnb.currentTill() : null }), [gated])
   const [dismissed, setDismissed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [flash, setFlash] = useState('')
-  /** First tap on "clock them out" only arms it — the second opens the count
-   *  step, where the requester enters the payment counts or skips. */
-  const [armOut, setArmOut] = useState(false)
-  const [counting, setCounting] = useState(false)
-  /** Viewport bounds the docked view-only widget can't be dragged out of. */
-  const dragBound = useRef<HTMLDivElement>(null)
+  const [opening, setOpening] = useState(false)
+  const [dayEnd, setDayEnd] = useState(false)
+  const [newDay, setNewDay] = useState(false)
+  const profile = useBranchProfile().data
+  const now = useNow(1000)
   const open = data?.open ?? null
-  const mine = !!open && open.opened_by === user.id
-  const held = !!open && !mine
 
-  // Poll while gated so a colleague's request — or the till freeing up — lands live.
+  // Poll while gated so the day's status stays live.
   useEffect(() => {
     if (!gated) return
     const i = setInterval(reload, 30_000)
@@ -429,367 +429,203 @@ function TillGate({ workspace, user, basePath }: { workspace: Workspace; user: E
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gated])
 
-  // The held till closing re-arms the prompt so the open-till modal pops.
-  const wasHeld = useRef(false)
+  // The header clock chip re-opens the start-day prompt.
   useEffect(() => {
-    if (wasHeld.current && !held) {
-      setDismissed(false)
-      setCounting(false)
-      setArmOut(false)
-    }
-    wasHeld.current = held
-  }, [held])
+    if (!gated) return
+    const show = () => setDismissed(false)
+    window.addEventListener('haven:till-gate-show', show)
+    return () => window.removeEventListener('haven:till-gate-show', show)
+  }, [gated])
 
-  // A fresh close request chimes the holder — once per request, not on mount.
-  const seenRequest = useRef<string | null | undefined>(undefined)
-  const requestAt = mine ? open?.close_requested_at ?? null : null
+  // The branch day turns over at opens_at / closes_at — crossing either chimes
+  // once per day and pops the matching prompt: start the new day, or the
+  // end-of-day session summary.
+  const prevNow = useRef(now)
   useEffect(() => {
-    if (seenRequest.current === undefined) {
-      seenRequest.current = requestAt
-      return
+    if (!gated || !profile) return
+    const key = now.toDateString()
+    const cross = (hhmm: string | null, stored: string) => {
+      const bound = dayBound(hhmm, now)
+      if (!bound || prevNow.current >= bound || now < bound) return false
+      try {
+        if (localStorage.getItem(stored) === key) return false
+        localStorage.setItem(stored, key)
+      } catch { /* private mode — the ref still dedupes within the session */ }
+      return true
     }
-    if (requestAt && requestAt !== seenRequest.current) chime()
-    seenRequest.current = requestAt
-  }, [requestAt])
+    if (cross(profile.opens_at, 'haven:day-start') && !open) {
+      chime()
+      setNewDay(true)
+      setDismissed(false)
+    }
+    if (cross(profile.closes_at, 'haven:day-end')) {
+      chime(2)
+      setDayEnd(true)
+    }
+    prevNow.current = now
+  }, [now, gated, profile, open])
 
   if (!gated || !data) return null
 
-  const act = async (fn: () => Promise<unknown>) => {
-    setBusy(true)
-    setFlash('')
-    try {
-      await fn()
-      reload()
-    } catch (e) {
-      setFlash(parseApiError(e).message)
-      setDismissed(false) // reopen the popup so the error is visible
-    } finally {
-      setBusy(false)
-      setArmOut(false)
-    }
-  }
-
-  // The holder's side — a colleague asked them to close the till.
-  if (mine) {
-    if (!open?.close_requested_at) return null
+  // The branch's day session is open — the dashboard's clock card on the
+  // reception overview carries the running day and the end-day action, so
+  // the gate only keeps the closing-time prompt here.
+  if (open) {
     return (
-      <div className={`mb-5 flex items-center gap-3 px-4 py-3 text-sm ${t.radius} ${t.chip}`}>
-        <BellRing className="size-4 shrink-0" />
-        <p className="min-w-0 flex-1">
-          <b>{open.close_requested_by_name ?? 'A colleague'}</b> asked you to close the till — hand it over when you're done.
-          {flash ? <span className="mt-0.5 block text-xs text-red-500">{flash}</span> : null}
-        </p>
-        <Link to={`${basePath}/accounts/counter`} className={`inline-flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navActive}`}>
-          <Calculator className="size-3.5" /> Open counter
-        </Link>
-        <button
-          type="button" disabled={busy}
-          onClick={() => act(() => bnb.dismissTillRequest(open.id))}
-          className={`shrink-0 px-3 py-1.5 text-xs font-semibold ${t.radius} ${t.navIdle} disabled:opacity-60`}
-        >
-          Dismiss
-        </button>
-      </div>
+      <AnimatePresence>
+        {dayEnd && <DayEndDialog t={t} me={user} onClose={() => { setDayEnd(false); reload() }} />}
+      </AnimatePresence>
     )
   }
 
-  if (held && open) {
-    const name = open.opened_by_name ?? 'Another receptionist'
-    const first = open.opened_by_name?.split(' ')[0] ?? 'them'
-    /** A close request already waits on the holder — mine or a colleague's. */
-    const asked = !!open.close_requested_at
-    const ask = () =>
-      act(async () => {
-        await bnb.requestTillClose(open.id)
-        setDismissed(true) // dock to the corner — the widget shows the request waiting
-      })
-    /** Ending the holder's session is a two-tap confirm — the second tap opens
-     *  the count step, where the requester counts each channel on the way out
-     *  or skips to close uncounted. */
-    const clockOut = () => {
-      if (!armOut) {
-        setArmOut(true)
-        return
-      }
-      setArmOut(false)
-      setDismissed(false)
-      setCounting(true)
-    }
-
-    if (counting) {
-      return <TillClockOutForm t={t} session={open} onDone={reload} onBack={() => setCounting(false)} />
-    }
-
-    if (dismissed) {
-      return (
-        <>
-          {/* Viewport bounds — dragConstraints target, keeps the widget on screen. */}
-          <div ref={dragBound} aria-hidden className="pointer-events-none fixed inset-0 z-40" />
-          <motion.div
-            role="status" aria-label="Till held by a colleague — drag to move"
-            drag dragConstraints={dragBound} dragMomentum={false} dragElastic={0.15}
-            whileDrag={{ scale: 1.03 }}
-            title="Drag to move"
-            initial={{ opacity: 0, y: -16, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-            className={`fixed inset-x-0 top-20 z-40 mx-auto w-72 max-w-[calc(100vw-2rem)] cursor-grab touch-none overflow-hidden shadow-2xl ring-2 ring-amber-500/80 active:cursor-grabbing ${t.radius} ${t.root}`}
-          >
-            {/* Pulsing amber wash — the held till must stay unmissable docked. */}
-            <span aria-hidden className="pointer-events-none absolute inset-0 animate-pulse bg-amber-500/10" />
-            <div className="relative flex items-center gap-3 px-4 py-3">
-              <span className={`relative grid size-9 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
-                <Lock className="size-4" />
-                <span aria-hidden className="absolute -right-0.5 -top-0.5 flex size-2.5">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75" />
-                  <span className="relative inline-flex size-2.5 rounded-full bg-amber-500" />
-                </span>
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold uppercase tracking-wide text-amber-600 dark:text-amber-400">View only</p>
-                <p className={`truncate text-[11px] ${t.muted}`}>{name} has the till</p>
-              </div>
-              <button
-                type="button" onClick={() => setDismissed(false)}
-                aria-label="Show till options" title="Show till options"
-                className={`grid size-8 shrink-0 place-items-center ${t.radius} ${t.navIdle}`}
-              >
-                <ChevronUp className="size-4" />
-              </button>
-            </div>
-            <div className={`relative flex border-t ${t.sidebarDivider}`}>
-              <button
-                type="button" disabled={busy || asked} onClick={ask}
-                className={`flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.navIdle}`}
-              >
-                {asked ? <><Check className="size-3.5" /> Requested</> : busy ? 'Asking…' : <><DoorClosed className="size-3.5" /> Ask {first}</>}
-              </button>
-              <button
-                type="button" disabled={busy} onClick={clockOut}
-                className={`flex flex-1 items-center justify-center gap-1.5 border-l px-2 py-2.5 text-xs font-semibold transition disabled:opacity-70 ${t.sidebarDivider} ${
-                  armOut ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400' : t.navIdle
-                }`}
-              >
-                {armOut ? 'Sure?' : <><LogOut className="size-3.5" /> Clock out</>}
-              </button>
-            </div>
-          </motion.div>
-        </>
-      )
-    }
-
+  if (dismissed && !newDay) {
     return (
+      <AnimatePresence>
+        {dayEnd && <DayEndDialog t={t} me={user} onClose={() => { setDayEnd(false); reload() }} />}
+      </AnimatePresence>
+    )
+  }
+
+  return (
+    <>
+      {createPortal(
       <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-        <button type="button" aria-label="Dismiss" onClick={() => setDismissed(true)} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+        <button type="button" aria-label="Dismiss" onClick={() => { setDismissed(true); setNewDay(false) }} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
         <motion.div
-          role="dialog" aria-modal="true" aria-label="Till held by a colleague"
+          role="dialog" aria-modal="true" aria-label="Start the day"
           initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
           transition={{ type: 'spring', stiffness: 340, damping: 30 }}
           className={`relative my-auto w-full max-w-md overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
         >
           <div className="flex items-center gap-3 px-5 py-4">
-            <span className={`grid size-10 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
-              <Lock className="size-5" />
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <Calculator className="size-5" />
             </span>
             <div className="min-w-0">
-              <h3 className={`text-base ${t.heading}`}>View only — {name} has the till</h3>
-              <p className={`text-xs ${t.muted}`}>Session open at {user.branch_name ?? 'your branch'}</p>
+              <h3 className={`text-base ${t.heading}`}>{newDay ? 'A new day has started' : 'Start the day'}</h3>
+              <p className={`text-xs ${t.muted}`}>
+                {newDay
+                  ? `${user.branch_name ?? 'Your branch'} opens at ${profile?.opens_at?.slice(0, 5) ?? 'now'} — time to start the day`
+                  : `No day session is open at ${user.branch_name ?? 'your branch'} yet`}
+              </p>
             </div>
           </div>
           <p className={`px-5 text-sm ${t.muted}`}>
-            You can look around, but nothing can be changed until the till is yours — ask {first} to close it, or clock them out if their shift has ended.
-            {flash ? <span className="mt-1 block text-red-500">{flash}</span> : null}
+            Starting the day opens the branch's shared session — every check-in, check-out, reservation and day rest today files under it, and any receptionist works on it. Till work stays locked until the day starts.
           </p>
-          <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-4">
-            <button type="button" onClick={() => setDismissed(true)} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle}`}>Dismiss</button>
+          <div className="flex items-center justify-end gap-2 px-5 py-4">
+            <button type="button" onClick={() => { setDismissed(true); setNewDay(false) }} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle}`}>Not now</button>
             <button
-              type="button" disabled={busy} onClick={clockOut}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} disabled:opacity-60 ${
-                armOut ? 'bg-rose-500 text-white' : t.navIdle
-              }`}
+              type="button" onClick={() => setOpening(true)}
+              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive}`}
             >
-              <LogOut className="size-4" /> {armOut ? `Sure? End ${first}'s session` : `Clock ${first} out`}
-            </button>
-            <button
-              type="button" disabled={busy || asked} onClick={ask}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}
-            >
-              {asked ? <><Check className="size-4" /> Request sent</> : busy ? 'Asking…' : <><DoorClosed className="size-4" /> Ask {first} to close</>}
+              <LogIn className="size-4" /> Start a new day
             </button>
           </div>
         </motion.div>
-      </motion.div>
-    )
-  }
-  if (dismissed) return null
-
-  return (
-    <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <button type="button" aria-label="Dismiss" onClick={() => setDismissed(true)} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-      <motion.div
-        role="dialog" aria-modal="true" aria-label="Open the till"
-        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto w-full max-w-md overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
-      >
-        <div className="flex items-center gap-3 px-5 py-4">
-          <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-            <Calculator className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <h3 className={`text-base ${t.heading}`}>Open the till to start your shift</h3>
-            <p className={`text-xs ${t.muted}`}>No session is open at {user.branch_name ?? 'your branch'} yet</p>
-          </div>
-        </div>
-        <p className={`px-5 text-sm ${t.muted}`}>
-          Opening the till puts the day's money under your session — check-ins, expenses, stock and drawings stay locked until someone opens it.
-        </p>
-        <div className="flex items-center justify-end gap-2 px-5 py-4">
-          <button type="button" onClick={() => setDismissed(true)} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle}`}>Not now</button>
-          <Link to={`${basePath}/accounts/counter?open`} className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive}`}>
-            <Calculator className="size-4" /> Open the till
-          </Link>
-        </div>
-      </motion.div>
-    </motion.div>
+      </motion.div>,
+      document.body,
+      )}
+      <AnimatePresence>
+        {opening && (
+          <OpenTillDialog t={t} me={user} onClose={() => setOpening(false)} onSaved={() => { setOpening(false); setNewDay(false); reload() }} />
+        )}
+        {dayEnd && <DayEndDialog t={t} me={user} onClose={() => { setDayEnd(false); reload() }} />}
+      </AnimatePresence>
+    </>
   )
 }
 
-/** Step two of the clock-out flow — the waiting receptionist counts each
- *  channel as the holder's session ends, or skips and closes it uncounted.
- *  Counts aren't required on purpose: the money is the holder's to account
- *  for, so every field stays optional and an empty close is the skip path. */
-function TillClockOutForm({ t, session, onDone, onBack }: {
+
+/** The branch's closing-time prompt — today's day sessions with their
+ *  closing balances and the general totals to confirm. Confirming moves on
+ *  to the count + staff-code close for the still-open session, which ends
+ *  the day's session. */
+function DayEndDialog({ t, me, onClose }: {
   t: Workspace['theme']
-  session: TillStatus
-  onDone: () => void
-  onBack: () => void
+  me: Employee
+  onClose: () => void
 }) {
   const profile = useBranchProfile().data
-  /** The full session carries the expected figures the counts compare to —
-   *  the gate's light status doesn't. */
-  const { data } = useApi(() => bnb.tills({ open: '1' }), [session.id])
-  const full = (data ?? []).find((s) => s.id === session.id) ?? null
-  const [cash, setCash] = useState('')
-  const [mpesa, setMpesa] = useState('')
-  const [card, setCard] = useState('')
-  const [note, setNote] = useState('')
-  const [errors, setErrors] = useState<FieldErrors>({})
-  const [flash, setFlash] = useState('')
-  const [busy, setBusy] = useState(false)
-  const first = session.opened_by_name?.split(' ')[0] ?? 'the holder'
+  /** Sessions overlapping today — the day's tills, open or already closed. */
+  const { data, loading } = useApi(() => {
+    const from = new Date()
+    from.setHours(0, 0, 0, 0)
+    return bnb.tills({ from: from.toISOString(), limit: 50 })
+  }, [])
+  const [closing, setClosing] = useState<TillSession | null>(null)
+  const sessions = data ?? []
+  const live = sessions.find((s) => s.status === 'open') ?? null
+  const chans = ([
+    { key: 'cash' as const, label: 'Cash' },
+    { key: 'mpesa' as const, label: 'M-Pesa' },
+    { key: 'visa' as const, label: 'Visa' },
+  ]).filter((c) => methodOn(profile, c.key))
+  /** A closed session reports its counted figures; a still-open one shows
+   *  what each channel should hold. */
+  const bal = (s: TillSession, key: 'cash' | 'mpesa' | 'visa') =>
+    Number(s.closed_at
+      ? { cash: s.closing_count, mpesa: s.closing_mpesa, visa: s.closing_card }[key]
+      : { cash: s.expected, mpesa: s.expected_mpesa, visa: s.expected_card }[key])
+  const total = (key: 'cash' | 'mpesa' | 'visa') => sessions.reduce((n, s) => n + bal(s, key), 0)
 
-  const channels = [
-    { key: 'cash', label: 'cash', expected: full ? Number(full.expected) : null },
-    { key: 'mpesa', label: 'M-Pesa', expected: full ? Number(full.expected_mpesa) : null },
-    { key: 'visa', label: 'Visa card', expected: full ? Number(full.expected_card) : null },
-  ].filter((c) => methodOn(profile, c.key))
-  const values: Record<string, string> = { cash, mpesa, visa: card }
-  const diffs = channels
-    .filter((c) => values[c.key] !== '' && c.expected !== null)
-    .map((c) => ({ label: c.label, diff: Number(values[c.key]) - (c.expected ?? 0) }))
-  const balanced = diffs.length > 0 && diffs.every((d) => d.diff === 0)
-
-  const submit = async (counts: Partial<TillClose>) => {
-    setBusy(true)
-    setFlash('')
-    setErrors({})
-    try {
-      await bnb.clockOutTill(session.id, counts)
-      onDone()
-    } catch (e) {
-      const p = parseApiError(e)
-      setErrors(p.fields)
-      setFlash(p.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const submitCounted = (e: FormEvent) => {
-    e.preventDefault()
-    const counts: Partial<TillClose> = {}
-    if (cash !== '') counts.closing_count = Number(cash)
-    if (mpesa !== '') counts.closing_mpesa = Number(mpesa)
-    if (card !== '') counts.closing_card = Number(card)
-    if (note.trim()) counts.closing_note = note.trim()
-    void submit(counts)
+  if (closing) {
+    return <CloseTillDialog t={t} me={me} session={closing} onClose={onClose} onSaved={() => onClose()} />
   }
 
   return (
-    <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <button type="button" aria-label="Back" onClick={onBack} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
-      <motion.form
-        onSubmit={submitCounted}
-        role="dialog" aria-modal="true" aria-label={`End ${first}'s till session`}
-        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
-        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-md flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
-      >
-        <div className="flex items-center gap-3 px-5 py-4">
-          <span className={`grid size-10 shrink-0 place-items-center bg-amber-500/15 text-amber-600 dark:text-amber-400 ${t.radius}`}>
-            <Calculator className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <h3 className={`text-base ${t.heading}`}>End {first}'s session</h3>
-            <p className={`text-xs ${t.muted}`}>Count the drawer on their behalf — or skip</p>
-          </div>
-        </div>
-        <div className="flex flex-col gap-3 overflow-y-auto px-5 pb-1">
-          <p className={`text-sm ${t.muted}`}>
-            Enter what each channel holds if you've counted it — anything left blank stays uncounted on {first}'s report.
-          </p>
-          {full && channels.some((c) => c.expected !== null) && (
-            <div className={`space-y-1 px-3 py-2.5 text-sm ${t.radius} ${t.chip}`}>
-              {channels.map((c) => (
-                <div key={c.key} className="flex items-center justify-between gap-3">
-                  <span className={t.muted}>Expected — {c.label}</span>
-                  <span className="font-semibold">{formatMoney(c.expected ?? 0)}</span>
+    <Dialog t={t} title="End the day" text="The branch's closing time has come — today's till balances." icon={DoorClosed} onClose={onClose}
+      onSubmit={(e) => { e.preventDefault(); if (live) setClosing(live); else onClose() }}
+      footer={
+        <DialogFooter t={t} message="" onClose={onClose} busy={loading}
+          submitLabel={live ? 'End the day' : 'Confirm'} />
+      }>
+      <div className="flex flex-col gap-3 overflow-y-auto px-5 py-5">
+        {loading ? (
+          <Loading t={t} rows={2} />
+        ) : !sessions.length ? (
+          <p className={`text-sm ${t.muted}`}>No till session ran today — nothing to confirm.</p>
+        ) : (
+          <ul className="space-y-2">
+            {sessions.map((s) => (
+              <li key={s.id} className={`px-3 py-2.5 ${t.radius} ${t.chip}`}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="truncate text-sm font-semibold">
+                    {s.opened_by_name ?? 'Day session'}
+                  </span>
+                  <span className={`shrink-0 text-[11px] ${t.muted}`}>
+                    {fmtT(s.opened_at)} → {s.closed_at ? fmtT(s.closed_at) : 'open now'}
+                  </span>
                 </div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs">
+                  {chans.map((c) => (
+                    <span key={c.key} className={t.muted}>
+                      {c.label} <span className={`font-semibold ${t.heading}`}>{formatMoney(bal(s, c.key))}</span>
+                      {s.closed_at ? '' : ' expected'}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sessions.length > 0 && (
+          <div className={`flex items-center justify-between gap-3 px-3 py-2.5 text-sm font-semibold ${t.radius} ${t.chip}`}>
+            <span>General — all tills</span>
+            <span className="flex gap-x-4">
+              {chans.map((c) => (
+                <span key={c.key} className={t.muted}>{c.label} <span className={t.heading}>{formatMoney(total(c.key))}</span></span>
               ))}
-            </div>
-          )}
-          {methodOn(profile, 'cash') && (
-            <Input t={t} label="Cash counted" type="number" min="0" step="0.01" autoFocus
-              placeholder="Cash counted in the drawer"
-              value={cash} onChange={(e) => setCash(e.target.value)} error={errors.closing_count} />
-          )}
-          {methodOn(profile, 'mpesa') && (
-            <Input t={t} label="M-Pesa counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash')}
-              placeholder="M-Pesa balance at close"
-              value={mpesa} onChange={(e) => setMpesa(e.target.value)} error={errors.closing_mpesa} />
-          )}
-          {methodOn(profile, 'visa') && (
-            <Input t={t} label="Visa card counted" type="number" min="0" step="0.01" autoFocus={!methodOn(profile, 'cash') && !methodOn(profile, 'mpesa')}
-              placeholder="Card balance at close"
-              value={card} onChange={(e) => setCard(e.target.value)} error={errors.closing_card} />
-          )}
-          {diffs.length > 0 && (
-            <p className={`text-xs ${balanced ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
-              {balanced
-                ? 'Balanced — every count matches its expected total.'
-                : diffs.map((d) => (d.diff === 0
-                    ? `${d.label} balanced`
-                    : `${d.label} ${formatMoney(Math.abs(d.diff))} ${d.diff > 0 ? 'over' : 'short'}`)).join(' · ')}
-            </p>
-          )}
-          <Textarea t={t} label="Closing note (optional)" placeholder="Handover notes for the next shift."
-            value={note} onChange={(e) => setNote(e.target.value)} error={errors.closing_note} />
-          {flash ? <p className="text-xs text-rose-500">{flash}</p> : null}
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-4">
-          <button type="button" disabled={busy} onClick={onBack} className={`px-4 py-2 text-sm font-medium ${t.radius} ${t.navIdle} disabled:opacity-60`}>
-            Back
-          </button>
-          <button type="button" disabled={busy} onClick={() => void submit({})} className={`px-4 py-2 text-sm font-semibold ${t.radius} ${t.navIdle} disabled:opacity-60`}>
-            {busy ? 'Closing…' : 'Skip — close uncounted'}
-          </button>
-          <button type="submit" disabled={busy} className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold ${t.radius} ${t.navActive} disabled:opacity-60`}>
-            <DoorClosed className="size-4" /> {busy ? 'Closing…' : 'Close the till'}
-          </button>
-        </div>
-      </motion.form>
-    </motion.div>
+            </span>
+          </div>
+        )}
+        {live && (
+          <p className={`text-xs ${t.muted}`}>
+            Confirming takes you to the count for the still-open session — entering the closing balances and your code ends the day's session.
+          </p>
+        )}
+      </div>
+    </Dialog>
   )
 }
 
@@ -803,7 +639,7 @@ function GateModal({ t, icon, title, sub, children, actions }: {
   children?: ReactNode
   actions: ReactNode
 }) {
-  return (
+  return createPortal(
     <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <div className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
       <motion.div
@@ -822,7 +658,8 @@ function GateModal({ t, icon, title, sub, children, actions }: {
         {children ? <p className={`px-5 text-sm ${t.muted}`}>{children}</p> : null}
         <div className="flex items-center justify-end gap-2 px-5 py-4">{actions}</div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body,
   )
 }
 
@@ -930,7 +767,7 @@ function AttendanceGate({ workspace, user, basePath, onLogout }: { workspace: Wo
           </>
         }
       >
-        Clock in to access the system — your working time is tracked from now until you clock out.{flash ? <span className="mt-1 block text-red-500">{flash}</span> : null}
+        Clock in to access the system — your working time is tracked from now until you clock out.<Flash message={flash} tone="red" />
       </GateModal>
     )
   }
@@ -941,11 +778,13 @@ function AttendanceGate({ workspace, user, basePath, onLogout }: { workspace: Wo
 /** The receptionist's notification bell — runs the checkout watcher (the log
  *  fills itself and chimes on new alerts) and carries a live unread badge that
  *  pops each time the count changes. Opens the notifications page. */
-function NotificationBell({ workspace, basePath }: { workspace: Workspace; basePath: string }) {
+function NotificationBell({ workspace, basePath, bookings }: { workspace: Workspace; basePath: string; bookings?: Booking[] | null }) {
   const t = workspace.theme
-  useCheckoutNoticeWatcher()
+  useCheckoutNoticeWatcher(true, bookings)
   const { unread } = useDeskNotices()
   return (
+    <>
+    <DeskNoticeToasts basePath={basePath} />
     <Link
       to={`${basePath}/notifications`}
       aria-label={unread ? `${unread} unread notification${unread === 1 ? '' : 's'}` : 'Notifications'}
@@ -974,6 +813,79 @@ function NotificationBell({ workspace, basePath }: { workspace: Workspace; baseP
         )}
       </AnimatePresence>
     </Link>
+    </>
+  )
+}
+
+/** A fresh desk notice as a floating card — slides in under the bell, tapping
+ *  it opens the notifications page, and it closes itself after a few seconds
+ *  (a due alert stays up a little longer). */
+function NoticeToast({ n, basePath, onClose }: { n: DeskNotice; basePath: string; onClose: (key: string) => void }) {
+  const navigate = useNavigate()
+  const due = n.stage === 'due'
+  const ms = due ? 12_000 : 8_000
+  useEffect(() => {
+    const t = setTimeout(() => onClose(n.key), ms)
+    return () => clearTimeout(t)
+  }, [ms, n.key, onClose])
+  const tone = due ? 'bg-rose-500' : 'bg-amber-500'
+  return (
+    <motion.div
+      layout
+      role="status"
+      initial={{ opacity: 0, x: 48, scale: 0.96 }}
+      animate={{ opacity: 1, x: 0, scale: 1 }}
+      exit={{ opacity: 0, x: 40, scale: 0.96 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+      onClick={() => navigate(`${basePath}/notifications`)}
+      className="pointer-events-auto relative w-full cursor-pointer overflow-hidden rounded-xl bg-white text-slate-800 shadow-2xl ring-1 ring-slate-900/10 dark:bg-slate-900 dark:text-slate-100 dark:ring-white/10"
+    >
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${tone}`} />
+      <div className="flex items-start gap-3 py-3 pl-4 pr-2.5">
+        {due
+          ? <AlarmClock aria-hidden className="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          : <Bell aria-hidden className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />}
+        <p className="min-w-0 flex-1 text-xs font-medium leading-relaxed">
+          {due
+            ? <><b>{n.guest}</b> is past checkout{n.room ? ` — ${n.room}` : ''}</>
+            : <><b>{n.guest}</b> checks out at {fmtTime(n.end)}{n.room ? ` — ${n.room}` : ''}</>}
+        </p>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onClose(n.key) }}
+          aria-label="Dismiss notification"
+          className="grid size-6 shrink-0 place-items-center rounded-md text-slate-400 transition hover:bg-slate-900/5 hover:text-slate-600 dark:hover:bg-white/10 dark:hover:text-slate-200"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      <motion.span
+        aria-hidden
+        initial={{ scaleX: 1 }}
+        animate={{ scaleX: 0 }}
+        transition={{ duration: ms / 1000, ease: 'linear' }}
+        className={`block h-0.5 origin-left ${tone} opacity-50`}
+      />
+    </motion.div>
+  )
+}
+
+/** Notices that land while the desk is on screen pop as floating cards under
+ *  the header — entries already in the log when this mounts (or already read)
+ *  don't re-pop. */
+function DeskNoticeToasts({ basePath }: { basePath: string }) {
+  const { notices } = useDeskNotices()
+  const [seen] = useState(() => new Set(notices.map((n) => n.key)))
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+  const close = useCallback((key: string) => setClosed((s) => new Set(s).add(key)), [])
+  const fresh = notices.filter((n) => !n.read && !seen.has(n.key) && !closed.has(n.key)).slice(0, 4)
+  return createPortal(
+    <div className="pointer-events-none fixed right-4 top-[4.5rem] z-[90] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 sm:right-6">
+      <AnimatePresence>
+        {fresh.map((n) => <NoticeToast key={n.key} n={n} basePath={basePath} onClose={close} />)}
+      </AnimatePresence>
+    </div>,
+    document.body,
   )
 }
 
@@ -1014,12 +926,78 @@ function HeaderClock({ className }: { className: string }) {
   )
 }
 
+/** The receptionist's day chip in the header — the running day session's
+ *  elapsed time, and the start/end-day entry point. */
+function ShiftClock({ t, user }: { t: Workspace['theme']; user: Employee }) {
+  const gated = user.role === 'branch_receptionist' && !!user.branch
+  const { data, reload } = useApi(async () => (gated ? await bnb.currentTill() : null), [gated])
+  const now = useNow(1000)
+  const [opening, setOpening] = useState(false)
+  const [closing, setClosing] = useState<TillSession | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!gated) return
+    window.addEventListener(TILL_CHANGED, reload)
+    return () => window.removeEventListener(TILL_CHANGED, reload)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gated])
+
+  if (!gated || data === undefined) return null
+  const open = data
+
+  /** The close dialog needs the full session — fetched on tap. */
+  const endDay = async () => {
+    setBusy(true)
+    try {
+      const list = await bnb.tills({ open: '1' })
+      const s = list.find((x) => x.id === open?.id) ?? list[0]
+      if (s) setClosing(s)
+    } catch { /* leave the chip alone on a failed fetch */ } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      {open ? (
+        <button type="button" onClick={() => void endDay()} disabled={busy}
+          title="Day session running — tap to end the day"
+          className={`hidden items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-semibold tabular-nums transition sm:flex ${t.iconButton}`}>
+          <Clock className="size-4" />
+          {elapsed(now.getTime() - Date.parse(open.opened_at))}
+        </button>
+      ) : (
+        <button type="button" onClick={() => setOpening(true)}
+          title="Start a new day — opens the branch's shared session"
+          className={`hidden items-center gap-2 rounded-xl px-2.5 py-1.5 text-sm font-semibold transition sm:flex ${t.iconButton}`}>
+          <LogIn className="size-4" /> Start day
+        </button>
+      )}
+      <AnimatePresence>
+        {opening && <OpenTillDialog t={t} me={user} onClose={() => setOpening(false)} onSaved={() => { setOpening(false); reload() }} />}
+        {closing && <CloseTillDialog t={t} me={user} session={closing} onClose={() => setClosing(null)} onSaved={() => { setClosing(null); reload() }} />}
+      </AnimatePresence>
+    </>
+  )
+}
+
 export function WorkspaceLayout({ workspace, user, basePath, active, module, account, hideLinks, anchors, onLogout, children }: Props) {
   const t = workspace.theme
   const { resolved } = useTheme()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const bottomItems = useVisibleItems(module?.children ?? (account ? [PROFILE_ITEM, ...(workspace.accountNav ?? [])] : workspace.nav), user).filter((i) => !i.hidden).slice(0, 4)
   const navBase = module ? `${basePath}/${module.slug}` : basePath
+
+  // One occupied-bookings poll feeds the checkout notices and the departure
+  // nags — they used to each fetch the same heavy list every 60s.
+  const isDesk = user.role === 'branch_receptionist'
+  const liveBookings = useApi(
+    () => (isDesk ? bnb.bookings({ status: 'occupied' }) : Promise.resolve<Booking[]>([])),
+    [isDesk],
+  )
+
+  usePoll(liveBookings.reload, 60_000, isDesk)
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -1108,9 +1086,10 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
               </p>
               <h1 className={`truncate text-lg leading-tight sm:text-xl ${t.heading}`}>{active.label}</h1>
             </div>
+            <ShiftClock t={t} user={user} />
             <HeaderClock className={t.muted} />
             <RefreshButton t={t} />
-            {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} />}
+            {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} bookings={liveBookings.data} />}
             {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} admin={user.role === 'admin'} />}
             <ThemeToggle className={t.iconButton} />
             <UserMenu workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
@@ -1121,7 +1100,8 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
           <div className="mx-auto w-full max-w-7xl">
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
-            {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} />}
+            <StaffCodeGate t={t} />
+            {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} feed={liveBookings} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

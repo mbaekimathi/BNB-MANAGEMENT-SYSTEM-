@@ -60,7 +60,7 @@ export default function ReferralReport(props: AccountPageProps) {
 }
 
 function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
   // The report only reads rows created inside the period — bound server-side.
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
@@ -75,7 +75,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const report = useMemo(() => {
     const rows = (referrals.data ?? [])
-      .filter((r) => inRange(r.created_at))
+      .filter((r) => inRange(r.created_at) && forStaff(r.booked_by))
       .filter((r) => !status || r.booking_status === status)
       .filter((r) => matches(r, qScope, q))
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -93,7 +93,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       balance: sum(rows.map((r) => outstanding(r))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [referrals.data, fromD, toD, q, qScope, status])
+  }, [referrals.data, fromD, toD, q, qScope, status, staffFilter.selected])
 
   const filtering = Boolean(q.trim() || status)
   const inPeriod = (referrals.data ?? []).filter((r) => inRange(r.created_at)).length
@@ -103,7 +103,7 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { referrals.reload(); tillsApi.reload() }} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { referrals.reload(); tillsApi.reload() }} ready={ready} title="Referral summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {referrals.error ? (
         <Panel t={t}><ErrorNote t={t} message={referrals.error} onRetry={referrals.reload} /></Panel>
@@ -113,8 +113,8 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         <>
           <StatGroup t={t} cols="lg:grid-cols-3 xl:grid-cols-6">
             <Stat t={t} i={0} icon={Gift} label="Vouchers issued" value={report.rows.length} />
-            <Stat t={t} i={1} icon={Hourglass} label="Maturing" value={report.partial} hint="awaiting full payment" />
-            <Stat t={t} i={2} icon={Award} label="Matured" value={report.matured} hint="paid in full — ready" />
+            <Stat t={t} i={1} icon={Hourglass} label="Maturing" value={report.partial} hint="days still unpaid" />
+            <Stat t={t} i={2} icon={Award} label="Matured" value={report.matured} hint="all days paid — ready" />
             <Stat t={t} i={3} icon={TrendingUp} label="To be paid" value={formatMoney(report.maturedTotal)} hint={`${formatMoney(report.commission)} full value`} />
             <Stat t={t} i={4} icon={Wallet} label="Paid to referrers" value={formatMoney(report.paidOut)} hint="commission handed out" />
             <Stat t={t} i={5} icon={Banknote} label="Balance due" value={formatMoney(report.balance)} hint="matured, still owed" />

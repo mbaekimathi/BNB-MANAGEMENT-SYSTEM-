@@ -394,7 +394,6 @@ function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSave
     opens_at: toHM(profile.opens_at), closes_at: toHM(profile.closes_at),
     checkin_from: toHM(profile.checkin_from), checkout_by: toHM(profile.checkout_by),
     shift_clock_in: toHM(profile.shift_clock_in), shift_clock_out: toHM(profile.shift_clock_out),
-    reports_by_session: profile.reports_by_session,
   })
   const [shiftRoles, setShiftRoles] = useState<Role[]>(profile.shift_roles ?? [])
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -405,8 +404,7 @@ function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSave
     e.preventDefault()
     const changes: BranchProfileEdit = {}
     for (const k of Object.keys(form) as (keyof typeof form)[]) {
-      const current = k === 'reports_by_session' ? profile[k] : toHM(profile[k] as string | null)
-      if (form[k] !== current) (changes as Record<string, unknown>)[k] = k === 'reports_by_session' ? form[k] : form[k] || null
+      if (form[k] !== toHM(profile[k])) (changes as Record<string, unknown>)[k] = form[k] || null
     }
     if (JSON.stringify([...shiftRoles].sort()) !== JSON.stringify([...(profile.shift_roles ?? [])].sort())) changes.shift_roles = shiftRoles
     if (!Object.keys(changes).length) return p.setFlash({ text: 'Nothing changed.', bad: false })
@@ -441,11 +439,6 @@ function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSave
               />
             ))}
           </div>
-          <Toggle
-            t={t} on={form.reports_by_session} onChange={(v) => setForm((f) => ({ ...f, reports_by_session: v }))}
-            label="Reports by shift session" hint="Reports use shift clock-in to clock-out instead of midnight to midnight."
-          />
-          {p.errors.reports_by_session && <p className="text-xs text-rose-500">{p.errors.reports_by_session}</p>}
         </section>
         <SaveBar t={t} saving={p.saving} flash={p.flash} label="Save times" />
       </form>

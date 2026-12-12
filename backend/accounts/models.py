@@ -1,8 +1,8 @@
+import secrets
 import uuid
 from pathlib import Path
 
 from django.contrib.auth.models import AbstractUser, BaseUserManager
-from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 
@@ -11,6 +11,16 @@ six_digit_code = RegexValidator(r"^\d{6}$", "The code must be exactly 6 digits."
 
 def profile_photo_path(instance, filename):
     return f"profile_photos/{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+
+
+def free_signin_code():
+    """A random unused 6-digit code — for internal accounts nobody keys in
+    (a branch's reception desk user). Employee and branch codes are separate
+    namespaces, so only the user table matters here."""
+    while True:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if not User.objects.filter(code=code).exists():
+            return code
 
 
 class UserManager(BaseUserManager):
@@ -70,6 +80,11 @@ class User(AbstractUser):
         "bnb.Branch", on_delete=models.SET_NULL, null=True, blank=True, related_name="employees",
         help_text="The BnB branch this employee works at (branch roles only).",
     )
+    reception_of = models.OneToOneField(
+        "bnb.Branch", on_delete=models.CASCADE, null=True, blank=True,
+        related_name="reception_user", editable=False,
+        help_text="Set on a branch's shared front-desk account — it signs in with the shop's code, not a personal one.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -84,14 +99,6 @@ class User(AbstractUser):
             # Staff lists filter on status (pending/active) and role.
             models.Index(fields=["status", "role"], name="user_status_role"),
         ]
-
-    def clean(self):
-        super().clean()
-        # Sign-in codes share one pool with branch codes — an employee can never
-        # take a code a branch uses (Branch.clean enforces the reverse).
-        from bnb.models import Branch
-        if self.code and Branch.objects.filter(code=self.code).exists():
-            raise ValidationError({"code": "This code is already used by a branch. Please choose another one."})
 
     def __str__(self):
         return f"{self.get_full_name() or self.email} ({self.code})"

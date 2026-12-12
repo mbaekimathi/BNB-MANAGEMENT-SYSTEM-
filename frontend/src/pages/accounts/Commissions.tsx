@@ -15,7 +15,7 @@ const fmtDT = (iso: string) => new Date(iso).toLocaleString([], { day: 'numeric'
 /** Commission still payable on a voucher — matured minus what's been paid out. */
 const outstanding = (r: Referral) => Math.max(0, Number(r.matured) - Number(r.paid_out))
 
-export default function Commissions({ t, me }: AccountPageProps) {
+export default function Commissions({ t }: AccountPageProps) {
   const { data, error, loading, reload, setData } = useApi(() => bnb.referrals({ limit: 500 }))
   const tills = useApi(bnb.currentTill)
   const [payFor, setPayFor] = useState<Referral | null>(null)
@@ -31,14 +31,14 @@ export default function Commissions({ t, me }: AccountPageProps) {
     outstanding: rows.reduce((s, r) => s + outstanding(r), 0),
   }
 
-  /** Payouts land in the open till — receptionists can only pay from their own session. */
+  /** Payouts land in the open till — a session held by a colleague still pays
+   *  out; the expense files under the paying updater's name. */
   const open = tills.data
-  const mine = !!open && (me.role !== 'branch_receptionist' || open.opened_by === me.id)
 
   function openPay(r: Referral) {
     setFlash({ text: '', bad: false })
     if (!tills.resolved) return
-    if (mine) setPayFor(r)
+    if (open) setPayFor(r)
     else setGate(true)
   }
 
@@ -53,7 +53,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
   return (
     <>
       <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
-        <Stat t={t} i={0} icon={Award} label="Commission matured" value={data ? formatMoney(totals.earned) : '—'} hint="earned on fully settled bills" />
+        <Stat t={t} i={0} icon={Award} label="Commission matured" value={data ? formatMoney(totals.earned) : '—'} hint="earned on days paid in full" />
         <Stat t={t} i={1} icon={Wallet} label="Paid out" value={data ? formatMoney(totals.paidOut) : '—'} hint="handed to referrers" />
         <Stat t={t} i={2} icon={Hourglass} label="Outstanding" value={data ? formatMoney(totals.outstanding) : '—'} hint="matured, still owed" />
         <Stat t={t} i={3} icon={CheckCircle2} label="Gifts redeemed" value={data ? totals.redeemed : '—'} />
@@ -69,7 +69,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
             t={t}
             icon={Users}
             title="No commissions or gifts yet"
-            text="When a new client names a referrer, a gift voucher is generated here automatically — its commission matures once the client settles the room bill in full."
+            text="When a new client names a referrer, a gift voucher is generated here automatically — its commission matures as the client covers each billed day's rate in full."
           />
         ) : (
           <div className="overflow-x-auto">
@@ -139,7 +139,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
         )}
         {rows.length > 0 && (
           <p className={`mt-3 text-[11px] ${t.muted}`}>
-            Commission matures all at once — the whole voucher pays out once the client has settled the room bill in full, partial payments earn nothing. Pay the referrer from here; each payout is recorded as an expense on the open till.
+            Commission matures day by day — every billed day whose rate the client has covered in full earns its share of the voucher, days paid ahead included, while a part-paid day earns nothing yet. Pay the referrer from here; each payout is recorded as an expense on the open till.
           </p>
         )}
       </Panel>
@@ -149,7 +149,7 @@ export default function Commissions({ t, me }: AccountPageProps) {
           <PayDialog t={t} referral={payFor} onClose={() => setPayFor(null)} onPaid={paid} />
         )}
         {gate && (
-          <TillGateDialog t={t} onClose={() => setGate(false)} owner={open && me.role === 'branch_receptionist' ? open.opened_by_name : null} />
+          <TillGateDialog t={t} onClose={() => setGate(false)} />
         )}
       </AnimatePresence>
     </>
@@ -213,7 +213,7 @@ function PayDialog({ t, referral: r, onClose, onPaid }: {
           value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" error={errors.amount}
         />
         <p className={`text-[11px] leading-snug ${t.muted}`}>
-          {formatMoney(due)} is payable now — {r.guest_name} has settled the room bill in full.
+          {formatMoney(due)} is payable now — {r.guest_name} has covered {Number(r.days_matured)} of {r.days_total} billed days in full.
           The payout is recorded as a commission expense on the open till.
         </p>
       </div>

@@ -20,7 +20,7 @@ export default function PackageReport(props: AccountPageProps) {
 }
 
 function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, rangeText , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   /** Stays touched inside the period, bounded server-side — a package sold in
@@ -29,7 +29,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const catalogue = useApi(() => bnb.packages({ branch }), [branch])
 
   const report = useMemo(() => {
-    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled')
+    const live = (bookings.data ?? []).filter((b) => b.status !== 'cancelled' && forStaff(b.created_by))
     const byId = new Map((catalogue.data ?? []).map((p) => [p.id, p]))
     /** Every package sold in the period, with its booking for context. */
     const sales = live
@@ -64,7 +64,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       catalogueCount: (catalogue.data ?? []).filter((p) => p.status === 'active').length,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, catalogue.data, fromD, toD, fromISO, toISO])
+  }, [bookings.data, catalogue.data, fromD, toD, fromISO, toISO, staffFilter.selected])
 
   const ready = Boolean(bookings.data && catalogue.data)
   const error = bookings.error || catalogue.error
@@ -72,7 +72,7 @@ function PackageReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); catalogue.reload(); tillsApi.reload() }} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); catalogue.reload(); tillsApi.reload() }} ready={ready} title="Extra packages report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); catalogue.reload() }} /></Panel>

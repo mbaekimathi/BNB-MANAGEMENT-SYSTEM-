@@ -2,7 +2,7 @@ import { ArrowLeft, BedDouble, MoreVertical, Phone, Video } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
-import { parseApiError, type Employee } from '../../lib/api'
+import { parseApiError } from '../../lib/api'
 import { bnb, CHECKIN_METHODS, checkoutRelease, clientKey, enabledMethods, methodNeedsRef, useBranchProfile, type Booking, type PaymentMethod, type Room, type TillStatus } from '../../lib/bnb'
 import { formatMoney } from '../../lib/hr'
 import { fmtD, fmtDT } from './wa-util'
@@ -35,10 +35,9 @@ function presence(room: Room, live: Booking | undefined, next: Booking | undefin
  * Live bookings carry quick actions (check in, check out, payment, cancel)
  * handled through the same API the desk pages use.
  */
-export default function RoomChat({ room, bookings, me, open, loaded, onBack, onChanged, onBook }: {
+export default function RoomChat({ room, bookings, open, loaded, onBack, onChanged, onBook }: {
   room: Room
   bookings: Booking[]
-  me: Employee
   open: TillStatus | null
   /** Waits on the shared fetch before seeding the thread — else it opens empty. */
   loaded: boolean
@@ -65,7 +64,6 @@ export default function RoomChat({ room, bookings, me, open, loaded, onBack, onC
   const earlier = history.slice(0, -15)
   const live = history.find((b) => b.status === 'occupied') ?? history.find((b) => b.status === 'reserved')
   const next = history.find((b) => b.status === 'reserved' && new Date(b.start).getTime() > Date.now())
-  const foreign = !!open && open.opened_by !== me.id
   /** Money channels the branch accepts — a method switched off in branch
    *  settings drops out of the payment chips the flow offers. */
   const profile = useBranchProfile().data
@@ -155,7 +153,6 @@ export default function RoomChat({ room, bookings, me, open, loaded, onBack, onC
   }
 
   const startPay = (b: Booking) => {
-    if (foreign) return bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} holds the till — payments are view-only for now.` }])
     if (!open) return bot([{ text: 'The counter till is closed — open it before taking money.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
     const owing = Math.max(0, Number(b.balance))
     setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method' })
@@ -181,9 +178,9 @@ export default function RoomChat({ room, bookings, me, open, loaded, onBack, onC
     const owing = Math.max(0, Number(b.balance))
     // Fully settled ahead — nothing to collect, the guest just takes the room.
     if (!(owing > 0)) return void act(() => bnb.checkinBooking(b.id).then((r) => r.booking), `${b.guest_name} checked into ${room.name}.`)
-    if (foreign || !open) {
+    if (!open) {
       return bot([{
-        text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation. ${foreign ? `${open?.opened_by_name ?? 'Another receptionist'} holds the till` : 'The counter till is closed'} — check them in to pay later?`,
+        text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation. The counter till is closed — check them in to pay later?`,
         chips: [{ act: `ci:later:${b.id}`, label: 'Check in — pays later' }, { act: 'menu', label: 'Wait' }],
       }])
     }
@@ -211,7 +208,7 @@ export default function RoomChat({ room, bookings, me, open, loaded, onBack, onC
         return
       }
       case 'ci': {
-        // 'later' through a closed or foreign till — the guest settles in stay.
+        // 'later' through a closed till — the guest settles in stay.
         const [m, id] = (val ?? '').split(':')
         const b = history.find((x) => x.id === Number(id))
         if (b) return void act(
@@ -237,7 +234,6 @@ export default function RoomChat({ room, bookings, me, open, loaded, onBack, onC
           )
         }
         // A refund needs the till open — money leaves through a session.
-        if (foreign) return bot([{ text: `${open?.opened_by_name ?? 'Another receptionist'} holds the till — refunds are view-only for now.` }])
         if (!open) return bot([{ text: 'The counter till is closed — open it before refunding.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
         return bot([{
           text: `Refunding ${formatMoney(held)} — which channel hands it back?`,

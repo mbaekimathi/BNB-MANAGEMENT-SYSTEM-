@@ -36,7 +36,7 @@ export default function ClientReport(props: AccountPageProps) {
 function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const bookings = useApi(() => bnb.bookings({ limit: 500, branch }), [branch])
   const referrals = useApi(() => bnb.referrals({ limit: 500, branch }), [branch])
-  const { fromD, toD, setFromD, setToD, sessionLabel, sessionFilter, from, to, inRange, overlaps, rangeText , tillsApi } = useReportRange(me, branch)
+  const { fromD, toD, sessionLabel, sessionFilter, staffFilter, forStaff, from, to, inRange, overlaps, rangeText , tillsApi } = useReportRange(me, branch)
   const fromISO = from.toISOString()
   const toISO = to.toISOString()
   /** Period-touched and live stays ride along — money filed in the window on
@@ -50,15 +50,16 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const report = useMemo(() => {
     const all = [...new Map([...(bookings.data ?? []), ...(touched.data ?? []), ...(activeStays.data ?? [])].map((b) => [b.id, b])).values()]
-    const live = all.filter((b) => b.status !== 'cancelled')
+    const live = all.filter((b) => b.status !== 'cancelled' && forStaff(b.created_by))
     /** Bookings counted — a booking-status pick narrows the whole summary to it. */
-    const pool = status ? all.filter((b) => b.status === status) : live
+    const pool = status ? all.filter((b) => b.status === status && forStaff(b.created_by)) : live
     const refs = referrals.data ?? []
     /** Gift vouchers a client earned as the referrer — matched by phone, then name. */
     const earnedBy = (c: { name: string; phone: string }) => {
       const ph = digits(c.phone)
       return refs.filter((r) =>
-        (ph && digits(r.referrer_phone) === ph) || r.referrer_name.trim().toLowerCase() === c.name.trim().toLowerCase())
+        forStaff(r.redeemed_by) &&
+        ((ph && digits(r.referrer_phone) === ph) || r.referrer_name.trim().toLowerCase() === c.name.trim().toLowerCase()))
     }
     const groups = new Map<string, { name: string; phone: string; email: string; bookings: Booking[] }>()
     for (const b of pool) {
@@ -74,7 +75,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         const packs = c.bookings.flatMap((b) => (b.packages ?? []).filter((p) => inRange(p.created_at)))
         const earned = earnedBy(c)
         const paid = sum(stays.map((b) => Number(b.deposit ?? 0))) +
-          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p))).map((p) => Number(p.amount))))
+          sum(c.bookings.flatMap((b) => (b.payments ?? []).filter((p) => !p.voided_at && inRange(fileTime(p)) && forStaff(p.created_by)).map((p) => Number(p.amount))))
         const billed = sum(stays.map((b) => Number(b.bill)))
         /** Referrals attached to this client's stays — who sent them. */
         const referredBy = stays.map((b) => b.referral).filter((r): r is NonNullable<typeof r> => r != null)
@@ -124,7 +125,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       vouchers: sum(rows.map((r) => r.earned.length + r.creditV.length)),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, touched.data, activeStays.data, referrals.data, fromD, toD, fromISO, toISO, q, status])
+  }, [bookings.data, touched.data, activeStays.data, referrals.data, fromD, toD, fromISO, toISO, q, status, staffFilter.selected])
 
   const filtering = Boolean(q.trim() || status)
 
@@ -134,7 +135,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   return (
     <>
-      <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} rangeText={rangeText} />
+      <RangePanel t={t} fromD={fromD} toD={toD} onRefresh={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload(); corrections.reload(); tillsApi.reload() }} ready={ready} title="Client summary report" me={me} item={item} sessionLabel={sessionLabel} sessionFilter={sessionFilter} staffFilter={staffFilter} rangeText={rangeText} />
 
       {error ? (
         <Panel t={t}><ErrorNote t={t} message={error} onRetry={() => { bookings.reload(); touched.reload(); activeStays.reload(); referrals.reload() }} /></Panel>
@@ -324,7 +325,7 @@ function ClientReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                 <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-300 dark:bg-emerald-500/50" /><span className={t.muted}>excess — advance held for the client</span></span>
               </p>
             )}
-            <CorrectionsPanel t={t} me={me} rows={corrections.data ?? []} multi={scope === 'All branches'} />
+            <CorrectionsPanel t={t} me={me} rows={(corrections.data ?? []).filter((c) => forStaff(c.corrected_by))} multi={scope === 'All branches'} />
           </SheetFrame>
         </>
       )}

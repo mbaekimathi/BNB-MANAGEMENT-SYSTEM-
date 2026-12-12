@@ -15,7 +15,7 @@ const METHOD_ICON: Record<DrawingMethod, typeof Wallet> = { cash: Wallet, mpesa:
 
 /** Drawings taken from the open till — the list lives here; the "Register
  *  drawing" link opens the register popup. */
-export default function Drawings({ t, me }: AccountPageProps) {
+export default function Drawings({ t }: AccountPageProps) {
   const { data, error, loading, reload } = useApi(() => bnb.tills({ open: '1' }))
   const profile = useBranchProfile().data
   /** The popup sits behind `?register` — the sidebar link and the button on
@@ -24,8 +24,6 @@ export default function Drawings({ t, me }: AccountPageProps) {
   const [flash, setFlash] = useState({ text: '', bad: false })
 
   const current = (data ?? []).find((s) => s.status === 'open')
-  /** Receptionists are locked to their own session — other roles keep write access. */
-  const mine = !!current && (me.role !== 'branch_receptionist' || current.opened_by === me.id)
   /** Channels switched off in branch settings drop out of the ledger too. */
   const drawings = (current?.drawings ?? []).filter((d) => methodOn(profile, d.method))
   /** The per-channel drawn figures, only for channels still switched on. */
@@ -34,7 +32,7 @@ export default function Drawings({ t, me }: AccountPageProps) {
     { key: 'mpesa', label: 'M-Pesa', amt: current?.drawings_mpesa },
     { key: 'visa', label: 'card', amt: current?.drawings_card },
   ]).filter((c) => methodOn(profile, c.key))
-  const dialog = mine && params.has('register')
+  const dialog = !!current && params.has('register')
 
   function saved(message: string) {
     setParams({})
@@ -45,7 +43,7 @@ export default function Drawings({ t, me }: AccountPageProps) {
   return (
     <>
       <Panel t={t} actions={
-        mine ? (
+        current ? (
           <Button t={t} onClick={() => setParams({ register: '1' })}>
             <ArrowDownToLine className="size-3.5" /> Register drawing
           </Button>
@@ -61,7 +59,6 @@ export default function Drawings({ t, me }: AccountPageProps) {
                 <p className="text-sm font-semibold">Till open — {formatMoney(current.drawings_total)} drawn so far</p>
                 <p className={`text-xs ${t.muted}`}>
                   {drawChans.map((c) => `${c.label} ${formatMoney(c.amt ?? 0)}`).join(' · ')}
-                  {!mine ? `${drawChans.length ? ' ' : ''}— ${current.opened_by_name ?? 'Another receptionist'} is holding it, view only` : ''}
                 </p>
               </>
             ) : (
@@ -120,7 +117,7 @@ export default function Drawings({ t, me }: AccountPageProps) {
 
       <AnimatePresence>
         {dialog && current && <DrawingDialog t={t} session={current} onClose={() => setParams({})} onSaved={saved} />}
-        {!dialog && data && params.has('register') && <TillGateDialog t={t} onClose={() => setParams({})} owner={current && me.role === 'branch_receptionist' ? current.opened_by_name : null} />}
+        {!dialog && data && !current && params.has('register') && <TillGateDialog t={t} onClose={() => setParams({})} />}
       </AnimatePresence>
     </>
   )

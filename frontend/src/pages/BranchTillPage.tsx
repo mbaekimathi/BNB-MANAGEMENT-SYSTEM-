@@ -76,7 +76,7 @@ export default function BranchTillPage({ item, t, me }: { item: NavItem; t: Work
                 <p className={`mt-0.5 truncate text-[11px] ${t.muted}`}>
                   {data
                     ? `${sessions.length} session${sessions.length === 1 ? '' : 's'} · ${outOfBalance} out of balance${
-                        live ? ` · held by ${live.opened_by_name ?? 'a cashier'} since ${fmtDT(live.opened_at)}` : ''
+                        live ? ` · opened by ${live.opened_by_name ?? 'a cashier'} since ${fmtDT(live.opened_at)}` : ''
                       }`
                     : item.description}
                 </p>
@@ -180,7 +180,7 @@ function SessionRow({ t, s, i, open, onToggle, onEdit, onDelete }: {
             <Calculator className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{s.opened_by_name ?? 'Till session'}</p>
+            <p className="truncate text-sm font-semibold">{s.opened_by_name ?? 'Day session'}</p>
             <p className={`truncate text-[11px] ${t.muted}`}>
               {s.closed_by_name ? `Closed by ${s.closed_by_name}` : s.note ? `“${s.note}”` : `Session #${s.id}`}
             </p>
