@@ -383,6 +383,16 @@ export interface BookingPackageRegister {
 
 export type ReferralMaturity = 'partial' | 'matured' | 'void'
 
+/** One commission payout — the expense logged on the till when the referrer
+ *  was handed money against the voucher. */
+export interface ReferralPayout {
+  id: number
+  amount: string
+  method: ExpenseMethod | null
+  method_label: string | null
+  created_at: string
+}
+
 /** A referral links a new client's booking to whoever sent them. The gift voucher
  *  can be redeemed once `maturity` is 'matured' — the voucher's full commission
  *  has matured, which happens when the client pays the whole bill. */
@@ -420,6 +430,8 @@ export interface Referral {
   matured: string
   /** Commission already paid out to the referrer (commission expense payouts). */
   paid_out: string
+  /** Every payout handed to the referrer — one row per commission expense. */
+  payouts: ReferralPayout[]
   /** The stay's billed days — what `commission` prices on. */
   days_total: number
   /** Billed days whose rate the client has covered in full — the days earning. */

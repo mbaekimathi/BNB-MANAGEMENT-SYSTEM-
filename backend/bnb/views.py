@@ -2607,8 +2607,17 @@ class ReferralViewSet(
         return Response(self.get_serializer(referral).data)
 
     def perform_update(self, serializer):
-        _desk_actor(self.request, serializer.instance.branch)
-        serializer.save()
+        actor = _desk_actor(self.request, serializer.instance.branch)
+        with transaction.atomic():
+            referral = serializer.save()
+            # A referral edit re-cross-checks the voucher like a booking save —
+            # a re-rated commission claws back what it no longer earns, then
+            # pays out what it newly owes through the open till.
+            referral.clawback_overpaid()
+            # The list prefetch still holds the pre-edit payouts — drop it so
+            # the settle reads what the clawback left.
+            referral.refresh_from_db()
+            referral.auto_settle(created_by=actor)
 
 
 class TicketViewSet(viewsets.ModelViewSet):

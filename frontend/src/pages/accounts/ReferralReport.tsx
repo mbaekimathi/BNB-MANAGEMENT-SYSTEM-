@@ -1,15 +1,17 @@
 import { Award, Banknote, Gift, Hourglass, Search, TrendingUp, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { Empty, ErrorNote, Loading, Panel, Pill, Stat, StatGroup } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { bnb, clientKeyOf, type Referral } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
+import { homePath } from '../../lib/roles'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import {
   CellLink, GUEST_HUES, GRID, MATURITY_TONE, RangePanel, SheetBoundary, SheetFrame, SheetHead, SOFT, TD, ListTable, TH, TXT,
-  clientDest, fmtDT, initials, referralDest, sum, useReportRange,
+  clientDest, fmtDT, initials, referralDest, referrerDest, sum, useReportRange,
 } from './reportTools'
+import ReferrerPortal from './ReferrerPortal'
 import type { AccountPageProps } from './types'
 
 /** Commission still owed to the referrer — matured minus what's been paid out. */
@@ -25,6 +27,9 @@ const SEARCH_SCOPES: { value: SearchScope; label: string }[] = [
 ]
 
 const digits = (v: string) => v.replace(/\D/g, '')
+
+/** The room's house number — the digits in its name, 0 when it has none. */
+const roomNum = (r: Referral) => Number(digits(r.room_name ?? '')) || 0
 
 /** Fields searched per scope: booking = voucher/room/booking ref and the stay;
  *  person = everyone named on the voucher, so one search shows all their referrals. */
@@ -72,13 +77,18 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
    *  to that voucher's row and rings it. */
   const [params] = useSearchParams()
   const highlight = Number(params.get('highlight'))
+  /** …/reports/referrals/<key> — a referrer's own page keyed like the clients
+   *  rollup (`ph:`/`nm:`), opened by clicking their name on a voucher row. */
+  const { '*': rest = '' } = useParams()
+  const rkey = rest.split('/').find((s) => /^(ph|nm):/.test(s))
 
   const report = useMemo(() => {
     const rows = (referrals.data ?? [])
       .filter((r) => inRange(r.created_at) && forStaff(r.booked_by))
       .filter((r) => !status || r.booking_status === status)
       .filter((r) => matches(r, qScope, q))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      // House (room) numbers descending — newest first breaks ties.
+      .sort((a, b) => roomNum(b) - roomNum(a) || b.created_at.localeCompare(a.created_at))
     return {
       rows,
       partial: rows.filter((r) => r.maturity === 'partial').length,
@@ -100,6 +110,17 @@ function ReferralReportBody({ t, me, item, branch, scope }: AccountPageProps) {
 
   const ready = Boolean(referrals.data)
   const loading = referrals.loading && !ready
+
+  // A referrer's own page — every voucher they earned and the payouts handed
+  // to them, whichever period the report is ranged on.
+  if (rkey) {
+    return (
+      <ReferrerPortal
+        t={t} me={me} rkey={rkey} branch={branch}
+        back={`${homePath(me)}/reports/referrals`} backLabel="Referral summary report"
+      />
+    )
+  }
 
   return (
     <>
@@ -248,7 +269,9 @@ function ReferralRow({ t, me, r, i, highlight, to }: { t: WorkspaceTheme; me: Em
             {initials(r.referrer_name)}
           </span>
           <span>
-            <span className="block text-xs font-medium">{r.referrer_name}</span>
+            <CellLink to={referrerDest(me, r)} title="Open referrer's page" className="block text-xs font-medium">
+              {r.referrer_name}
+            </CellLink>
             <span className={t.muted}>{r.referrer_phone}</span>
           </span>
         </span>

@@ -178,6 +178,27 @@ export const referralDest = (me: Employee, id: number | null | undefined) =>
       ? `${homePath(me)}/referrals?highlight=${id}`
       : `${homePath(me)}/reports/referrals?highlight=${id}`
 
+/** A referrer's voucher key — the last nine digits of their phone when one's
+ *  on file, else their lowered name — the same prefix convention client keys
+ *  use (`ph:…`, `nm:…`). */
+export const referrerKey = (r: { referrer_name: string; referrer_phone: string }) => {
+  const d = (r.referrer_phone ?? '').replace(/\D/g, '')
+  if (d.length >= 7) return `ph:${d.slice(-9)}`
+  const n = (r.referrer_name ?? '').trim().toLowerCase()
+  return n ? `nm:${n}` : null
+}
+
+/** Where a report's referrer name links — the referrer's own page, listing
+ *  every voucher they earned and the payouts handed to them. */
+export const referrerDest = (me: Employee, r: { referrer_name: string; referrer_phone: string }) => {
+  const key = referrerKey(r)
+  return key == null
+    ? null
+    : me.role === 'branch_receptionist'
+      ? `${homePath(me)}/referrals/${encodeURIComponent(key)}`
+      : `${homePath(me)}/reports/referrals/${encodeURIComponent(key)}`
+}
+
 /** A report cell that opens its subject's own page when `to` resolves — plain
  *  text otherwise, so company roles keep readable cells they can't deep-link. */
 export function CellLink({ to, className = '', title, children }: { to: string | null; className?: string; title?: string; children: ReactNode }) {

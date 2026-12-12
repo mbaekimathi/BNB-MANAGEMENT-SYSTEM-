@@ -536,3 +536,87 @@ class ReferralPayoutTests(APITestCase):
         self.assertEqual(r.json()["applied"]["commission_paid"], "1000.00")
         ref = Referral.objects.get(booking=b)
         self.assertEqual(ref.maturity, Referral.Maturity.MATURED)
+
+    def test_paid_choice_settles_only_whats_owed(self):
+        """'paid' hands over what's still owed — not the matured total again —
+        so a voucher already part-paid never double-pays its referrer."""
+        b = self.book(
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
+            referrer_payout_status="partial", referrer_payout_amount="200",
+        )
+        ref = Referral.objects.get(booking=b)
+        self.assertEqual(ref.paid_out, Decimal("200.00"))
+
+        r = self.client.patch(f"/api/bnb/bookings/{b.pk}/", {
+            "referrer_payout_status": "paid",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        # 200 already handed over + the 1300 still owed — not another 1500.
+        self.assertEqual(
+            Expense.objects.filter(referral=ref).aggregate(s=Sum("amount"))["s"],
+            Decimal("1500.00"),
+        )
+        ref.refresh_from_db()
+        self.assertEqual(ref.outstanding_commission, 0)
+
+    def test_partial_cant_pass_whats_still_owed(self):
+        """A partial payout caps at the outstanding commission — commission
+        already paid out isn't payable a second time."""
+        b = self.book(
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
+            referrer_payout_status="partial", referrer_payout_amount="1400",
+        )
+        r = self.client.patch(f"/api/bnb/bookings/{b.pk}/", {
+            "referrer_payout_status": "partial", "referrer_payout_amount": "500",
+        }, format="json")
+        # 1400 of the 1500 is already out — only 100 is still payable.
+        self.assertEqual(r.status_code, 400, r.content)
+
+    def test_commission_rerate_resettles_the_voucher(self):
+        """Editing the agreed per-day commission re-cross-checks the voucher
+        like a booking save — a raise pays the newly owed share out through
+        the open till, a cut claws the overpaid payout back."""
+        b = self.book(
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
+            referrer_payout_status="paid",
+        )
+        ref = Referral.objects.get(booking=b)
+        self.assertEqual(ref.paid_out, Decimal("1500.00"))
+
+        # 800/day over the three billed days — the 900 difference pays out
+        # on the edit instead of waiting on another payment.
+        r = self.client.patch(f"/api/bnb/referrals/{ref.pk}/", {
+            "commission_override": "800",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["paid_out"], "2400.00")
+        ref.refresh_from_db()
+        self.assertEqual(ref.matured_commission, Decimal("2400.00"))
+        self.assertEqual(ref.outstanding_commission, 0)
+
+        # Cutting the rate claws the now-overpaid share off the payout.
+        r = self.client.patch(f"/api/bnb/referrals/{ref.pk}/", {
+            "commission_override": "300",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["paid_out"], "900.00")
+        ref.refresh_from_db()
+        self.assertEqual(ref.paid_out, Decimal("900.00"))
+        self.assertEqual(ref.outstanding_commission, 0)
+
+    def test_referral_edit_pays_outstanding_commission(self):
+        """A voucher that matured with no payout — commission earned while
+        the drawer was shut — settles on the next referral edit too."""
+        b = self.book(
+            payments=[{"guest": 0, "amount": "15000", "method": "cash"}],
+            referrer_payout_status="not_paid",
+        )
+        ref = Referral.objects.get(booking=b)
+        Expense.objects.filter(referral=ref).delete()
+        self.assertEqual(ref.outstanding_commission, Decimal("1500.00"))
+
+        r = self.client.patch(f"/api/bnb/referrals/{ref.pk}/", {
+            "referrer_phone": "0722000000",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["paid_out"], "1500.00")

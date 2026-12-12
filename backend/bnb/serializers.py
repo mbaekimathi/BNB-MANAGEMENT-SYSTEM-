@@ -281,6 +281,12 @@ def _referral_dict(r):
         "commission": str(r.full_commission), "matured": str(r.matured_commission),
         "commission_per_day": str(r.daily_commission),
         "paid_out": str(r.paid_out),
+        "payouts": [
+            {"id": p.pk, "amount": str(p.amount), "method": p.method,
+             "method_label": p.get_method_display() if p.method else None,
+             "created_at": _iso(p.created_at)}
+            for p in r.payouts.all()
+        ],
         "days_total": b.billed_nights, "days_matured": str(r.days_matured),
         "commission_override": _dec(r.commission),
         "redeemed_at": _iso(r.redeemed_at),
@@ -1820,19 +1826,19 @@ class BookingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"detail": "The till is closed — the commission can't be paid out now."}
             )
-        matured = referral.matured_commission
+        outstanding = referral.outstanding_commission
         if status == "paid":
-            if matured <= 0:
+            if outstanding <= 0:
                 raise serializers.ValidationError(
-                    {"referrer_payout_status": "Nothing has matured yet — a day's commission matures once the client pays that day's rate in full."}
+                    {"referrer_payout_status": "Nothing is payable — a day's commission matures once the client pays that day's rate in full, and what's paid out can't be paid twice."}
                 )
-            referral.record_payout(matured, session, created_by=created_by)
+            referral.record_payout(outstanding, session, created_by=created_by)
             return
         if amount is None or amount <= 0:
             raise serializers.ValidationError({"referrer_payout_amount": "Enter the amount to pay out."})
-        if amount > matured:
+        if amount > outstanding:
             raise serializers.ValidationError(
-                {"referrer_payout_amount": f"Only {matured} has matured — the rest waits on the client covering the remaining days in full."}
+                {"referrer_payout_amount": f"Only {outstanding} is still payable — the rest either isn't matured yet or is already paid out."}
             )
         referral.record_payout(amount, session, created_by=created_by)
 

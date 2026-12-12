@@ -1,15 +1,17 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { Award, BadgeCheck, BedDouble, Building2, CalendarClock, Check, Gift, Hourglass, Pencil, Phone, RefreshCw, Search, StickyNote, UserPlus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Stat, type Tone } from '../components/hr/ui'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import { bnb, clientKeyOf, type Referral, type ReferralMaturity } from '../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../lib/hr'
-import { clientPath } from '../lib/roles'
+import { clientPath, homePath } from '../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import { Dialog, DialogFooter } from './accounts/Dialog'
+import { referrerDest } from './accounts/reportTools'
+import ReferrerPortal from './accounts/ReferrerPortal'
 
 const MATURITY_TONE: Record<ReferralMaturity, Tone> = { partial: 'amber', matured: 'green', void: 'red' }
 
@@ -25,6 +27,10 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
    *  to that voucher's row and rings it. */
   const [params] = useSearchParams()
   const highlight = Number(params.get('highlight'))
+  /** …/referrals/<key> — a referrer's own page keyed like the clients rollup
+   *  (`ph:`/`nm:`), opened by clicking their name on a voucher row. */
+  const { '*': rest = '' } = useParams()
+  const rkey = rest.split('/').find((s) => /^(ph|nm):/.test(s))
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(0)
   const [flash, setFlash] = useState({ text: '', bad: false })
@@ -45,6 +51,17 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
   const matured = (data ?? []).filter((r) => r.maturity === 'matured').length
   const partial = (data ?? []).filter((r) => r.maturity === 'partial').length
   const redeemed = (data ?? []).filter((r) => r.redeemed_at).length
+
+  // A referrer's own page — every voucher they earned and the payouts handed
+  // to them.
+  if (rkey) {
+    return (
+      <ReferrerPortal
+        t={t} me={me} rkey={rkey} branch={me.branch ?? undefined}
+        back={`${homePath(me)}/referrals`} backLabel="Vouchers"
+      />
+    )
+  }
 
   async function redeem(r: Referral) {
     setBusy(r.id)
@@ -234,7 +251,16 @@ function ReferralRow({ t, me, r, i, busy, highlight, onRedeem, onEdit }: { t: Wo
             {initials(r.referrer_name)}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{r.referrer_name}</p>
+            {(() => {
+              const to = referrerDest(me, r)
+              return to ? (
+                <Link to={to} title="Open referrer's page" className="block truncate text-sm font-semibold underline-offset-2 hover:underline">
+                  {r.referrer_name}
+                </Link>
+              ) : (
+                <p className="truncate text-sm font-semibold">{r.referrer_name}</p>
+              )
+            })()}
             <p className={`truncate text-xs ${t.muted}`}><Phone className="mr-1 inline size-3" />{r.referrer_phone}</p>
             {!!r.note?.trim() && (
               <p className={`mt-0.5 truncate text-xs ${t.muted}`} title={r.note}>
