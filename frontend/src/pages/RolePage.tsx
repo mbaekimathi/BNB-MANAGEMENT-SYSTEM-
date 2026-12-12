@@ -7,9 +7,9 @@ import { Avatar } from '../components/workspace/Avatar'
 import { WorkspaceLayout, type SidebarAnchor } from '../components/workspace/WorkspaceLayout'
 import { useAuth } from '../context/AuthContext'
 import type { Employee } from '../lib/api'
-import { clientPath, isBranchRole, rolePath } from '../lib/roles'
+import { clientPath, homePath, isBranchRole, isDeskAccount } from '../lib/roles'
 import { dayBound, elapsed, fmtT, greetingFor, useNow, usePoll } from '../lib/time'
-import { NOTIFICATIONS_ITEM, PROFILE_ITEM, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
+import { NOTIFICATIONS_ITEM, PROFILE_ITEM, RECEPTIONIST_PORTAL_NAV, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
 import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, TILL_CHANGED, useBranchProfile, type Booking, type Branch, type Room, type RoomType, type TillSession } from '../lib/bnb'
 import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
@@ -97,11 +97,12 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
   const t = workspace.theme
   const now = useNow(60_000)
   const modules = workspace.nav.slice(1)
-  /** Receptionists, branch managers and the admin land on the live front-desk
-   *  board — a greeting plus every room as a live tile. Other roles get the
-   *  profile hero and a grid of their workspace's tools. */
+  /** The shared desk account, branch managers and the admin land on the live
+   *  front-desk board — a greeting plus every room as a live tile. Other
+   *  roles get the profile hero and a grid of their workspace's tools — a
+   *  personal receptionist's portal included. */
   const desk =
-    user.role === 'branch_receptionist' || user.role === 'branch_manager' || user.role === 'admin'
+    isDeskAccount(user) || user.role === 'branch_manager' || user.role === 'admin'
   /** Company roles see every branch's rooms — the board gets an all/per-branch
    *  filter; '' means all branches. */
   const companyWide = !isBranchRole(user.role)
@@ -339,7 +340,7 @@ const vacantDest = (me: Employee, basePath: string, free: boolean) =>
  *  company roles have no portal, so the client summary report stands in. */
 const guestDest = (me: Employee, basePath: string, b: Booking) =>
   isBranchRole(me.role)
-    ? `${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`
+    ? `${clientPath(me)}/${encodeURIComponent(clientKey(b))}`
     : `${basePath}/reports/clients`
 
 /** The live countdown under a room's status chip — occupied rooms count down
@@ -520,9 +521,9 @@ function WallClock({ now, progress, tone, className = 'size-36 sm:size-40' }: { 
 /** The branch's day session drawn as a wall clock on the reception
  *  dashboard — the face ticks live, the rim arc counts the day down to the
  *  branch's closing time, and the counter + end-day actions sit beneath it.
- *  Receptionists only: the shared session doubles as their clock-in. */
+ *  The shared desk account only: its session doubles as the desk's clock-in. */
 function DaySessionClock({ t, me, basePath }: { t: WorkspaceTheme; me: Employee; basePath: string }) {
-  const gated = me.role === 'branch_receptionist' && !!me.branch
+  const gated = isDeskAccount(me) && !!me.branch
   const { data: open, reload, resolved } = useApi(async () => (gated ? await bnb.currentTill() : null), [gated])
   const profile = useBranchProfile().data
   const now = useNow(1000)
@@ -1228,13 +1229,19 @@ export default function RolePage() {
   const { '*': sectionSlug = '' } = useParams()
   const nav = useNavigate()
   if (!user) return null
-  const configured = WORKSPACES[user.role]
+  /** A personal receptionist (employee code, `reception_of` unset) gets the
+   *  slim portal nav on the desk's theme; the shared desk account keeps the
+   *  full front-desk workspace. */
+  const configured =
+    user.role === 'branch_receptionist' && !isDeskAccount(user)
+      ? { ...WORKSPACES.branch_receptionist, nav: RECEPTIONIST_PORTAL_NAV }
+      : WORKSPACES[user.role]
   /** A branch may pick a different theme per role (Branch settings → Company theme). */
   const workspace =
     user.branch_detail?.theme && THEMES[user.branch_detail.theme]
       ? { ...configured, theme: THEMES[user.branch_detail.theme] }
       : configured
-  const basePath = rolePath(user.role)
+  const basePath = homePath(user)
   const [section, subSlug = ''] = sectionSlug.split('/')
   const top =
     section === PROFILE_ITEM.slug
@@ -1266,7 +1273,7 @@ export default function RolePage() {
   else if (module?.slug === 'check-in') content = <CheckInPage item={active} t={workspace.theme} />
   /** The chat app — the same WhatsApp-style front desk as the floating
    *  widget, rendered full-page. The dashboard's chat link redirects here. */
-  else if (user.role === 'branch_receptionist' && active.slug === 'chat')
+  else if (isDeskAccount(user) && active.slug === 'chat')
     content = (
       <div className="-mx-4 flex h-[calc(100dvh-17rem)] min-h-[24rem] flex-col overflow-hidden shadow-xl ring-black/10 dark:ring-white/10 sm:mx-0 sm:h-[calc(100dvh-16rem)] sm:rounded-2xl sm:ring-1 md:h-[calc(100dvh-11rem)] md:min-h-[28rem]">
         <ChatApp me={user} t={workspace.theme} full onClose={() => nav(basePath)} />
@@ -1290,7 +1297,9 @@ export default function RolePage() {
       ) : (
         <AllTransactionsPage item={active} t={workspace.theme} me={user} />
       )
-  else if (recep?.slug === 'clients') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/clients`} />
+  /** The personal receptionist's clients module is their whole portal —
+   *  every stay and payment reads, nothing edits or checks in. */
+  else if (recep?.slug === 'clients') content = <ClientsPage item={active} t={workspace.theme} me={user} base={`${basePath}/clients`} readOnly={!isDeskAccount(user)} />
   else if (recep?.slug === 'referrals') content = <ReferralsPage item={active} t={workspace.theme} me={user} />
   /** Guest history is chain-wide — every client in the system, whichever
    *  branch they booked or are staying at. */
@@ -1415,8 +1424,8 @@ export default function RolePage() {
         {content}
       </Suspense>
       {/* The WhatsApp-style front desk floats over the workspace as a chatbot —
-          the launcher sits bottom-right on every receptionist page. */}
-      {user.role === 'branch_receptionist' && (
+          the launcher sits bottom-right on every shared-desk page. */}
+      {isDeskAccount(user) && (
         <Suspense fallback={null}>
           <AssistantWidget me={user} t={workspace.theme} />
         </Suspense>

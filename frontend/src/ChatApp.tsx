@@ -5,6 +5,7 @@ import { FullScreenLoader } from './components/ProtectedRoute'
 import { useAuth, AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
 import type { Employee } from './lib/api'
+import { isDeskAccount } from './lib/roles'
 import { THEMES, WORKSPACES } from './lib/workspaces'
 import { BotPanel } from './pages/reception/AssistantWidget'
 import LoginPage from './pages/LoginPage'
@@ -25,7 +26,9 @@ function Gate() {
     WORKSPACES[user.role]?.theme ||
     WORKSPACES.branch_receptionist.theme
 
-  if (user.role !== 'branch_receptionist') return <WrongRole user={user} onLogout={logout} />
+  /** The chat desk belongs to the shared front-desk account — a personal
+   *  receptionist's portal has no check-in tools, this one included. */
+  if (!isDeskAccount(user)) return <WrongRole user={user} onLogout={logout} />
 
   return (
     <div className="h-dvh w-full">
@@ -46,8 +49,8 @@ function WrongRole({ user, onLogout }: { user: Employee; onLogout: () => Promise
         </span>
         <h1 className="mt-4 text-lg font-semibold text-[#111b21] dark:text-[#e9edef]">Haven Chat is for the front desk</h1>
         <p className="mt-2 text-sm leading-relaxed text-[#54656f] dark:text-[#8696a0]">
-          Only branch receptionists use the chat desk — you're signed in as {user.role_label}. Continue in the main
-          portal instead.
+          The shop's shared reception sign-in opens the chat desk — you're signed in as {user.role_label}. Continue in
+          the main portal instead.
         </p>
         <div className="mt-6 flex flex-col gap-2">
           <a

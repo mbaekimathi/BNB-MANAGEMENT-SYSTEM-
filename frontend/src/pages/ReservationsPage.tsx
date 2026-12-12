@@ -99,7 +99,7 @@ export default function ReservationsPage({ item, t, me }: { item: NavItem; t: Wo
   const upcomingList = upcoming.filter(match)
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
   /** A booking's client-portal URL — the guest cell on every row links there. */
-  const portal = (b: Booking) => `${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`
+  const portal = (b: Booking) => `${clientPath(me)}/${encodeURIComponent(clientKey(b))}`
   /** The roomless reservation whose allocate-a-room popup is open. */
   const [allocating, setAllocating] = useState<Booking | null>(null)
   /** The reservation going through the check-in pay form. */
@@ -397,7 +397,7 @@ export function DayRestPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
   const list = live.filter(match)
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
   /** A booking's client-portal URL — the guest cell on every row links there. */
-  const portal = (b: Booking) => `${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`
+  const portal = (b: Booking) => `${clientPath(me)}/${encodeURIComponent(clientKey(b))}`
 
   async function act(b: Booking, fn: (id: number) => Promise<Booking>, done: string) {
     setBusy(b.id)

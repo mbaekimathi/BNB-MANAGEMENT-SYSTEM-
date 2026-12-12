@@ -176,7 +176,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
                       {list.map((b) => (
                         <TxnRow
                           key={b.id} t={t} b={b}
-                          to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                          to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                           onEdit={() => { setFlash({ text: '', bad: false }); setEditing(b) }}
                         />
                       ))}

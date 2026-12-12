@@ -578,7 +578,7 @@ export function InHousePane({ bookings, me, onBack }: {
               <button
                 key={b.id}
                 type="button"
-                onClick={() => nav(`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`)}
+                onClick={() => nav(`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`)}
                 className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition ${wa.hoverRow}`}
               >
                 <WaAvatar name={b.guest_name} />

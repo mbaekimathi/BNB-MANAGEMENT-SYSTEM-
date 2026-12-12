@@ -8,7 +8,7 @@ import type { Employee } from '../../lib/api'
 import { bnb, type Booking } from '../../lib/bnb'
 import { useApi } from '../../lib/hr'
 import { chime } from '../../lib/notifications'
-import { rolePath } from '../../lib/roles'
+import { homePath } from '../../lib/roles'
 import { useNow, usePoll } from '../../lib/time'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 
@@ -168,7 +168,7 @@ export function DepartureNags({ t, me, feed }: { t: WorkspaceTheme; me: Employee
     if (!showing) rang.current = false
   }, [showing])
 
-  const base = rolePath(me.role)
+  const base = homePath(me)
   const snooze = () => setSnoozed(Date.now() + RENAG_MS)
 
   return (

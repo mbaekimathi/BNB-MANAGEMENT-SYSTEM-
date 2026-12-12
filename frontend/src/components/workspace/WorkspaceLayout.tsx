@@ -14,7 +14,7 @@ import { Dialog, DialogFooter } from '../../pages/accounts/Dialog'
 import { chime, fmtTime, useCheckoutNoticeWatcher, useDeskNotices, type DeskNotice } from '../../lib/notifications'
 import { dayBound, elapsed, fmtT, useNow, usePoll } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
-import { isBranchRole } from '../../lib/roles'
+import { isBranchRole, isDeskAccount } from '../../lib/roles'
 import { InstallAppButton } from '../InstallApp'
 import { Avatar } from './Avatar'
 import { ClearRequestNags } from './ClearRequestNags'
@@ -394,15 +394,15 @@ function UserMenu({ workspace, user, basePath, onLogout }: {
   )
 }
 
-/** Till gate for receptionists — the live shift bar. Holding the session shows
- *  a worked-hours countdown plus clock-out; a session held by a colleague pops
- *  a "not your session" warning (updates still allowed, filed under the
- *  updater's name) that dismisses into a draggable corner widget; a closed
- *  till prompts the clock-in dialog. The branch's open/close times chime the
- *  day's start and end prompts. Rendered above the page content. */
+/** Till gate for the shared desk account — the live shift bar. Holding the
+ *  session shows a worked-hours countdown plus clock-out; a session held by a
+ *  colleague pops a "not your session" warning (updates still allowed, filed
+ *  under the updater's name) that dismisses into a draggable corner widget; a
+ *  closed till prompts the clock-in dialog. The branch's open/close times
+ *  chime the day's start and end prompts. Rendered above the page content. */
 function TillGate({ workspace, user }: { workspace: Workspace; user: Employee; basePath: string }) {
   const t = workspace.theme
-  const gated = user.role === 'branch_receptionist' && !!user.branch
+  const gated = isDeskAccount(user) && !!user.branch
   const { data, reload } = useApi(async () => ({ open: gated ? await bnb.currentTill() : null }), [gated])
   const [dismissed, setDismissed] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -663,12 +663,13 @@ function GateModal({ t, icon, title, sub, children, actions }: {
   )
 }
 
-/** Everyone except receptionists (whose till open is their clock-in) must clock
- *  in before using the system. The shift then stays open until the employee
- *  clocks out themselves — the system never ends a shift on its own. */
+/** Everyone except the shared desk account (whose till open is the desk's
+ *  clock-in) must clock in before using the system — a personal receptionist
+ *  clocks in like any other member. The shift then stays open until the
+ *  employee clocks out themselves — the system never ends a shift on its own. */
 function AttendanceGate({ workspace, user, basePath, onLogout }: { workspace: Workspace; user: Employee; basePath: string; onLogout: () => void }) {
   const t = workspace.theme
-  const mustClock = user.role !== 'branch_receptionist'
+  const mustClock = !isDeskAccount(user)
   const [serverSkew, setServerSkew] = useState(0)
   const { data, error, reload, setData } = useApi(async () => {
     const d = await hr.myAttendance()
@@ -926,10 +927,10 @@ function HeaderClock({ className }: { className: string }) {
   )
 }
 
-/** The receptionist's day chip in the header — the running day session's
+/** The desk's day chip in the header — the running day session's
  *  elapsed time, and the start/end-day entry point. */
 function ShiftClock({ t, user }: { t: Workspace['theme']; user: Employee }) {
-  const gated = user.role === 'branch_receptionist' && !!user.branch
+  const gated = isDeskAccount(user) && !!user.branch
   const { data, reload } = useApi(async () => (gated ? await bnb.currentTill() : null), [gated])
   const now = useNow(1000)
   const [opening, setOpening] = useState(false)
@@ -991,7 +992,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
 
   // One occupied-bookings poll feeds the checkout notices and the departure
   // nags — they used to each fetch the same heavy list every 60s.
-  const isDesk = user.role === 'branch_receptionist'
+  const isDesk = isDeskAccount(user)
   const liveBookings = useApi(
     () => (isDesk ? bnb.bookings({ status: 'occupied' }) : Promise.resolve<Booking[]>([])),
     [isDesk],
@@ -1089,7 +1090,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <ShiftClock t={t} user={user} />
             <HeaderClock className={t.muted} />
             <RefreshButton t={t} />
-            {user.role === 'branch_receptionist' && <NotificationBell workspace={workspace} basePath={basePath} bookings={liveBookings.data} />}
+            {isDesk && <NotificationBell workspace={workspace} basePath={basePath} bookings={liveBookings.data} />}
             {(user.role === 'admin' || user.role === 'branch_manager') && <ClearRequestNags t={t} admin={user.role === 'admin'} />}
             <ThemeToggle className={t.iconButton} />
             <UserMenu workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
@@ -1101,7 +1102,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             <StaffCodeGate t={t} />
-            {user.role === 'branch_receptionist' && <DepartureNags t={t} me={user} feed={liveBookings} />}
+            {isDesk && <DepartureNags t={t} me={user} feed={liveBookings} />}
           </div>
           <AnimatePresence mode="wait">
             <motion.div

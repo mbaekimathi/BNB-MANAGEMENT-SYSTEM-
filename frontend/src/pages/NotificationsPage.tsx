@@ -47,7 +47,7 @@ function NoticeRow({ t, me, notice: n, live, now, wasUnread, i, busy, onCheckOut
   const overdue = !!b && ms <= 0
   const mins = Math.max(0, Math.ceil(ms / 60_000))
   const left = b ? departCountdown(end, now) : null
-  const portal = `${clientPath(me.role)}/${encodeURIComponent(b ? clientKey(b) : n.client)}`
+  const portal = `${clientPath(me)}/${encodeURIComponent(b ? clientKey(b) : n.client)}`
 
   return (
     <motion.li
@@ -286,7 +286,7 @@ export default function NotificationsPage({ item, t, me }: { item: NavItem; t: W
                     <Button t={t} className="h-8 px-2.5" busy={tBusy === x.id} onClick={() => void decideTransfer(x, true)}>
                       <CheckCheck className="size-3.5" /> Accept
                     </Button>
-                    <LinkButton t={t} to={`${clientPath(me.role)}/${encodeURIComponent(x.to_key)}`} className="h-8 px-2.5" title={`Open ${x.to_name}'s portal`}>
+                    <LinkButton t={t} to={`${clientPath(me)}/${encodeURIComponent(x.to_key)}`} className="h-8 px-2.5" title={`Open ${x.to_name}'s portal`}>
                       <ArrowUpRight className="size-3.5" /> Portal
                     </LinkButton>
                   </span>

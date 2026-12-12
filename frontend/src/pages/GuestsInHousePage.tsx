@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
 import { parseApiError, type Employee } from '../lib/api'
 import { bnb, checkoutRelease, clientKey, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type PaymentMethod } from '../lib/bnb'
-import { clientPath, rolePath } from '../lib/roles'
+import { clientPath, homePath } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { CheckinPayDialog } from './CheckinPay'
 import { printGuestList } from './guestListDoc'
@@ -68,7 +68,7 @@ export default function GuestsInHousePage({ item, t, me }: { item: NavItem; t: W
   const overdue = inHouse.filter((b) => new Date(b.end).getTime() < now).length
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
-  const base = rolePath(me.role)
+  const base = homePath(me)
 
   return (
     <div className="space-y-5">
@@ -149,7 +149,7 @@ export default function GuestsInHousePage({ item, t, me }: { item: NavItem; t: W
                         {list.map((b, i) => (
                           <GuestRow
                             key={b.id} t={t} b={b} i={i} now={now}
-                            to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                            to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                           />
                         ))}
                       </AnimatePresence>
@@ -374,7 +374,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
   /** The reservation going through the check-in pay form. */
   const [paying, setPaying] = useState<Booking | null>(null)
   const now = useNow(30_000).getTime()
-  const base = rolePath(me.role)
+  const base = homePath(me)
 
   const txns = useMemo(
     () =>
@@ -481,7 +481,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                     {list.map((b, i) => (
                       <TxnCard
                         key={b.id} t={t} b={b} i={i} now={now} busy={busy === b.id}
-                        to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                        to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                         onCheckin={checkin(b)}
                         onCancel={() => void act(b, bnb.cancelBooking, `${b.guest_name}'s booking was cancelled.`)}
                       />
@@ -506,7 +506,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                         {list.map((b, i) => (
                           <TxnRow
                             key={b.id} t={t} b={b} i={i} now={now} busy={busy === b.id}
-                            to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                            to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                             onCheckin={checkin(b)}
                             onCancel={() => void act(b, bnb.cancelBooking, `${b.guest_name}'s booking was cancelled.`)}
                           />
@@ -707,7 +707,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
   const refundMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const refundPick = validMethod(refundMethods, refundMethod) as PaymentMethod
   const now = useNow(30_000).getTime()
-  const base = rolePath(me.role)
+  const base = homePath(me)
 
   const due = useMemo(
     () =>
@@ -924,7 +924,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
                               key={b.id} t={t} b={b} i={i} now={now}
                               checked={picked.has(b.id)} disabled={busy}
                               onToggle={() => toggle(b.id)}
-                              to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                              to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                             />
                           ))}
                         </AnimatePresence>
@@ -1049,7 +1049,7 @@ export function ProceedPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState({ text: '', bad: false })
   const now = useNow(30_000).getTime()
-  const base = rolePath(me.role)
+  const base = homePath(me)
 
   const due = useMemo(
     () =>
@@ -1226,7 +1226,7 @@ export function ProceedPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
                               key={b.id} t={t} b={b} i={i} now={now}
                               checked={picked.has(b.id)} disabled={busy}
                               onToggle={() => toggle(b.id)}
-                              to={`${clientPath(me.role)}/${encodeURIComponent(clientKey(b))}`}
+                              to={`${clientPath(me)}/${encodeURIComponent(clientKey(b))}`}
                             />
                           ))}
                         </AnimatePresence>

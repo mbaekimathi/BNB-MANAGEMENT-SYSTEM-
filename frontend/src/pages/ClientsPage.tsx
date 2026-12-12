@@ -21,7 +21,7 @@ import {
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
 } from '../lib/bnb'
 import { phoneComplete } from '../lib/countries'
-import { rolePath } from '../lib/roles'
+import { homePath } from '../lib/roles'
 import { formatDate, formatMoney, thisMonth, todayISO, useApi } from '../lib/hr'
 import { depositPayment, printPaymentReceipt, receiptPayment, type ReceiptPayment } from './receiptDoc'
 import { AllocateRoomDialog } from './ReservationsPage'
@@ -122,7 +122,7 @@ const RANGE_MODES: { value: RangeMode; label: string }[] = [
 
 const d0 = (iso: string) => new Date(`${iso}T00:00`).getTime()
 
-export default function ClientsPage({ item, t, me, base, system }: { item: NavItem; t: WorkspaceTheme; me: Employee; base: string; /** List every client in the system (all branches), not just this house. */ system?: boolean }) {
+export default function ClientsPage({ item, t, me, base, system, readOnly }: { item: NavItem; t: WorkspaceTheme; me: Employee; base: string; /** List every client in the system (all branches), not just this house. */ system?: boolean; /** View-only portal — clients open for reading, never checking in or editing. */ readOnly?: boolean }) {
   const rooms = useApi(bnb.rooms)
   const [q, setQ] = useState('')
   const [mode, setMode] = useState<RangeMode>('all')
@@ -235,7 +235,7 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
             </div>
           </Panel>
         ) : (
-          <ClientPortal t={t} c={selected} base={base} charge={charge} th={th} rooms={rooms.data ?? []} me={me} system={system} onChanged={reload} />
+          <ClientPortal t={t} c={selected} base={base} charge={charge} th={th} rooms={rooms.data ?? []} me={me} system={system} readOnly={readOnly} onChanged={reload} />
         )}
       </div>
     )
@@ -451,7 +451,7 @@ export default function ClientsPage({ item, t, me, base, system }: { item: NavIt
 /** A client's portal: full profile, money ledger and every stay at this branch.
  *  The row comes from the rollup; the booking ledger loads only for this client.
  *  This is the only place a guest can be checked out — the boards link here. */
-function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; /** Read the client's chain-wide stay history — other branches' stays render read-only. */ system?: boolean; onChanged?: () => void }) {
+function ClientPortal({ t, c, base, charge, th, rooms, me, system, readOnly, onChanged }: { t: WorkspaceTheme; c: ClientRow; base: string; charge: (b: Booking) => number; th: string; rooms: Room[]; me: Employee; /** Read the client's chain-wide stay history — other branches' stays render read-only. */ system?: boolean; /** The personal receptionist's portal — every stay reads, nothing acts. */ readOnly?: boolean; onChanged?: () => void }) {
   const { data: bookings, loading, setData, reload: reloadBookings } = useApi(
     () => bnb.bookings({ client: c.key, limit: 500, ...(system ? { scope: 'all' as const } : {}) }),
     [c.key, system],
@@ -459,8 +459,9 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
   /** The branch's live bookings — the re-check-in undo locks once the room a
    *  checked-out stay left is spoken for again. */
   const houseStays = useApi(() => bnb.bookings({ active: '1', limit: 500 }))
-  /** A stay belonging to another branch — viewable, not actionable here. */
-  const foreign = (b: Booking) => !!system && b.branch !== me.branch
+  /** A stay this portal can't act on — it belongs to another branch, or the
+   *  whole portal is view-only (the personal receptionist's clients). */
+  const foreign = (b: Booking) => !!readOnly || (!!system && b.branch !== me.branch)
   const pkgs = useApi(bnb.packages)
   /** Advance-credit offers waiting on a decision — incoming asks this client
    *  to take a checkout's held advance; outgoing waits on the receiver and
@@ -761,7 +762,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
 
   return (
     <>
-      {(actionable.length > 0 || c.clear_pending) && (
+      {!readOnly && (actionable.length > 0 || c.clear_pending) && (
         <div className="flex items-center justify-end gap-3">
           <PortalActions
             t={t} bookings={actionable} busy={busy} credit={Number(c.credit)} resetPending={c.clear_pending}
@@ -802,12 +803,14 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               Declining leaves the money and the stay with them.
             </p>
           </div>
-          <div className="flex shrink-0 gap-2">
-            <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={busy !== 0} onClick={() => void decideTransfer(x, false)}>Decline</Button>
-            <Button t={t} className="h-8 px-2.5" busy={busy === x.id} onClick={() => void decideTransfer(x, true)}>
-              <Check className="size-3.5" /> Accept
-            </Button>
-          </div>
+          {!readOnly && (
+            <div className="flex shrink-0 gap-2">
+              <Button t={t} variant="ghost" className="h-8 px-2.5" disabled={busy !== 0} onClick={() => void decideTransfer(x, false)}>Decline</Button>
+              <Button t={t} className="h-8 px-2.5" busy={busy === x.id} onClick={() => void decideTransfer(x, true)}>
+                <Check className="size-3.5" /> Accept
+              </Button>
+            </div>
+          )}
         </div>
       ))}
       {outgoing.map((x) => (
@@ -823,9 +826,11 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
               {x.from_name} stays in {x.room_name ?? 'house'} until {x.to_name} accepts; withdraw to settle the checkout another way.
             </p>
           </div>
-          <Button t={t} variant="ghost" className="h-8 shrink-0 px-2.5" busy={busy === x.id} disabled={busy !== 0} onClick={() => void withdrawTransfer(x)}>
-            <Undo2 className="size-3.5" /> Withdraw
-          </Button>
+          {!readOnly && (
+            <Button t={t} variant="ghost" className="h-8 shrink-0 px-2.5" busy={busy === x.id} disabled={busy !== 0} onClick={() => void withdrawTransfer(x)}>
+              <Undo2 className="size-3.5" /> Withdraw
+            </Button>
+          )}
         </div>
       ))}
 
@@ -921,7 +926,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
                       {current.room != null && me.role === 'branch_receptionist' && (
                         <Button
                           t={t} variant="ghost"
-                          onClick={() => nav(`${rolePath(me.role)}/register-client/check-in`, { state: { room: current.room } })}
+                          onClick={() => nav(`${homePath(me)}/register-client/check-in`, { state: { room: current.room } })}
                         >
                           <UserPlus className="size-3.5" /> Check in another client
                         </Button>
@@ -1125,7 +1130,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, onChanged }: 
             }}
           />
         )}
-        {transferPop && incoming.length > 0 && (
+        {!readOnly && transferPop && incoming.length > 0 && (
           <TransferPopup
             t={t} c={c} rows={incoming} busy={busy}
             onDecide={(x, ok) => void decideTransfer(x, ok)}

@@ -954,6 +954,23 @@ export const WORKSPACES: Record<Role, Workspace> = {
   },
 }
 
+/** The personal receptionist's own portal — they sign in with an employee
+ *  code while the shop's code opens the shared front desk at
+ *  /branch-receptionist. View-only: clients open for reading (profiles, stay
+ *  history, payments), never checking in or editing. The till stays with the
+ *  desk, so they clock in like every other role. */
+export const RECEPTIONIST_PORTAL_NAV: NavItem[] = [
+  { ...overview('Client profiles, stays and balances at your branch.'), label: 'My portal', short: 'Portal' },
+  clockInOut,
+  {
+    slug: 'clients', label: 'Clients', short: 'Clients', icon: Contact,
+    description: 'Client profiles, stay history and payment records at this branch — view only.',
+    children: [
+      { slug: '', label: 'All clients', short: 'Clients', icon: Contact, description: 'Client profiles, stay history and payment records at this branch — view only.' },
+    ],
+  },
+]
+
 /** Every workspace theme by display name — used when a branch overrides the
  *  theme a role signs in with (Branch settings → Company theme). */
 export const THEMES: Record<string, WorkspaceTheme> = Object.fromEntries(

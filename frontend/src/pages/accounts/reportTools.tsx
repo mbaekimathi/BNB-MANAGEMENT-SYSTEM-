@@ -7,7 +7,7 @@ import { Button, Panel } from '../../components/hr/ui'
 import type { Employee } from '../../lib/api'
 import { bnb, earnedAt, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
 import { formatDate, formatMoney, todayISO, useApi, type EmployeeBrief } from '../../lib/hr'
-import { clientPath, isBranchRole, rolePath } from '../../lib/roles'
+import { clientPath, homePath, isBranchRole } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
 import { downloadReportPdf, printReport, type ReportDocMeta } from './reportDoc'
@@ -156,15 +156,15 @@ export const initials = (name: string | null | undefined) =>
  *  portal (receptionist's Clients, manager's Guest history). Company roles
  *  have no portal, so their cells stay plain text. */
 export const clientDest = (me: Employee, key: string | null | undefined) =>
-  key && isBranchRole(me.role) ? `${clientPath(me.role)}/${encodeURIComponent(key)}` : null
+  key && isBranchRole(me.role) ? `${clientPath(me)}/${encodeURIComponent(key)}` : null
 
 /** Where a report's room name links — the receptionist's live availability
  *  board, the manager/admin's room list — scrolled to and ringing the room
  *  via `?highlight`. Other roles get plain text. */
 export const roomDest = (me: Employee, roomId: number | null | undefined) => {
   if (roomId == null) return null
-  if (me.role === 'branch_receptionist') return `${rolePath(me.role)}/room-availability?highlight=${roomId}`
-  if (me.role === 'branch_manager' || me.role === 'admin') return `${rolePath(me.role)}/room-management?highlight=${roomId}`
+  if (me.role === 'branch_receptionist') return `${homePath(me)}/room-availability?highlight=${roomId}`
+  if (me.role === 'branch_manager' || me.role === 'admin') return `${homePath(me)}/room-management?highlight=${roomId}`
   return null
 }
 
@@ -175,8 +175,8 @@ export const referralDest = (me: Employee, id: number | null | undefined) =>
   id == null
     ? null
     : me.role === 'branch_receptionist'
-      ? `${rolePath(me.role)}/referrals?highlight=${id}`
-      : `${rolePath(me.role)}/reports/referrals?highlight=${id}`
+      ? `${homePath(me)}/referrals?highlight=${id}`
+      : `${homePath(me)}/reports/referrals?highlight=${id}`
 
 /** A report cell that opens its subject's own page when `to` resolves — plain
  *  text otherwise, so company roles keep readable cells they can't deep-link. */

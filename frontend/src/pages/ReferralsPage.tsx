@@ -246,7 +246,7 @@ function ReferralRow({ t, me, r, i, busy, highlight, onRedeem, onEdit }: { t: Wo
       </td>
       <td className="px-3 py-3 align-top text-xs">
         <Link
-          to={`${clientPath(me.role)}/${encodeURIComponent(clientKeyOf({ name: r.guest_name, phone: r.guest_phone, email: '', id_number: '' }))}`}
+          to={`${clientPath(me)}/${encodeURIComponent(clientKeyOf({ name: r.guest_name, phone: r.guest_phone, email: '', id_number: '' }))}`}
           title="Open client portal"
           className="block truncate text-sm font-semibold underline-offset-2 hover:underline"
         >

@@ -3,7 +3,7 @@ import { useMemo } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup, StatPair } from '../../components/hr/ui'
 import { bnb, clientKey, methodOn, withdrawalAsCash, type Booking, type PaymentMethod, type Room } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
-import { rolePath } from '../../lib/roles'
+import { homePath } from '../../lib/roles'
 import type { Employee } from '../../lib/api'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
@@ -87,9 +87,9 @@ type Line =
  *  manager opens a new booking; company roles have no desk flow to jump to. */
 const checkinDest = (me: Employee) =>
   me.role === 'branch_receptionist'
-    ? `${rolePath(me.role)}/register-client/check-in`
+    ? `${homePath(me)}/register-client/check-in`
     : me.role === 'branch_manager'
-      ? `${rolePath(me.role)}/branch-transactions/new`
+      ? `${homePath(me)}/branch-transactions/new`
       : null
 
 export default function RoomReport(props: AccountPageProps) {

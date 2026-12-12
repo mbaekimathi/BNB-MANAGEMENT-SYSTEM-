@@ -11,7 +11,7 @@ import { greetingFor, useNow } from '../lib/time'
 import { SubmitButton } from '../components/SubmitButton'
 import { useAuth } from '../context/AuthContext'
 import { parseApiError, type FieldErrors } from '../lib/api'
-import { rolePath } from '../lib/roles'
+import { homePath } from '../lib/roles'
 
 const item = {
   hidden: { opacity: 0, y: 14 },
@@ -54,7 +54,7 @@ export default function LoginPage({ app = 'portal', onSuccess }: { app?: AppKey;
       // Embedded in Haven Chat the signed-in state flips the gate to the desk;
       // the portal navigates to the role's workspace as usual.
       if (onSuccess) onSuccess()
-      else navigate(rolePath(user.role), { replace: true })
+      else navigate(homePath(user), { replace: true })
     } catch (err) {
       const parsed = parseApiError(err)
       setError(parsed.message)
