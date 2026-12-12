@@ -40,8 +40,9 @@ export interface Employee {
   branch_name: string | null
   branch_detail: BranchInfo | null
   /** Shared front-desk account — the branch it serves, else null. Desk writes
-   *  from one must carry a `staff_code` so the record files under the staff
-   *  member whose code approved it instead of the shared sign-in. */
+   *  from one must carry a receptionist's `staff_code` so the record files
+   *  under the receptionist whose code approved it instead of the shared
+   *  sign-in. */
   reception_of: number | null
   last_login: string | null
   created_at: string

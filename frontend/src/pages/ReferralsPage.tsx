@@ -189,13 +189,13 @@ export default function ReferralsPage({ item, t, me }: { item: NavItem; t: Works
               <Input t={t} label="Referrer's name" value={eName} onChange={(e) => setEName(e.target.value.toUpperCase())} placeholder="e.g. JANE MWANGI" autoComplete="off" />
               <PhoneInput t={t} label="Referrer's phone" value={ePhone} onChange={setEPhone} />
               <Input
-                t={t} label="Voucher commission" type="number" min={0} step="0.01"
+                t={t} label="Commission per day" type="number" min={0} step="0.01"
                 value={eComm} onChange={(e) => setEComm(e.target.value)}
-                placeholder={edit.commission}
+                placeholder={edit.commission_per_day}
               />
               <p className={`text-[11px] leading-snug ${t.muted}`}>
-                Blank prices the voucher automatically — the room's commission × billed days.
-                {edit.commission_override == null && <> It currently pays <b>{formatMoney(edit.commission)}</b> that way.</>}
+                Blank prices the voucher automatically — the room's per-day commission × billed days.
+                {edit.commission_override == null && <> It currently pays <b>{formatMoney(edit.commission_per_day)}</b>/day ({formatMoney(edit.commission)} over {edit.days_total}) that way.</>}
               </p>
               <Input
                 t={t} label="Note (optional)"

@@ -283,10 +283,11 @@ export function enabledMethods<M extends { value: string }>(profile: BranchProfi
   return methods.filter((m) => methodOn(profile, m.value))
 }
 
-/** Cash moves no paper trail; card/mobile/bank/withdrawal payments do — their
- *  transaction code is compulsory in the pay popups. 'other' keeps it optional. */
+/** Cash moves no paper trail; mobile/bank/withdrawal payments do — their
+ *  transaction code is compulsory in the pay popups. 'visa' and 'other' keep
+ *  it optional. */
 export const methodNeedsRef = (m: PaymentMethod | ''): boolean =>
-  m === 'mpesa' || m === 'visa' || m === 'bank' || m === 'withdrawal'
+  m === 'mpesa' || m === 'bank' || m === 'withdrawal'
 
 /** Whether the branch folds withdrawal collections into its cash totals — the
  *  "count withdrawals as cash" switch under Branch settings → Payments. A null
@@ -409,9 +410,11 @@ export interface Referral {
   paid: string
   /** The booking's room bill — the stay's rooms, without package sales. */
   billed: string
-  /** The voucher's full value — the agreed amount when one's set, else the
-   *  room's commission × the stay's billed days. */
+  /** The voucher's full value — the per-day commission × the stay's billed days. */
   commission: string
+  /** What one fully paid billed day earns — the agreed per-day rate when one's
+   *  set, else the room's per-day commission. */
+  commission_per_day: string
   /** Commission earned — the voucher's share of every billed day the client
    *  has paid in full, advance-paid days included. */
   matured: string
@@ -421,7 +424,7 @@ export interface Referral {
   days_total: number
   /** Billed days whose rate the client has covered in full — the days earning. */
   days_matured: string
-  /** The agreed voucher amount — null prices it automatically off the room. */
+  /** The agreed per-day commission — null prices it automatically off the room. */
   commission_override: string | null
   redeemed_at: string | null
   redeemed_by: number | null
@@ -996,7 +999,7 @@ export interface BookingEdit {
   /** The referrer's name — paired with `referrer_phone`. */
   referrer_name?: string
   referrer_phone?: string
-  /** The agreed gift-voucher amount — null prices it off the room's commission. */
+  /** The agreed per-day commission — null prices it off the room's commission. */
   referrer_commission?: number | null
   /** A desk note on the referral. */
   referrer_note?: string
@@ -1051,7 +1054,7 @@ export interface BookingRegister {
   /** Referral capture — the referrer's name and phone, sent as a pair for new clients. */
   referrer_name?: string
   referrer_phone?: string
-  /** The agreed gift-voucher amount — null/omitted prices it off the room's commission. */
+  /** The agreed per-day commission — null/omitted prices it off the room's commission. */
   referrer_commission?: number | null
   /** The commission payout at registration — 'paid' settles whatever the client's
    *  payment matured, 'partial' a named amount; 'not_paid' leaves it to pay out

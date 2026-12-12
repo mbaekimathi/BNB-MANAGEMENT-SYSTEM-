@@ -32,7 +32,9 @@ def _desk_actor(request, branch, *, required=True, everyone=False):
     """The staff member the request's `staff_code` approves this write as —
     the record files under their name, inside the till session open when it
     lands, so a shared front-desk account never masks who actually did the
-    work. Falls back to the caller when no code was needed. `required=False`
+    work. On the front desk itself only a receptionist's code approves — the
+    shared account can't file work under another role. Falls back to the
+    caller when no code was needed. `required=False`
     is for writes that belong to the day itself (the till's opening): the
     desk isn't asked for a code, though one sent still names the member.
     `everyone` demands the code from every account — rewrites of the money

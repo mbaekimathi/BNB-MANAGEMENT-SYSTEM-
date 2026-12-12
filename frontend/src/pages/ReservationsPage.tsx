@@ -1402,14 +1402,15 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   // share of the voucher, so money paid ahead matures the days it covers at
   // once and a part-paid day earns nothing yet. A reservation earns nothing
   // yet either way — its voucher settles as the client pays after check-in.
-  const refAuto = chosen?.commission ? Number(chosen.commission) * (dayRest ? 1 : days) : 0
-  const refSet = form.ref_commission.trim() !== ''
-  // Bookings.com referrals carry no fee — the voucher is worth nothing.
-  const refFull = refOta ? 0 : refSet ? (Number(form.ref_commission) || 0) : refAuto
   const refTotal = dayRest ? 1 : days
+  const refAuto = chosen?.commission ? Number(chosen.commission) * refTotal : 0
+  const refSet = form.ref_commission.trim() !== ''
+  // The entered amount is the per-day commission — the voucher's full value
+  // is that rate × the billed days; Bookings.com referrals carry no fee.
+  const refPerDay = refOta ? 0 : refSet ? (Number(form.ref_commission) || 0) : Number(chosen?.commission ?? 0)
+  const refFull = refPerDay * refTotal
   const refDays = Math.min(refTotal, roomBill > 0 ? Math.floor((paidNow * refTotal) / roomBill) : 0)
-  const refMatured = refFull <= 0 || mode === 'reserve' || !refDays ? 0
-    : Math.floor((refFull * refDays * 100) / refTotal) / 100
+  const refMatured = refPerDay <= 0 || mode === 'reserve' || !refDays ? 0 : refPerDay * refDays
   // The commission payout — 'paid' hands over whatever the payment matured;
   // covering a day in full earns its share, so any matured amount settles
   // on the spot and the rest pays out as the client covers each day.
@@ -1974,14 +1975,14 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
             </div>
             <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
               <Input
-                t={t} label="Voucher commission (optional)" type="number" min={0} step="0.01"
+                t={t} label="Commission per day (optional)" type="number" min={0} step="0.01"
                 value={form.ref_commission}
                 onChange={(e) => { put('ref_commission', e.target.value); clearErr('referrer_commission') }}
-                error={errors.referrer_commission} placeholder={refAuto.toFixed(2)}
+                error={errors.referrer_commission} placeholder={(chosen?.commission ? Number(chosen.commission) : 0).toFixed(2)}
               />
               <p className={`self-end pb-2 text-[11px] leading-snug ${t.muted}`}>
                 {refSet ? (
-                  <>The voucher pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(Number(form.ref_commission) || 0)}</b>.</>
+                  <>The voucher pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(Number(form.ref_commission) || 0)}</b> a day{dayRest ? '' : ` — ${formatMoney(refFull)} over ${days} ${days === 1 ? 'night' : 'nights'}`}.</>
                 ) : chosen?.commission ? (
                   <>Blank pays <b className="text-slate-700 dark:text-slate-200">{formatMoney(refAuto)}</b> — {chosen.name}'s {formatMoney(chosen.commission)} commission{dayRest ? '' : ` × ${days} ${days === 1 ? 'night' : 'nights'}`}.</>
                 ) : (

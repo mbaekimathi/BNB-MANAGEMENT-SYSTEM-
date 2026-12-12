@@ -605,9 +605,9 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
               />
               <PhoneInput t={t} label="Referrer's phone" value={refPhone} onChange={setRefPhone} disabled={refLocked} />
               <Input
-                t={t} label="Voucher amount" type="number" min={0} step="0.01"
+                t={t} label="Commission per day" type="number" min={0} step="0.01"
                 value={refCommission} onChange={(e) => setRefCommission(e.target.value)}
-                placeholder={referral ? `Auto · ${formatMoney(referral.commission)}` : 'Blank prices it off the room'} disabled={refLocked}
+                placeholder={referral ? `Auto · ${formatMoney(referral.commission_per_day)}` : 'Blank prices it off the room'} disabled={refLocked}
               />
               <Input
                 t={t} label="Referral note" value={refNote} onChange={(e) => setRefNote(e.target.value)}
@@ -618,7 +618,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
               {refLocked
                 ? 'The voucher was already redeemed — the referrer’s details are locked.'
                 : referral
-                  ? 'A blank voucher amount prices the commission off the room automatically.'
+                  ? 'A blank commission pays the room\'s per-day rate for every billed day covered in full.'
                   : 'Fill a name or phone to attach a referral — it saves with the booking.'}
             </p>
           </section>

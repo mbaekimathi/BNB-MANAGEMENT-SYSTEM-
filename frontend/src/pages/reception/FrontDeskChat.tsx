@@ -66,7 +66,7 @@ interface Draft {
   payRef: string
   deposit: string
   ref_name: string; ref_phone: string
-  /** Agreed voucher amount — '' prices it off the room's commission. */
+  /** Agreed per-day commission — '' prices it off the room's commission. */
   ref_commission: string
 }
 
@@ -99,7 +99,7 @@ interface Msg {
 }
 
 const MODE_LABEL: Record<RegisterMode, string> = { stay: 'Check in', reserve: 'Reservation', dayrest: 'Day rest' }
-const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'visa' || m === 'bank'
+const needsRef = (m: PaymentMethod | '') => m === 'mpesa' || m === 'bank'
 
 const fmtDT = (d: Date | string) => new Date(d).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
@@ -371,8 +371,8 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
         const auto = refAutoFor(d)
         bot([{
           text: auto > 0
-            ? `The gift voucher pays ${formatMoney(auto)} automatically — ${d.room!.name}'s ${formatMoney(d.room!.commission!)} commission${d.mode === 'dayrest' ? '' : ` × ${d.units} night${d.units === 1 ? '' : 's'}`}. Settle a different amount?`
-            : 'What should the gift voucher pay? Nothing is priced automatically — the room has no commission set.',
+            ? `The gift voucher pays ${formatMoney(auto)} automatically — ${d.room!.name}'s ${formatMoney(d.room!.commission!)} a day${d.mode === 'dayrest' ? '' : ` × ${d.units} night${d.units === 1 ? '' : 's'}`}. Settle a different per-day amount?`
+            : 'What should the gift voucher pay a day? Nothing is priced automatically — the room has no commission set.',
           chips: [
             { act: 'refcomm:auto', label: `Auto · ${formatMoney(auto)}` },
             { act: 'refcomm:x', label: 'Set an amount…' },
@@ -381,7 +381,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
         break
       }
       case 'refcomm_x':
-        bot([{ text: 'Type the voucher amount.' }])
+        bot([{ text: 'Type the commission per day.' }])
         break
       case 'review':
         bot([
@@ -830,7 +830,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
           setDraft(nd)
           return go('review', nd)
         }
-        if (!/\d/.test(v) || !(num >= 0)) return bot([{ text: 'Type the voucher amount — or "auto" for the room’s standard commission.' }])
+        if (!/\d/.test(v) || !(num >= 0)) return bot([{ text: 'Type the commission per day — or "auto" for the room’s standard commission.' }])
         const nd = { ...d, ref_commission: String(num) }
         setDraft(nd)
         return go('review', nd)
@@ -1097,7 +1097,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
         ? ['Prepayment', Number(d.deposit) > 0 ? `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.deposit))}${d.payRef ? ` · ${d.payRef}` : ''}` : 'None']
         : ['Payment', d.payMethod === 'later' ? 'Pay later' : `${PAYMENT_METHODS.find((m) => m.value === d.payMethod)?.label ?? d.payMethod} · ${formatMoney(Number(d.payAmount || bill))}${d.payRef ? ` · ${d.payRef}` : ''}`],
       d.ref_name ? ['Referred by', `${d.ref_name}${d.ref_phone ? ` ${d.ref_phone}` : ''}`] : null,
-      d.ref_name ? ['Gift voucher', `${formatMoney(d.ref_commission === '' ? refAutoFor(d) : Number(d.ref_commission))}${d.ref_commission === '' ? ' · auto' : ''}`] : null,
+      d.ref_name ? ['Gift voucher', `${formatMoney(d.ref_commission === '' ? refAutoFor(d) : Number(d.ref_commission) * (d.mode === 'dayrest' ? 1 : d.units))}${d.ref_commission === '' ? ' · auto' : ''}`] : null,
     ].filter(Boolean) as [string, ReactNode][]
     return (
       <div className={`mt-1 min-w-[min(15.625rem,100%)] rounded-lg border px-3 py-2 ${wa.divider}`}>

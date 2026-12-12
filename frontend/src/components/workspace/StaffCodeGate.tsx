@@ -8,9 +8,10 @@ import { Button, PinField } from '../hr/ui'
 
 /** The shared front-desk approval prompt. Desk writes from a `reception_of`
  *  account bounce on `staff_code`; the API layer calls the registered asker,
- *  this dialog collects a member's 6-digit code and the write retries with it —
- *  the record then files under the approver instead of the shared sign-in.
- *  Personal accounts never see it: their writes pass without a code. */
+ *  this dialog collects a receptionist's 6-digit code and the write retries
+ *  with it — the record then files under the approver instead of the shared
+ *  sign-in. Personal accounts never see it: their writes pass without a
+ *  code. */
 export function StaffCodeGate({ t }: { t: WorkspaceTheme }) {
   const [req, setReq] = useState<{ message: string; resolve: (code: string | null) => void } | null>(null)
 
@@ -81,7 +82,7 @@ function StaffCodePrompt({ t, message, onApprove, onCancel }: {
             </span>
             <div className="min-w-0">
               <h3 className={`truncate text-base ${t.heading}`}>Approve this action</h3>
-              <p className={`text-xs ${t.muted}`}>Shared front desk — a staff member approves it under their name.</p>
+              <p className={`text-xs ${t.muted}`}>Shared front desk — a receptionist approves it under their name.</p>
             </div>
           </div>
           <button type="button" onClick={onCancel} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>

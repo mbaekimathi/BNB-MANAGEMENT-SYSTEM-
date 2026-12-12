@@ -12,10 +12,11 @@ from .test_change_room import make, make_branch, make_room
 
 
 class StaffCodeTests(APITestCase):
-    """The shared front-desk account (reception_of set) must key a member's
-    6-digit `staff_code` on desk writes — the record files under that member
-    inside the open till's window. A personal account may send one to file
-    the record under another member of staff; without one it stands alone."""
+    """The shared front-desk account (reception_of set) must key a
+    receptionist's 6-digit `staff_code` on desk writes — the record files
+    under that receptionist inside the open till's window. A personal
+    account may send one to file the record under another member of staff;
+    without one it stands alone."""
 
     def setUp(self):
         self.branch = make_branch("North House", "333333")
@@ -74,6 +75,21 @@ class StaffCodeTests(APITestCase):
         r = self.book(staff_code=self.abroad.code)
         self.assertEqual(r.status_code, 400)
         self.assertIn("staff_code", r.json())
+
+    def test_desk_write_needs_a_receptionists_code(self):
+        """Only a receptionist approves at the front desk — a manager's or
+        another role's code can't file the desk's work."""
+        manager = make("900901", role=User.Role.BRANCH_MANAGER, branch=self.branch, first="Mia")
+        housekeeper = make("500501", role=User.Role.BRANCH_HOUSEKEEPING, branch=self.branch, first="Hil")
+        self.open_till(self.desk)
+        self.client.force_authenticate(self.desk)
+        for code in (manager.code, housekeeper.code):
+            r = self.book(staff_code=code)
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("staff_code", r.json())
+        self.assertFalse(Booking.objects.exists())
+        r = self.book(staff_code=self.recep.code)
+        self.assertEqual(r.status_code, 201, r.content)
 
     def test_personal_without_code_stands_alone(self):
         """A personal account's write still works with no code — itself is the actor."""

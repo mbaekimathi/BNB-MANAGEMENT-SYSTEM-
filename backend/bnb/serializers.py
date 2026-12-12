@@ -168,17 +168,22 @@ def _approve_desk_activity(user, code, branch, *, roles=None, field="staff_code"
     """Gate a desk write on a staff code — the branch's shared front-desk
     account must key one in so the record files under a named staff member;
     a personal account may send one to file the record under another member
-    of staff. `roles` narrows who's allowed to approve. `required=False` is
-    for writes that are the day's own rather than a member's (the till's
-    opening): no code is demanded, one sent anyway still names the member.
-    `everyone` lifts the shared-desk limit — audits of the money ledger ask
-    every account for the code so the record always names a person.
-    Returns the approver, or None when the caller stands alone."""
+    of staff. `roles` narrows who's allowed to approve — and the front desk
+    is the receptionists' own counter, so its shared account only takes a
+    receptionist's code unless a call asks for a narrower set.
+    `required=False` is for writes that are the day's own rather than a
+    member's (the till's opening): no code is demanded, one sent anyway
+    still names the member. `everyone` lifts the shared-desk limit — audits
+    of the money ledger ask every account for the code so the record always
+    names a person. Returns the approver, or None when the caller stands
+    alone."""
     code = (code or "").strip()
     if not code:
         if required and (everyone or getattr(user, "reception_of_id", None)):
             raise serializers.ValidationError({field: "Enter your 6-digit staff code to complete this."})
         return None
+    if roles is None and getattr(user, "reception_of_id", None):
+        roles = {User.Role.BRANCH_RECEPTIONIST}
     return _staff_approver(code, branch, roles=roles, field=field)
 
 
@@ -274,6 +279,7 @@ def _referral_dict(r):
         "maturity": str(r.maturity), "maturity_label": Referral.Maturity(r.maturity).label,
         "paid": str(r.paid_amount), "billed": str(r.room_bill),
         "commission": str(r.full_commission), "matured": str(r.matured_commission),
+        "commission_per_day": str(r.daily_commission),
         "paid_out": str(r.paid_out),
         "days_total": b.billed_nights, "days_matured": str(r.days_matured),
         "commission_override": _dec(r.commission),
@@ -1200,8 +1206,9 @@ class ReferralSerializer(serializers.ModelSerializer):
     paid_out = serializers.SerializerMethodField()
     days_total = serializers.SerializerMethodField()
     days_matured = serializers.SerializerMethodField()
-    # The agreed voucher amount — writes the model's `commission`; null leaves it
-    # on the automatic room-commission × billed-days pricing.
+    commission_per_day = serializers.SerializerMethodField()
+    # The agreed per-day commission — writes the model's `commission`; null
+    # leaves it on the room's own per-day commission.
     commission_override = serializers.DecimalField(
         source="commission", max_digits=10, decimal_places=2, required=False, allow_null=True
     )
@@ -1216,6 +1223,7 @@ class ReferralSerializer(serializers.ModelSerializer):
             "payout_method", "auto_payout",
             "maturity", "maturity_label", "paid", "billed", "commission",
             "matured", "paid_out", "days_total", "days_matured", "commission_override",
+            "commission_per_day",
             "redeemed_at", "redeemed_by", "redeemed_by_name", "created_at",
         ]
         read_only_fields = [
@@ -1223,6 +1231,7 @@ class ReferralSerializer(serializers.ModelSerializer):
             "booking_status", "booking_status_label", "voucher_code",
             "maturity", "maturity_label", "paid", "billed", "commission",
             "matured", "paid_out", "days_total", "days_matured",
+            "commission_per_day",
             "redeemed_at", "redeemed_by", "redeemed_by_name", "created_at",
         ]
 
@@ -1262,11 +1271,15 @@ class ReferralSerializer(serializers.ModelSerializer):
         return str(obj.room_bill)
 
     def get_commission(self, obj):
-        """The voucher's full value once it matures — an agreed amount when one's
-        been settled at the desk, else the room's commission for every billed day
-        of the stay, not just the first. The automatic pricing follows the
-        booking's dates, so extensions and shortenings reprice it like the bill."""
+        """The voucher's full value once it matures — the per-day commission
+        (the agreed rate when one's been settled at the desk, else the room's
+        own) for every billed day of the stay. The pricing follows the
+        booking's dates, so extensions and shortenings reprice it like the
+        bill."""
         return str(obj.full_commission)
+
+    def get_commission_per_day(self, obj):
+        return str(obj.daily_commission)
 
     def get_matured(self, obj):
         return str(obj.matured_commission)
@@ -1386,7 +1399,7 @@ class BookingSerializer(serializers.ModelSerializer):
     # Write-only referral capture — the person who sent this client, for new guests.
     referrer_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     referrer_phone = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    # An agreed voucher amount; null/omitted keeps the room's commission × billed days.
+    # An agreed per-day commission; null/omitted keeps the room's per-day rate.
     referrer_commission = serializers.DecimalField(
         write_only=True, required=False, allow_null=True, max_digits=10, decimal_places=2
     )

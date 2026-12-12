@@ -991,10 +991,10 @@ class Referral(models.Model):
     )
     referrer_name = models.CharField("who referred this client", max_length=120, blank=True)
     referrer_phone = models.CharField(max_length=20, blank=True)
-    # An agreed voucher amount settled at the desk — blank pays the room's
-    # commission for every billed night of the stay.
+    # An agreed per-day commission settled at the desk — blank pays the room's
+    # own per-day commission instead.
     commission = models.DecimalField(
-        "agreed voucher amount", max_digits=10, decimal_places=2, null=True, blank=True,
+        "agreed commission per day", max_digits=10, decimal_places=2, null=True, blank=True,
     )
     # The channel the referrer's commission pays out through — picked at
     # check-in, cash by default. Every money channel but the pay-later marker.
@@ -1045,15 +1045,21 @@ class Referral(models.Model):
         return money + min(booking.tax_vat, max(bill - money, Decimal(0)))
 
     @property
-    def full_commission(self):
-        """The voucher's full value once the stay is paid in full — the agreed
-        amount when one's set, else the room's commission for every billed day."""
+    def daily_commission(self):
+        """What one billed day paid in full earns the referrer — the agreed
+        per-day amount when one's set, else the room's per-day commission."""
         if self.commission is not None:
             return self.commission
         room = self.booking.room
         if not room or not room.commission:
             return Decimal(0)
-        return room.commission * self.booking.billed_nights
+        return room.commission
+
+    @property
+    def full_commission(self):
+        """The voucher's full value once the stay is paid in full — the
+        per-day commission for every billed day."""
+        return self.daily_commission * self.booking.billed_nights
 
     @property
     def days_matured(self):
@@ -1075,17 +1081,15 @@ class Referral(models.Model):
 
     @property
     def matured_commission(self):
-        """Commission earned so far — the voucher's share of every billed
-        day paid in full: the agreed amount spread across the stay, or the
-        room's per-day commission, for each covered day. The count never
-        exceeds the stay's billed days, so the voucher matures in full once
-        the room bill is covered — and no further."""
+        """Commission earned so far — the per-day commission for every billed
+        day paid in full: the agreed daily rate, or the room's own, for each
+        covered day. The count never exceeds the stay's billed days, so the
+        voucher matures in full once the room bill is covered — and no
+        further."""
         days = self.days_matured
         if not days:
             return Decimal(0)
-        return (self.full_commission * days / self.booking.billed_nights).quantize(
-            Decimal("0.01"), rounding=ROUND_DOWN,
-        )
+        return self.daily_commission * days
 
     @property
     def paid_out(self):
