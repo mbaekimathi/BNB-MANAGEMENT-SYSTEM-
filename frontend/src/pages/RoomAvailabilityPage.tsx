@@ -218,7 +218,10 @@ function RoomCard({ t, room, occ, next, state, i, highlight, showBranch, hidePri
         </div>
         <p className={`truncate text-xs ${t.muted}`}>
           {showBranch && <><Building2 className="mr-1 inline size-3" />{room.branch_name ?? `Branch ${room.branch}`} · </>}
-          {room.type_label} · {room.capacity} {room.capacity === 1 ? 'guest' : 'guests'}{hidePrice || !room.listed_only ? '' : ` · ${formatMoney(room.price)}/night`}
+          {room.type_label} · {room.capacity} {room.capacity === 1 ? 'guest' : 'guests'}
+          {hidePrice ? '' : room.listed_only
+            ? ` · ${formatMoney(room.price)}/night`
+            : occ ? ` · ${formatMoney(Number(occ.nightly))}${occ.kind === 'day_rest' ? ' day rest' : '/night'}${occ.rate != null ? ' agreed' : ''}` : ''}
         </p>
         {occ ? (
           <>

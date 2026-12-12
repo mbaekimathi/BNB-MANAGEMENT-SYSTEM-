@@ -3,9 +3,9 @@ import { AlarmClock, ArrowUpRight, Ban, BedDouble, Building2, CalendarCheck, Cal
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, LinkButton, Loading, PageHeader, Panel, Pill, Select, Stat, type Tone } from '../components/hr/ui'
-import { parseApiError, type Employee } from '../lib/api'
+import { askStaffCode, parseApiError, type Employee } from '../lib/api'
 import { bnb, checkoutRelease, clientKey, enabledMethods, PAYMENT_METHODS, stayLength, useBranchProfile, validMethod, type Booking, type PaymentMethod } from '../lib/bnb'
-import { clientPath, homePath } from '../lib/roles'
+import { clientPath, homePath, isDeskAccount } from '../lib/roles'
 import { AllocateRoomDialog } from './ReservationsPage'
 import { CheckinPayDialog } from './CheckinPay'
 import { printGuestList } from './guestListDoc'
@@ -751,6 +751,13 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
     if (!chosen.length || busy) return
     setBusy(true)
     setFlash({ text: '', bad: false })
+    /** A shared desk approves the whole batch with one code — it rides on
+     *  every call so the gate doesn't re-ask per guest. */
+    const staffCode = isDeskAccount(me) ? await askStaffCode() : null
+    if (isDeskAccount(me) && !staffCode) {
+      setBusy(false)
+      return
+    }
     const done: Booking[] = []
     const failed: string[] = []
     const refunding = settle === 'refund' && heldTotal > 0
@@ -759,6 +766,7 @@ export function CheckOutsPage({ item, t, me }: { item: NavItem; t: WorkspaceThem
         done.push(await bnb.checkoutBooking(b.id, {
           settle,
           ...(settle === 'refund' ? { method: refundPick } : {}),
+          ...(staffCode ? { staff_code: staffCode } : {}),
         }))
       } catch (err) {
         failed.push(`${b.guest_name}: ${parseApiError(err).message}`)
@@ -1095,12 +1103,22 @@ export function ProceedPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme;
     if (!chosen.length || busy) return
     setBusy(true)
     setFlash({ text: '', bad: false })
+    /** A shared desk approves the whole batch with one code — it rides on
+     *  every call so the gate doesn't re-ask per guest. */
+    const staffCode = isDeskAccount(me) ? await askStaffCode() : null
+    if (isDeskAccount(me) && !staffCode) {
+      setBusy(false)
+      return
+    }
     const done: Booking[] = []
     const credited: string[] = []
     const failed: string[] = []
     for (const b of chosen) {
       try {
-        const next = await bnb.proceedBooking(b.id, b.proceed_nights > 0 ? undefined : { credit: true })
+        const next = await bnb.proceedBooking(b.id, {
+          ...(b.proceed_nights === 0 ? { credit: true } : {}),
+          ...(staffCode ? { staff_code: staffCode } : {}),
+        })
         done.push(next)
         if (b.proceed_nights === 0) credited.push(b.guest_name)
       } catch (err) {

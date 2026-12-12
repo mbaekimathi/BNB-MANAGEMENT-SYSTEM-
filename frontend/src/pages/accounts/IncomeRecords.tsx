@@ -104,7 +104,7 @@ export default function IncomeRecords({ t, me }: AccountPageProps) {
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.2 }}
           >
-            {tab === 'revenue' && <RoomRevenue t={t} me={me} rooms={rooms.data ?? []} accounts={accounts.data ?? []} />}
+            {tab === 'revenue' && <RoomRevenue t={t} me={me} rooms={rooms.data ?? []} accounts={accounts.data ?? []} bookings={live} />}
             {tab === 'deposits' && <Deposits t={t} me={me} bookings={live} />}
             {tab === 'advance' && <AdvancePayments t={t} me={me} bookings={bookings.data ?? []} />}
             {tab === 'extra' && (
@@ -139,7 +139,7 @@ const th = (t: WorkspaceTheme) => `px-3 py-2.5 text-left text-[11px] font-medium
 
 /* ---------------- Room revenue — per-room expandable ledger ---------------- */
 
-function RoomRevenue({ t, me, rooms, accounts }: { t: WorkspaceTheme; me: Employee; rooms: Room[]; accounts: RoomAccountRow[] }) {
+function RoomRevenue({ t, me, rooms, accounts, bookings }: { t: WorkspaceTheme; me: Employee; rooms: Room[]; accounts: RoomAccountRow[]; bookings: Booking[] }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<Set<number>>(new Set())
   /** Per-room booking lists, fetched lazily the first time a room is expanded. */
@@ -153,6 +153,21 @@ function RoomRevenue({ t, me, rooms, accounts }: { t: WorkspaceTheme; me: Employ
       .sort((a, b) => a.room.name.localeCompare(b.room.name, undefined, { numeric: true }))
   }, [rooms, accounts])
   const list = rows.filter(({ room }) => !q || `${room.name} ${room.type_label}`.toLowerCase().includes(q.toLowerCase()))
+
+  /** The effective nightly rates each room's stays billed at — agreed desk
+   *  rates when 'listed prices only' is off, the card price otherwise. */
+  const roomRates = useMemo(() => {
+    const m = new Map<number, number[]>()
+    for (const b of bookings) {
+      const n = Number(b.nightly)
+      if (b.room == null || !(n > 0)) continue
+      const arr = m.get(b.room) ?? []
+      if (!arr.includes(n)) arr.push(n)
+      m.set(b.room, arr)
+    }
+    for (const arr of m.values()) arr.sort((x, y) => x - y)
+    return m
+  }, [bookings])
 
   const toggle = (id: number) => {
     setOpen((s) => {
@@ -204,7 +219,7 @@ function RoomRevenue({ t, me, rooms, accounts }: { t: WorkspaceTheme; me: Employ
             </thead>
             <tbody>
               {list.map((r) => (
-                <RoomAccount key={r.room.id} t={t} me={me} r={r} open={open.has(r.room.id)} bookings={details[r.room.id]} onToggle={() => toggle(r.room.id)} />
+                <RoomAccount key={r.room.id} t={t} me={me} r={r} open={open.has(r.room.id)} bookings={details[r.room.id]} rates={roomRates.get(r.room.id) ?? []} onToggle={() => toggle(r.room.id)} />
               ))}
             </tbody>
           </table>
@@ -218,11 +233,13 @@ type RoomRow = { room: Room; acc?: RoomAccountRow }
 
 const ROOM_COLS = 7
 
-function RoomAccount({ t, me, r, open, bookings, onToggle }: { t: WorkspaceTheme; me: Employee; r: RoomRow; open: boolean; bookings?: Booking[]; onToggle: () => void }) {
+function RoomAccount({ t, me, r, open, bookings, rates, onToggle }: { t: WorkspaceTheme; me: Employee; r: RoomRow; open: boolean; bookings?: Booking[]; rates: number[]; onToggle: () => void }) {
   const { room, acc } = r
   const nights = acc?.nights ?? 0
   const billed = Number(acc?.billed ?? 0)
   const deposits = Number(acc?.deposits ?? 0)
+  /** Billed rates that differ from the card — the desk's agreed rates. */
+  const offCard = rates.filter((n) => n !== Number(room.price))
   return (
     <>
       <tr
@@ -243,7 +260,16 @@ function RoomAccount({ t, me, r, open, bookings, onToggle }: { t: WorkspaceTheme
           </span>
         </td>
         <td className={`px-3 py-2.5 ${t.muted}`}>{room.type_label}</td>
-        <td className="px-3 py-2.5 text-right">{room.listed_only ? formatMoney(room.price) : '—'}</td>
+        <td className="px-3 py-2.5 text-right">
+          {room.listed_only ? (
+            <>
+              {formatMoney(room.price)}
+              {offCard.length ? <span className={`block text-[10px] ${t.muted}`}>billed {offCard.map(formatMoney).join(' · ')}</span> : null}
+            </>
+          ) : rates.length ? (
+            rates.map(formatMoney).join(' · ')
+          ) : '—'}
+        </td>
         <td className="px-3 py-2.5 text-right">{acc?.bookings ? `${nights} ${nights === 1 ? 'night' : 'nights'}` : '—'}</td>
         <td className="px-3 py-2.5 text-right">{deposits ? formatMoney(deposits) : '—'}</td>
         <td className="px-3 py-2.5 text-right font-medium">{formatMoney(billed)}</td>

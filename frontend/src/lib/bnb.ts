@@ -553,6 +553,16 @@ export function earnedAt(
 }
 
 
+/** Nights still to sleep — the calendar days from today through the checkout
+ *  date, the in-progress night counting too (the guest sleeps it in the room
+ *  a change lands on). A stay not yet started has its whole span left. The
+ *  server prices a room change on the same count. */
+export function unusedNights(b: Pick<Booking, 'kind' | 'nights' | 'start' | 'end'>, now: number) {
+  if (b.kind === 'day_rest' || now <= +new Date(b.start)) return b.nights
+  const midnight = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime() }
+  return Math.min(b.nights, Math.max(0, Math.round((midnight(+new Date(b.end)) - midnight(now)) / DAY_MS)))
+}
+
 /** The advance a checkout releases — settled money past the bill as it
  *  stands once the stay closes now: the booked bill, repriced to the nights
  *  slept on an early departure, net of money vouchers already carried off.

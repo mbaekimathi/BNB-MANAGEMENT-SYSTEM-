@@ -384,6 +384,7 @@ class ReferralPayoutTests(APITestCase):
 
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
             "payment": pay.pk, "amount": "5000", "reason": "Money was short-counted",
+            "staff_code": "600600",
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         # 5000 covers one billed day in full — the other two days' 1000 claws back.
@@ -392,6 +393,7 @@ class ReferralPayoutTests(APITestCase):
 
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
             "payment": pay.pk, "amount": "15000", "reason": "Recounted again",
+            "staff_code": "600600",
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json()["applied"]["commission_paid"], "1000.00")

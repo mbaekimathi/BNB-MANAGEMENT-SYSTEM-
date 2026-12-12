@@ -116,8 +116,9 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
 
-  // A payment missed at check-in is backdated — the till open now takes the
-  // record by default; the session running at the paid time stays pickable.
+  // A payment missed at check-in is backdated — the session running at the
+  // paid time takes the record by default; the till open now stays pickable
+  // for money that genuinely sat in today's drawer.
   const payTillPicks = useTillPicks(payOpen && payMethod !== 'later' ? payAt : null)
   const payTillNeeded = payOpen && payMethod !== 'later' && backdated(payTillPicks.open, payAt)
   const payTillSug = useRef<string | undefined>(undefined)

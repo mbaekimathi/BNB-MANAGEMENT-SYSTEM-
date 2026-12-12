@@ -1288,8 +1288,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
     const ats = [...Object.values(payEdits).map((e) => e?.paid_at), pre.paid_at].filter(Boolean) as string[]
     return ats.length ? ats.reduce((a, b) => (a < b ? a : b)) : null
   }, [payEdits, pre.paid_at])
-  // Money paid earlier files into the till open now by default — a past
-  // session stays pickable per row for money the desk deliberately re-files.
+  // Money paid earlier files into the session that held it — a past session
+  // is the default per row, with the current till still pickable for money
+  // the desk deliberately files today.
   const tillPicks = useTillPicks(earliestPaid)
   const tillFor = (paid_at: string, stored?: string) => stored ?? suggestTill(tillPicks.open, tillPicks.sessions, paid_at)
   /** A payment row's live value — every money channel picked gets a leg, in

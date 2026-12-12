@@ -1,6 +1,6 @@
 import re
 import uuid
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal, ROUND_DOWN
 from io import BytesIO
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.files.base import ContentFile
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
@@ -1604,6 +1604,68 @@ class TillSession(models.Model):
         end = self.closed_at or timezone.now()
         when = when or timezone.now()
         return min(max(when, self.opened_at), end - timedelta(microseconds=1))
+
+    @staticmethod
+    def covering(branch, when):
+        """The branch's session whose window held `when` — the till that
+        physically held money paid then: the window is [opened_at, closed_at),
+        an open session's end still running. Sessions never overlap, so one at
+        most matches; None when the time sits between sessions (or `when` is
+        unset)."""
+        if when is None:
+            return None
+        return TillSession.objects.filter(
+            branch=branch, opened_at__lte=when,
+        ).filter(
+            models.Q(closed_at__gt=when) | models.Q(closed_at__isnull=True)
+        ).first()
+
+    def covers(self, stamp, now=None):
+        """Whether `stamp` sits inside this session's window — the check
+        `covering` answers the other way, for a stamp already on record."""
+        return self.opened_at <= stamp < (self.closed_at or now or timezone.now())
+
+    @classmethod
+    def filing_for(cls, branch, when):
+        """The session a `when` files into — the one covering it, else a
+        re-created session around it: a paid time the till never ran over
+        (the day was never opened, or fell in a gap between sessions) still
+        gets its own window, so backdated money counts on the day it was
+        collected instead of dropping into the till open now. None for an
+        unset or future `when` — that's no time to recreate a day."""
+        session = cls.covering(branch, when)
+        if session is not None or when is None or when > timezone.now():
+            return session
+        # Serialize on the branch — a second write backdated to the same
+        # uncovered day must wait for, then ride, the first's session.
+        if transaction.get_connection().in_atomic_block:
+            Branch.objects.select_for_update().get(pk=branch.pk)
+            session = cls.covering(branch, when)
+            if session is not None:
+                return session
+        # Bound the new window by the day's own edges and the neighbouring
+        # sessions — it holds `when` and never overlaps a real session.
+        day_start = datetime.combine(
+            timezone.localdate(when), time.min, tzinfo=timezone.get_current_timezone()
+        )
+        day_end = day_start + timedelta(days=1)
+        bounds = cls.objects.filter(branch=branch).aggregate(
+            prev=models.Max("closed_at", filter=models.Q(closed_at__lte=when)),
+            nxt=models.Min("opened_at", filter=models.Q(opened_at__gt=when)),
+        )
+        start = max(day_start, bounds["prev"] or day_start)
+        end = min(day_end, bounds["nxt"] or day_end)
+        session = cls.objects.create(
+            branch=branch, opening_float=0,
+            # Still running only while its end hasn't passed yet — a day the
+            # desk is still inside becomes its open session.
+            closed_at=end if end <= timezone.now() else None,
+            note="Re-created session — no till ran over this period.",
+        )
+        # opened_at is auto_now_add — the window's real start goes on after.
+        cls.objects.filter(pk=session.pk).update(opened_at=start)
+        session.refresh_from_db()
+        return session
 
     def has_activity(self):
         """Any business inside the session's window — a room booking taken, a

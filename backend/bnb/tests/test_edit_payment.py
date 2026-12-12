@@ -38,8 +38,25 @@ class EditPaymentTests(APITestCase):
     def edit(self, booking, payment, **data):
         return self.client.post(
             f"/api/bnb/bookings/{booking.pk}/edit-payment/",
-            {"payment": payment.pk, **data}, format="json",
+            {"payment": payment.pk, "staff_code": "500500", **data}, format="json",
         )
+
+    def test_staff_code_required(self):
+        """Every correction asks for a staff code — the audit row must name
+        the member who made it, not just the account signed in."""
+        b = self.booking()
+        self.pay(b, amount="2000", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "amount": "1500", "reason": "No code sent",
+        }, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("staff_code", r.json())
+        r = self.edit(b, pay, amount="1500", reason="Code keyed", staff_code="999999")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("staff_code", r.json())
+        pay.refresh_from_db()
+        self.assertEqual(pay.amount, Decimal("2000"))
 
     def test_edit_amount_writes_correction(self):
         b = self.booking()

@@ -45,7 +45,7 @@ class VoidPaymentTests(APITestCase):
     def void(self, booking, payment, **data):
         return self.client.post(
             f"/api/bnb/bookings/{booking.pk}/void-payment/",
-            {"payment": payment.pk, **data}, format="json",
+            {"payment": payment.pk, "staff_code": "600600", **data}, format="json",
         )
 
     def paid(self, booking):
@@ -153,7 +153,7 @@ class VoidPaymentTests(APITestCase):
         self.assertEqual(self.void(b, pay, reason="Again").status_code, 400)
         # A nulled row can't be corrected either.
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
-            "payment": pay.pk, "amount": "1500", "reason": "Fix",
+            "payment": pay.pk, "amount": "1500", "reason": "Fix", "staff_code": "600600",
         }, format="json")
         self.assertEqual(r.status_code, 400)
 

@@ -28,20 +28,22 @@ from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileS
 MAX_LIST_LIMIT = 500
 
 
-def _desk_actor(request, branch, *, required=True):
+def _desk_actor(request, branch, *, required=True, everyone=False):
     """The staff member the request's `staff_code` approves this write as —
     the record files under their name, inside the till session open when it
     lands, so a shared front-desk account never masks who actually did the
     work. Falls back to the caller when no code was needed. `required=False`
     is for writes that belong to the day itself (the till's opening): the
-    desk isn't asked for a code, though one sent still names the member."""
+    desk isn't asked for a code, though one sent still names the member.
+    `everyone` demands the code from every account — rewrites of the money
+    ledger ask whoever's signed in to name the member doing the edit."""
     data = request.data
     code = ""
     if isinstance(data, list):
         code = data[0].get("staff_code") if data else ""
     elif isinstance(data, dict):
         code = data.get("staff_code")
-    return _approve_desk_activity(request.user, code, branch, required=required) or request.user
+    return _approve_desk_activity(request.user, code, branch, required=required, everyone=everyone) or request.user
 
 
 def _clock_actor(request, branch):
@@ -431,16 +433,20 @@ def _finish_checkout(booking, now, voucher_to=None):
 _RESUBMIT_WINDOW = timedelta(seconds=8)
 
 
-def _resubmitted_payment(booking, legs):
+def _resubmitted_payment(booking, legs, paid_at=None):
     """The first `legs` entry identical to a live payment just filed on
     `booking` — same companion, method, amount and stored reference is the
     tell of a resubmitted request. Reads inside the caller's booking lock, so
     a concurrent duplicate sees the first request's row once it commits."""
+    window = Q(created_at__gte=timezone.now() - _RESUBMIT_WINDOW)
+    if paid_at is not None:
+        # A backdated filing stamps created_at into the past session's window —
+        # out of the time bound above — so the resubmit's tell there is the
+        # paid time itself riding the identical row.
+        window |= Q(paid_at=paid_at)
     recent = set(
-        booking.payments.filter(
-            voided_at__isnull=True,
-            created_at__gte=timezone.now() - _RESUBMIT_WINDOW,
-        ).values_list("companion_id", "method", "amount", "reference")
+        booking.payments.filter(voided_at__isnull=True).filter(window)
+        .values_list("companion_id", "method", "amount", "reference")
     )
     return next(
         (
@@ -550,6 +556,26 @@ class BookingViewSet(
         return session
 
     @staticmethod
+    def _filing_session(branch, till_id, paid_at):
+        """The session a payment files into — the picked till when named; else
+        the one whose window held the paid time, re-created when no session
+        ran then, so backdated money lands on its own day's report rather
+        than the till open now. None only when no till is named and no past
+        paid time is given."""
+        return BookingViewSet._till_session(branch, till_id) or TillSession.filing_for(branch, paid_at)
+
+    @staticmethod
+    def _aimed(branch, row):
+        """Whether a money row files into a session without needing the open
+        till — it names its till, its paid time sits inside a session's
+        window, or the paid time is a past one a day session is re-created
+        around. A future paid time still needs the drawer open."""
+        if row.get("till") is not None or TillSession.covering(branch, row.get("paid_at")) is not None:
+            return True
+        paid_at = row.get("paid_at")
+        return paid_at is not None and paid_at <= timezone.now()
+
+    @staticmethod
     def _stamp_payments(payments, session, paid_at):
         """File just-created payment rows into the picked till — created_at is
         the stamp the till report buckets on: the paid-at time itself when it
@@ -572,7 +598,9 @@ class BookingViewSet(
         till_open = self._till_open(branch)
         vd = serializer.validated_data
         money_rows = [p for p in vd.get("payments") or [] if p.get("amount") and p["amount"] > 0]
-        targeted = bool(money_rows) and all(p.get("till") is not None for p in money_rows)
+        # A row is aimed when it names its till — or its paid-at files into a
+        # session (covering or re-created): that session takes it without the drawer.
+        targeted = bool(money_rows) and all(self._aimed(branch, p) for p in money_rows)
         kind = vd.get("kind", Booking.Kind.RESERVATION)
         if kind != Booking.Kind.RESERVATION and not till_open and not targeted:
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before registering a client."})
@@ -592,7 +620,9 @@ class BookingViewSet(
         # open till — except rows that name the past session they file into.
         vd = serializer.validated_data
         money_rows = [p for p in vd.get("payments") or [] if p.get("amount") and p["amount"] > 0]
-        targeted = bool(money_rows) and all(p.get("till") is not None for p in money_rows)
+        targeted = bool(money_rows) and all(
+            self._aimed(serializer.instance.branch, p) for p in money_rows
+        )
         collecting = (money_rows and not targeted) or (vd.get("deposit") or 0) > (serializer.instance.deposit or 0)
         if collecting and not self._till_open(serializer.instance.branch):
             raise serializers.ValidationError({"detail": "The till is closed — open it on the Counter page before collecting a deposit or payment."})
@@ -646,8 +676,9 @@ class BookingViewSet(
                     {"detail": f"This booking is {booking.get_status_display().lower()}."}
                 )
             # Collecting money lands inside a till session, like every other
-            # payment — a `till` pick files it into a named past session instead.
-            till = self._till_session(booking.branch, vd.get("till"))
+            # payment — a `till` pick files it into a named past session; an
+            # unpicked backdated paid-at files into the session that held it.
+            till = self._filing_session(booking.branch, vd.get("till"), vd.get("paid_at"))
             if till is None and any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
@@ -1007,14 +1038,20 @@ class BookingViewSet(
                     {"room": f"A guest on this booking already holds {room.name}."}
                 )
 
-            # Only future nights move — the booked span less the nights
-            # already slept. A day rest prices flat, so none of it has slept.
+            # Only future nights move — the nights still to sleep, counted on
+            # calendar days so today's in-progress night moves too: the guest
+            # sleeps it in the new room. A day rest prices flat, so none of it
+            # has slept.
             nights_total = max(1, ceil((booking.end - booking.start).total_seconds() / 86400))
-            nights_slept = (
-                0 if booking.kind == Booking.Kind.DAY_REST or now <= booking.start
-                else min(nights_total, ceil((now - booking.start).total_seconds() / 86400))
+            nights_left = (
+                nights_total
+                if booking.kind == Booking.Kind.DAY_REST or now <= booking.start
+                else min(
+                    nights_total,
+                    max(0, (timezone.localdate(booking.end) - timezone.localdate(now)).days),
+                )
             )
-            nights_left = max(0, nights_total - nights_slept)
+            nights_slept = nights_total - nights_left
             if nights_left < 1:
                 raise serializers.ValidationError({"detail": "This stay has ended — there's nothing left to change."})
 
@@ -1237,8 +1274,9 @@ class BookingViewSet(
                 legs = ([{"amount": Decimal(0) if method == "later" else amount,
                           "method": method, "reference": vd.get("reference")}] if method else [])
             # Collecting money lands inside a till session, like every other
-            # payment — a `till` pick files it into a named past session instead.
-            till = self._till_session(booking.branch, vd.get("till"))
+            # payment — a `till` pick files it into a named past session; an
+            # unpicked backdated paid-at files into the session that held it.
+            till = self._filing_session(booking.branch, vd.get("till"), vd.get("paid_at"))
             if till is None and any(leg["method"] != "later" for leg in legs) and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
                     {"detail": "The till is closed — open it on the Counter page first."}
@@ -1317,8 +1355,10 @@ class BookingViewSet(
             marker = legs is None and vd.get("method") in ("later", "balance")
             # A `till` pick files the money into a named session — that's how a
             # backdated payment lands in the till of the receptionist who held
-            # it, even after that session closed.
-            till = self._till_session(booking.branch, vd.get("till"))
+            # it, even after that session closed. Without a pick the session
+            # whose window held the paid time takes it — money collected then
+            # counts on its own day, not the day it was typed in.
+            till = self._filing_session(booking.branch, vd.get("till"), vd.get("paid_at"))
             # A marker moves no money — it doesn't need the drawer.
             if not marker and till is None and not self._till_open(booking.branch):
                 raise serializers.ValidationError(
@@ -1406,7 +1446,7 @@ class BookingViewSet(
                 {"method": e["method"], "amount": e["amount"],
                  "reference": (e.get("reference") or "").strip() or fallback}
                 for e in entries
-            ]):
+            ], paid_at=vd.get("paid_at")):
                 raise serializers.ValidationError(
                     {"detail": "This exact payment was recorded moments ago — if it's genuinely a second one, wait a few seconds and submit again."}
                 )
@@ -1469,16 +1509,17 @@ class BookingViewSet(
     @action(detail=True, methods=["post"], url_path="edit-payment")
     def edit_payment(self, request, pk=None):
         """Correct a recorded payment — amount, channel, reference, note or the
-        time it was paid. Every edit writes a correction row carrying the reason and
-        who made it, so the money ledger never changes without a note. A
-        correction rewrites the record — no money moves, so no till is needed."""
+        time it was paid. Every edit demands the editor's staff code and writes
+        a correction row carrying the reason and who made it, so the money
+        ledger never changes silently or anonymously. A correction rewrites
+        the record — no money moves, so no till is needed."""
         ser = PaymentEditSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         vd = ser.validated_data
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
-            actor = _desk_actor(request, booking.branch)
+            actor = _desk_actor(request, booking.branch, everyone=True)
             payment = get_object_or_404(
                 BookingPayment.objects.select_for_update(), pk=vd["payment"], booking=booking,
             )
@@ -1500,6 +1541,16 @@ class BookingViewSet(
                 vd["created_at"] = session.stamp_inside(
                     vd.get("paid_at") or payment.paid_at or timezone.now()
                 )
+            elif "created_at" not in vd:
+                # No explicit re-file — the paid time still decides the window:
+                # a payment stamped outside the session that held its money
+                # (recorded today, paid yesterday) moves back onto that session,
+                # re-created when none ran, so a plain correction also repairs
+                # a wrong filing.
+                when = (vd["paid_at"] if "paid_at" in vd else payment.paid_at) or payment.created_at
+                session = TillSession.filing_for(booking.branch, when)
+                if session is not None and not session.covers(payment.created_at):
+                    vd["created_at"] = session.stamp_inside(when)
             changes = {}
             for field in ("amount", "method", "reference", "note", "paid_at", "created_at"):
                 if field not in vd:
@@ -1569,7 +1620,7 @@ class BookingViewSet(
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
-            actor = _desk_actor(request, booking.branch)
+            actor = _desk_actor(request, booking.branch, everyone=True)
             payment = get_object_or_404(
                 BookingPayment.objects.select_for_update(), pk=vd["payment"], booking=booking,
             )

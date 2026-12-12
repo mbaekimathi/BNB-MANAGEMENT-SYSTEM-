@@ -164,17 +164,19 @@ def _staff_approver(code, branch, *, roles=None, field="staff_code"):
     return approver
 
 
-def _approve_desk_activity(user, code, branch, *, roles=None, field="staff_code", required=True):
+def _approve_desk_activity(user, code, branch, *, roles=None, field="staff_code", required=True, everyone=False):
     """Gate a desk write on a staff code — the branch's shared front-desk
     account must key one in so the record files under a named staff member;
     a personal account may send one to file the record under another member
     of staff. `roles` narrows who's allowed to approve. `required=False` is
     for writes that are the day's own rather than a member's (the till's
     opening): no code is demanded, one sent anyway still names the member.
+    `everyone` lifts the shared-desk limit — audits of the money ledger ask
+    every account for the code so the record always names a person.
     Returns the approver, or None when the caller stands alone."""
     code = (code or "").strip()
     if not code:
-        if required and getattr(user, "reception_of_id", None):
+        if required and (everyone or getattr(user, "reception_of_id", None)):
             raise serializers.ValidationError({field: "Enter your 6-digit staff code to complete this."})
         return None
     return _staff_approver(code, branch, roles=roles, field=field)
@@ -1749,25 +1751,30 @@ class BookingSerializer(serializers.ModelSerializer):
             # bulk_create skips save(), so the receipt numbers get stamped on after.
             for p in BookingPayment.objects.filter(booking=b, receipt_number__isnull=True):
                 p.save()
-            # A `till` pick files the row into that session's window — created_at
-            # is the stamp the till report buckets on.
-            if any(till is not None for _, till in rows):
+            # Each row files into its session — the picked till when named,
+            # else the one whose window held the paid time, re-created around
+            # it when no session ran then: money dated into the past lands in
+            # that day's till report, not the one open now. created_at is the
+            # stamp the till report buckets on.
+            if any(till is not None or data.get("paid_at") is not None for data, till in rows):
                 # bulk_create doesn't hand back pks on MySQL — the rows just
                 # written are the newest on the booking, back in insert order.
                 made = list(reversed(
                     BookingPayment.objects.filter(booking=b).order_by("-pk")[:len(rows)]
                 ))
-                for (_, till), p in zip(rows, made):
-                    if till is None:
-                        continue
-                    session = TillSession.objects.filter(pk=till, branch=b.branch).first()
-                    if session is None:
-                        raise serializers.ValidationError(
-                            {"payments": "That till session doesn't exist here."}
+                for (data, till), p in zip(rows, made):
+                    if till is not None:
+                        session = TillSession.objects.filter(pk=till, branch=b.branch).first()
+                        if session is None:
+                            raise serializers.ValidationError(
+                                {"payments": "That till session doesn't exist here."}
+                            )
+                    else:
+                        session = TillSession.filing_for(b.branch, data.get("paid_at"))
+                    if session is not None:
+                        BookingPayment.objects.filter(pk=p.pk).update(
+                            created_at=session.stamp_inside(p.paid_at)
                         )
-                    BookingPayment.objects.filter(pk=p.pk).update(
-                        created_at=session.stamp_inside(p.paid_at)
-                    )
 
     @staticmethod
     def _save_packages(booking, people, packages):

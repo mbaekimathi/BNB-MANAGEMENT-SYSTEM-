@@ -244,6 +244,24 @@ class ChangeRoomTests(APITestCase):
         self.assertEqual(self.move(b, self.same, "refund").status_code, 400)
         self.assertEqual(self.move(b, self.same, "keep").status_code, 400)
 
+    def test_todays_night_still_moves(self):
+        # Last in-progress day of a 4-night stay — elapsed nights ceil to the
+        # whole span, but tonight is still unused: the guest sleeps it in the
+        # new room, so it reprices (credit 1×5000, cost 1×3000 → 2000 back).
+        end = timezone.localtime() + timedelta(days=1)
+        end = end.replace(hour=11, minute=0, second=0, microsecond=0)
+        r = self.client.post("/api/bnb/bookings/", {
+            "room": self.old.id, "guest_name": "Main Guest", "guest_phone": "0712345678",
+            "guests": 1, "kind": "stay",
+            "start": (end - timedelta(days=4)).isoformat(), "end": end.isoformat(),
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        b = Booking.objects.get(pk=r.json()["id"])
+        resp = self.move(b, self.cheap, "refund", method="cash")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        applied = resp.json()["applied"]
+        self.assertEqual((applied["nights_left"], applied["refund"]), (1, "2000.00"))
+
     def test_guards(self):
         b = self.book()
         # Same room, missing method on a money option, and a taken room all fail.

@@ -463,7 +463,7 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Wallpaper />
         <ChatScroll deps={[msgs.length]}>
-          <SysChip>{room.name} · {room.type_label} · sleeps {room.capacity}{room.listed_only ? ` · ${formatMoney(room.price)}/night` : ''}</SysChip>
+          <SysChip>{room.name} · {room.type_label} · sleeps {room.capacity}{room.listed_only ? ` · ${formatMoney(room.price)}/night` : live?.status === 'occupied' ? ` · ${formatMoney(Number(live.nightly))}${live.kind === 'day_rest' ? ' day rest' : '/night'}${live.rate != null ? ' agreed' : ''}` : ''}</SysChip>
           <SysChip>This is the room's booking thread — actions land on the branch ledger.</SysChip>
           {earlier.length > 0 && (
             <div className="flex justify-center px-4 pt-3">

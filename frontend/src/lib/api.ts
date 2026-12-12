@@ -110,6 +110,20 @@ export function setStaffCodeAsker(ask: typeof staffCodeAsker) {
   staffCodeAsker = ask
 }
 
+/** Ask the mounted prompt for a member's 6-digit staff code directly — a
+ *  batch write takes it once upfront and stamps it on every call instead of
+ *  letting each one bounce. Null without an asker or on a cancelled prompt. */
+export function askStaffCode(message?: string): Promise<string | null> {
+  return staffCodeAsker ? staffCodeAsker(message) : Promise.resolve(null)
+}
+
+/** The code a retry was just approved with, kept briefly — a burst of desk
+ *  writes (a batch check out, a run of proceeds) reuses it on the next bounce
+ *  instead of asking per call. Consumed on use: a stale code bounces once,
+ *  drops out and the prompt returns; a corrected code re-seeds the burst. */
+let staffCodeMemory: { code: string; at: number } | null = null
+const STAFF_CODE_MEMORY_MS = 60_000
+
 /** Inject `staff_code` into a request body for the approval retry — JSON
  *  strings and plain objects merge at the top level, arrays at the first
  *  element (matching the backend's `data[0]` read), FormData sets the key. */
@@ -166,10 +180,20 @@ api.interceptors.response.use(
       if (data && typeof data === 'object' && 'staff_code' in data && staffCodeAsker) {
         original._staffCodeTries = (original._staffCodeTries ?? 0) + 1
         const field = data.staff_code
-        const code = await staffCodeAsker(Array.isArray(field) ? String(field[0]) : String(field))
+        const remembered =
+          staffCodeMemory && Date.now() - staffCodeMemory.at < STAFF_CODE_MEMORY_MS ? staffCodeMemory.code : null
+        staffCodeMemory = null
+        const code = remembered ?? (await staffCodeAsker(Array.isArray(field) ? String(field[0]) : String(field)))
         if (code) {
           original.data = withStaffCode(original.data, code)
-          return api(original)
+          const retry = api(original)
+          retry.then(
+            () => {
+              staffCodeMemory = { code, at: Date.now() }
+            },
+            () => {},
+          )
+          return retry
         }
       }
     }

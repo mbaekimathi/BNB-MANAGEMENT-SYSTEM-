@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bnb.models import Booking, BookingPayment, TillSession
+from bnb.models import Booking, BookingPayment, BookingPaymentCorrection, TillSession
 
 from .test_change_room import make, make_branch, make_room
 
@@ -92,6 +92,163 @@ class TillBackdateTests(APITestCase):
         self.assertEqual(r.status_code, 400)
         self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
 
+    def test_backdated_paid_at_files_into_its_own_session(self):
+        """No `till` pick — the session whose window held the paid time takes
+        the money: collected on the 11th counts on the 11th, not the day it
+        was typed in."""
+        b = self.booking()
+        inside = self.past.opened_at + timedelta(hours=1)
+        r = self.pay(b, amount="2000", method="cash", paid_at=inside.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.created_at, inside)
+
+    def test_backdated_paid_at_counts_in_its_own_session_report(self):
+        b = self.booking()
+        inside = self.past.opened_at + timedelta(hours=1)
+        r = self.pay(b, amount="2000", method="cash", paid_at=inside.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        rows = {s["id"]: s for s in self.client.get("/api/bnb/tills/").json()}
+        self.assertEqual(Decimal(rows[self.past.pk]["cash_in"]), Decimal("2000"))
+        self.assertEqual(Decimal(rows[self.open.pk]["cash_in"]), Decimal("0"))
+
+    def test_backdated_paid_at_collects_while_the_counter_is_shut(self):
+        """The session covering the paid time stands in for an open till —
+        yesterday's money needs no drawer today."""
+        b = self.booking()
+        self.close_open()
+        inside = self.past.opened_at + timedelta(hours=1)
+        r = self.pay(b, amount="2000", method="cash", paid_at=inside.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.created_at, inside)
+
+    def test_paid_at_between_sessions_recreates_the_gap(self):
+        """A paid time no session covered — a gap between shifts — gets a
+        session re-created around it: the new window spans only the gap, so
+        the money counts when it moved and never overlaps a real session."""
+        b = self.booking()
+        gap = self.past.closed_at + timedelta(minutes=30)
+        self.assertLess(gap, self.open.opened_at)
+        r = self.pay(b, amount="2000", method="cash", paid_at=gap.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        session = TillSession.objects.get(
+            branch=self.branch, opened_at__lte=gap, closed_at__gt=gap)
+        self.assertNotIn(session.pk, (self.past.pk, self.open.pk))
+        self.assertEqual(session.opened_at, self.past.closed_at)
+        self.assertEqual(session.closed_at, self.open.opened_at)
+        self.assertEqual(pay.created_at, gap)
+
+    def test_backdated_to_a_day_the_till_never_ran_recreates_it(self):
+        """A paid time on a day that never opened gets a full day session —
+        the money counts on the day it was collected instead of being lost
+        inside the till open now."""
+        b = self.booking()
+        when = timezone.now() - timedelta(days=3)
+        r = self.pay(b, amount="2000", method="cash", paid_at=when.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        session = TillSession.objects.get(
+            branch=self.branch, opened_at__lte=when, closed_at__gt=when)
+        self.assertNotIn(session.pk, (self.past.pk, self.open.pk))
+        self.assertIn("Re-created", session.note)
+        self.assertEqual(pay.created_at, when)
+
+    def test_recreated_day_session_counts_in_its_own_report(self):
+        b = self.booking()
+        when = timezone.now() - timedelta(days=3)
+        self.pay(b, amount="2000", method="cash", paid_at=when.isoformat())
+        rows = {s["id"]: s for s in self.client.get("/api/bnb/tills/").json()}
+        session = TillSession.objects.get(
+            branch=self.branch, opened_at__lte=when, closed_at__gt=when)
+        self.assertEqual(Decimal(rows[session.pk]["cash_in"]), Decimal("2000"))
+        self.assertEqual(Decimal(rows[self.open.pk]["cash_in"]), Decimal("0"))
+
+    def test_edit_payment_needs_a_staff_code(self):
+        """A correction asks whoever's signed in for a staff code — the
+        ledger's audit row names the member, not just the account."""
+        b = self.booking()
+        self.pay(b, amount="2000", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "note": "Via Pam", "reason": "Check the code gate",
+        }, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("staff_code", r.json())
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "note": "Via Pam", "reason": "Check the code gate",
+            "staff_code": "600600",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        cor = BookingPaymentCorrection.objects.get(payment=pay)
+        self.assertEqual(cor.corrected_by, self.mate)
+
+    def test_paid_at_inside_the_open_session_stamps_the_paid_time(self):
+        TillSession.objects.filter(pk=self.open.pk).update(
+            opened_at=timezone.now() - timedelta(hours=1))
+        self.open.refresh_from_db()
+        b = self.booking()
+        at = timezone.now() - timedelta(minutes=30)
+        r = self.pay(b, amount="2000", method="cash", paid_at=at.isoformat())
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.created_at, at)
+
+    def test_correction_refiles_a_payment_stamped_in_the_wrong_session(self):
+        """A payment recorded today for money paid inside yesterday's session
+        re-files there on any correction — no `till` pick needed."""
+        b = self.booking()
+        self.pay(b, amount="2000", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        inside = self.past.opened_at + timedelta(hours=1)
+        pay.paid_at = inside
+        pay.save(update_fields=["paid_at"])
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "note": "Money came through Pam",
+            "reason": "Attach the collector's note", "staff_code": "600600",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        pay.refresh_from_db()
+        self.assertEqual(pay.created_at, inside)
+        self.assertIn("created_at", r.json()["applied"]["changes"])
+
+    def test_checkin_backdated_paid_at_files_into_its_own_session(self):
+        b = self.booking(kind="reservation")
+        inside = self.past.opened_at + timedelta(hours=1)
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/checkin/", {
+            "amount": "2000", "method": "cash", "paid_at": inside.isoformat(),
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        pay = BookingPayment.objects.get(booking=b)
+        self.assertEqual(pay.created_at, inside)
+
+    def test_nested_payment_backdated_files_without_a_pick(self):
+        inside = self.past.opened_at + timedelta(hours=1)
+        r = self.client.post("/api/bnb/bookings/", {
+            "room": self.room.id, "guest_name": "Main Guest", "guest_phone": "0712345678",
+            "guests": 1, "kind": "reservation",
+            "start": (timezone.now() + timedelta(days=1)).isoformat(),
+            "end": (timezone.now() + timedelta(days=3)).isoformat(),
+            "payments": [{
+                "guest": 0, "amount": "2000", "method": "cash",
+                "paid_at": inside.isoformat(),
+            }],
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        pay = BookingPayment.objects.get(booking_id=r.json()["id"])
+        self.assertEqual(pay.created_at, inside)
+
+    def test_resubmit_of_a_backdated_payment_is_still_caught(self):
+        b = self.booking()
+        inside = self.past.opened_at + timedelta(hours=1)
+        body = {"amount": "2000", "method": "cash", "paid_at": inside.isoformat()}
+        r = self.pay(b, **body)
+        self.assertEqual(r.status_code, 200, r.content)
+        r2 = self.pay(b, **body)
+        self.assertEqual(r2.status_code, 400, r2.content)
+        self.assertEqual(BookingPayment.objects.filter(booking=b).count(), 1)
+
     def test_till_from_another_branch_rejected(self):
         b = self.booking()
         foreign = TillSession.objects.create(branch=self.other_branch, opening_float=0, opened_by=self.mate)
@@ -117,7 +274,7 @@ class TillBackdateTests(APITestCase):
         inside = self.past.opened_at + timedelta(hours=1)
         r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
             "payment": pay.pk, "paid_at": inside.isoformat(), "till": self.past.pk,
-            "reason": "Pam took this on the morning shift",
+            "reason": "Pam took this on the morning shift", "staff_code": "600600",
         }, format="json")
         self.assertEqual(r.status_code, 200, r.content)
         pay.refresh_from_db()

@@ -72,10 +72,10 @@ export const fmtD = (iso: string) => new Date(iso).toLocaleDateString([], { day:
 export const payTime = (p: { paid_at: string | null; created_at: string }) =>
   p.paid_at ?? p.created_at
 /** A payment's filing time — the till stamp. `created_at` is what the till
- *  report buckets on: a `till` pick or a re-file correction rewrites it into
- *  the picked session's window, so money always lands in the session that
- *  held it. Reports must bucket money the same way or their channel totals
- *  drift from the till's — `paid_at` is only for display ("time paid"). */
+ *  report buckets on: a `till` pick, a re-file correction, or a backdated
+ *  paid-at's own session stamp it into the window that held the money.
+ *  Reports must bucket money the same way or their channel totals drift from
+ *  the till's — `paid_at` is only for display ("time paid"). */
 export const fileTime = (p: { created_at: string }) => p.created_at
 /** Money the till counts as received — a live payment leg of 0+. A voided
  *  row is no money at all; a negative leg is a refund handed back (it shows

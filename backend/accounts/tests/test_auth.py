@@ -120,6 +120,24 @@ class AuthFlowTests(APITestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("Incorrect", str(res.data["detail"]))
 
+    def test_refresh_rotates_and_issues_new_tokens(self):
+        self.signup()
+        User.objects.filter(code="482913").update(status=User.Status.ACTIVE)
+        refresh = self.login().data["refresh"]
+        res = self.client.post(reverse("auth-refresh"), {"refresh": refresh}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertIn("access", res.data)
+
+    def test_refresh_token_for_deleted_user_is_rejected_not_500(self):
+        # A refresh token outlives its user (e.g. after a data wipe) — the
+        # endpoint must answer 401, not crash on User.DoesNotExist.
+        self.signup()
+        User.objects.filter(code="482913").update(status=User.Status.ACTIVE)
+        refresh = self.login().data["refresh"]
+        User.objects.filter(code="482913").delete()
+        res = self.client.post(reverse("auth-refresh"), {"refresh": refresh}, format="json")
+        self.assertEqual(res.status_code, 401, res.data)
+
 
 def make_branch(code="909090", password="desk-pass-1", status=Branch.Status.ACTIVE):
     branch = Branch(

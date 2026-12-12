@@ -2,8 +2,11 @@ import re
 
 from django.conf import settings
 from django.contrib.auth import password_validation
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+from rest_framework_simplejwt.exceptions import InvalidToken
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer as BaseTokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from bnb.models import Branch
@@ -158,3 +161,13 @@ class LoginSerializer(serializers.Serializer):
             refresh.set_exp(lifetime=settings.SIMPLE_JWT["REMEMBER_ME_REFRESH_LIFETIME"])
         refresh["role"] = user.role
         return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+class TokenRefreshSerializer(BaseTokenRefreshSerializer):
+    def validate(self, attrs):
+        try:
+            return super().validate(attrs)
+        except ObjectDoesNotExist:
+            # Token belongs to a user that no longer exists (e.g. after a data
+            # wipe) — reject it as invalid instead of crashing with a 500.
+            raise InvalidToken("Token contained no recognizable user identification")

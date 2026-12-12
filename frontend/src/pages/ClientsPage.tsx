@@ -15,7 +15,7 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, checkoutRelease, clientKey, enabledMethods, methodNeedsRef, stayLength, useBranchProfile, validMethod,
+  COLLECT_METHODS, GUEST_ID_TYPES, PAYMENT_METHODS, bnb, bookingHasNotes, checkoutRelease, clientKey, enabledMethods, methodNeedsRef, stayLength, unusedNights, useBranchProfile, validMethod,
   type AddPackageResult, type Booking, type BookingPayment, type BookingStatus, type CancelSettle, type CheckoutRequest, type ClientProfileResult,
   type ClientRow, type ConvertStayResult, type CreditTransfer, type ExtraPackage, type GuestIdType, type PaymentMethod, type PaymentVoidResult, type PayResult,
   type Room, type RoomChangeOption, type RoomChangeResult, type Voucher,
@@ -565,9 +565,7 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, readOnly, onC
   }, [bookings])
   // Nights still to sleep — the booked span less the nights already slept,
   // matching how the bill and the checkout dialog count them.
-  const nightsLeft = current && current.kind !== 'day_rest'
-    ? Math.max(0, current.nights - Math.max(0, Math.ceil((now - new Date(current.start).getTime()) / DAY)))
-    : 0
+  const nightsLeft = current ? unusedNights(current, now) : 0
   // The signed position on the bill — what's owed on it, or the advance
   // overpaid past it.
   const todayBal = current ? Number(current.due) - Number(current.held) : 0
@@ -3175,10 +3173,10 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
   const startMs = new Date(b.start).getTime()
   const endMs = new Date(b.end).getTime()
-  // Nights still movable — the booked span less the nights already slept, the
-  // same count the server prices the change on. A day rest prices flat, so
-  // none of it has slept.
-  const nightsLeft = Math.max(0, b.nights - (b.kind === 'day_rest' ? 0 : Math.max(0, Math.ceil((now - startMs) / DAY))))
+  // Nights still movable — the nights still to sleep, the same count the
+  // server prices the change on. The in-progress night moves too — the guest
+  // sleeps it in the new room.
+  const nightsLeft = unusedNights(b, now)
   const changeFrom = Math.max(now, startMs)
   // The credit's basis — the agreed rate when the desk settled one, else the
   // room's listed price. The server credits the same, so direction and quote match.
@@ -3628,9 +3626,9 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
   // 'later' and 'balance' move no money — both are marker rows.
   const marker = method === 'later' || method === 'balance'
   const open = tills.data
-  // Money paid earlier files into the till open now by default — the pick to
-  // a past session appears when the paid time falls outside its window, and
-  // stands in for an open till entirely while the counter is shut.
+  // Money paid earlier files into the session that held it — the pick names
+  // that session when the paid time falls outside the open till's window,
+  // and stands in for an open till entirely while the counter is shut.
   const tillPicks = useTillPicks(marker ? null : shownPaidAt)
   const tillNeeded = !!method && !marker && backdated(open ?? null, shownPaidAt)
   const tillSug = useRef<string | undefined>(undefined)
