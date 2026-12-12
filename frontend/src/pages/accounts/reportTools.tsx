@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, User, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, Share2, User, type LucideIcon } from 'lucide-react'
 import { Component, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
@@ -10,7 +10,7 @@ import { formatDate, formatMoney, todayISO, useApi, type EmployeeBrief } from '.
 import { clientPath, homePath, isBranchRole } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
-import { downloadReportPdf, printReport, type ReportDocMeta } from './reportDoc'
+import { downloadReportPdf, printReport, shareReportPdf, type ReportDocMeta } from './reportDoc'
 
 export type Hue = 'amber' | 'emerald' | 'green' | 'sky' | 'violet' | 'rose' | 'fuchsia' | 'teal' | 'indigo' | 'slate'
 
@@ -710,6 +710,14 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
       .catch(() => window.alert('Could not generate the PDF. Please try again.'))
       .finally(() => setPdfBusy(false))
   }
+  /** Share runs the same build as Download — one spinner for both so the
+   *  staged render never overlaps itself. */
+  const sharePdf = () => {
+    setPdfBusy(true)
+    shareReportPdf(doc)
+      .catch(() => window.alert('Could not generate the PDF. Please try again.'))
+      .finally(() => setPdfBusy(false))
+  }
   const applyPeriod = (f: string, e: string) => { setPerFrom(f); setPerTo(e); setFromD?.(f); setToD?.(e) }
   const applyMonth = (m: string) => { setMonth(m); setFromD?.(`${m}-01`); setToD?.(monthEnd(m)) }
   const applyYear = (y: string) => { setYear(y); setFromD?.(`${y}-01-01`); setToD?.(`${y}-12-31`) }
@@ -764,6 +772,9 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
             </Button>
             <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
               <FileDown className="size-3.5" /> Download PDF
+            </Button>
+            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={sharePdf} busy={pdfBusy} disabled={!ready || pdfBusy} title="Share this report as a PDF file">
+              <Share2 className="size-3.5" /> Share PDF
             </Button>
           </div>
         </div>

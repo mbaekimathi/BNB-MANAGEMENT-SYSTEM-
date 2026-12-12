@@ -214,14 +214,19 @@ function compatForCanvas(frameDoc: Document) {
   }
 }
 
+/** The report's PDF file name — Download and Share hand out the same file. */
+const pdfName = (doc: ReportDocMeta) => `${slug(doc.title)}-${doc.fromD}-to-${doc.toD}.pdf`
+
 /** PDF: render the very document Print produces — same letterhead, same
  *  report snapshot, same compact stat strip — staged off-screen in an iframe
  *  sized to the paper so media queries resolve exactly as they do when
  *  printing. The staged page is rasterised and sliced into A4 pages, with
- *  each cut snapped to a blank row so no text line is split. */
-export async function downloadReportPdf(doc: ReportDocMeta) {
+ *  each cut snapped to a blank row so no text line is split. Download and
+ *  Share share this pipeline — the built document comes back unsaved so the
+ *  caller picks where it goes. */
+async function buildReportPdf(doc: ReportDocMeta) {
   const root = reportRoot()
-  if (!root) return
+  if (!root) return null
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import('html2canvas'), import('jspdf')])
   const c = await companyOf(doc.me)
   const clone = reportClone(root)
@@ -260,7 +265,7 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
       idoc = iframe.contentDocument
       host = idoc?.querySelector<HTMLElement>('.report-doc') ?? null
     }
-    if (!idoc || !host) return
+    if (!idoc || !host) return null
     await idoc.fonts?.ready
     await Promise.all(
       Array.from(host.querySelectorAll('img')).map((img) =>
@@ -318,8 +323,35 @@ export async function downloadReportPdf(doc: ReportDocMeta) {
       pdf.addImage(pc.toDataURL('image/png'), 'PNG', M, M, imgW, h / pxPerPt)
       start = end
     }
-    pdf.save(`${slug(doc.title)}-${doc.fromD}-to-${doc.toD}.pdf`)
+    return pdf
   } finally {
     iframe.remove()
+  }
+}
+
+export async function downloadReportPdf(doc: ReportDocMeta) {
+  const pdf = await buildReportPdf(doc)
+  pdf?.save(pdfName(doc))
+}
+
+/** Share: the same rendered PDF handed to the OS share sheet as a file —
+ *  WhatsApp, Mail, Drive and friends pick it up there. Browsers that can't
+ *  share files fall back to a plain download so the report still leaves as
+ *  a PDF either way; the user dismissing the sheet (AbortError) cancels
+ *  quietly, any other share failure drops to a download instead. */
+export async function shareReportPdf(doc: ReportDocMeta) {
+  const pdf = await buildReportPdf(doc)
+  if (!pdf) return
+  const name = pdfName(doc)
+  const file = new File([pdf.output('blob')], name, { type: 'application/pdf' })
+  if (!navigator.canShare?.({ files: [file] })) {
+    pdf.save(name)
+    return
+  }
+  const period = doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`
+  try {
+    await navigator.share({ files: [file], title: doc.title, text: `${doc.title} · ${period}` })
+  } catch (e) {
+    if ((e as DOMException)?.name !== 'AbortError') pdf.save(name)
   }
 }
