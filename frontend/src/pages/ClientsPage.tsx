@@ -6,7 +6,7 @@ import {
   RefreshCw, Search, Star, Ticket, TrendingDown, TrendingUp, Undo2, UserPlus, Users, Wallet, X,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Empty, ErrorNote, Flash, Input, Loading, PageHeader, Panel, Pill, Select, Stat, Textarea, type Tone } from '../components/hr/ui'
@@ -832,174 +832,175 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, readOnly, onC
         </div>
       ))}
 
-      {/* One card, three columns — the room the stay holds on the left, the
-          stay's dates and money in the centre, the client's profile dropdown
-          on the right. The Balance figure says "Settled", so no settled pill. */}
-      <section id="cp-profile" className={`relative scroll-mt-24 overflow-hidden p-5 sm:p-6 ${t.radius} ${t.card}`}>
+      {/* One compact card — the client's identity and flags up top, the
+          live stay's essentials as a stat strip and everything else folded
+          behind Details. The Balance cell reads "Settled", so no settled pill. */}
+      <section id="cp-profile" className={`relative scroll-mt-24 overflow-hidden p-4 sm:p-5 ${t.radius} ${t.card}`}>
         <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
-        <div className="relative grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]">
 
-          {/* LEFT — the room the live stay holds. */}
-          <div id="cp-current" className="scroll-mt-24">
-            <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>Room</p>
-            {current ? (
-              <div className="mt-2.5 flex items-start gap-3">
-                <span className={`grid size-11 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
-                  <BedDouble className="size-5" />
-                </span>
-                <div className="min-w-0">
-                  <h3 className={`truncate text-lg ${t.heading}`}>{current.room_name ?? 'Not allocated'}</h3>
-                  <p className={`mt-0.5 text-xs ${t.muted}`}>
-                    {current.kind_label}{system && current.branch_name ? ` · ${current.branch_name}` : ''}{roomInfo ? ` · ${roomInfo.type_label}` : ''}{roomInfo ? ` · sleeps ${roomInfo.capacity}` : ''}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <Pill tone={STATUS_TONE[current.status]}>{current.status_label}</Pill>
-                    {(current.packages ?? []).map((x) => (
-                      <Pill key={x.id} tone="slate"><Package className="mr-1 inline size-3" />{x.name}</Pill>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className={`mt-2.5 text-sm ${t.muted}`}>No active stay.</p>
-            )}
-          </div>
-
-          {/* CENTRE — occupation dates and the stay's money. */}
-          <div className={`lg:border-l lg:pl-6 ${t.sidebarDivider}`}>
-            <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>
-              {current ? 'Occupation & payment' : 'All stays'}
+        {/* Header — who they are, the live flag and the details toggle. */}
+        <div className="relative flex items-start gap-3">
+          <span className={`grid size-11 shrink-0 place-items-center text-sm font-bold sm:size-12 ${t.radius} ${t.iconBox}`}>
+            {initials(c.name)}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <h2 className={`truncate text-lg ${t.heading}`}>{c.name}</h2>
+              {current && <Pill tone={STATUS_TONE[current.status]}>{current.status_label}</Pill>}
+            </div>
+            <p className={`mt-0.5 text-xs ${t.muted}`}>
+              Client since {formatDate(c.since)} · {c.stays} {c.stays === 1 ? 'stay' : 'stays'}
             </p>
-            {current ? (
-              <>
-                <p className="mt-2.5 text-sm">
-                  <CalendarClock className="mr-1.5 inline size-3.5" />
-                  {fmtD(current.start)} → {fmtD(current.end)} · {stayLength(current)}
-                  {current.status === 'occupied' && current.kind !== 'day_rest' && ` · ${nightsLeft} ${nightsLeft === 1 ? 'night' : 'nights'} left`}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-3">
-                  <div className="text-xs">
-                    <p className={t.muted}>Billed</p>
-                    <p className="mt-0.5 flex items-center gap-1 text-base font-semibold tabular-nums">
-                      {formatMoney(current.bill)}
-                      {!foreign(current) && (
-                        <button
-                          type="button" onClick={() => setBilling(current)}
-                          title="Edit the billing price" aria-label="Edit the billing price"
-                          className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
-                        >
-                          <Pencil className="size-3" />
-                        </button>
-                      )}
-                    </p>
-                  </div>
-                  <div className="text-xs">
-                    <p className={t.muted}>Paid</p>
-                    <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(current.paid)}</p>
-                  </div>
-                  <div className="text-xs">
-                    <p className={t.muted}>Balance</p>
-                    <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(todayBal)}`}>
-                      {balText(todayBal)}
-                    </p>
-                    <p className={`mt-0.5 text-[11px] font-bold tabular-nums ${balClass(Number(current.balance))}`}>
-                      as per {fmtD(current.end)}
-                      {Number(current.balance) > 0 && ` · ${formatMoney(Number(current.balance))}`}
-                      {Number(current.balance) < 0 && ` · Excess ${formatMoney(-Number(current.balance))}`}
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {foreign(current) ? (
-                    <Pill tone="slate"><Building2 className="mr-1 inline size-3" />Stay at {current.branch_name}</Pill>
-                  ) : current.status === 'reserved' ? (
-                    <>
-                      <Button t={t} onClick={() => setCheckingIn(current)}>
-                        <LogIn className="size-3.5" /> Check in
-                      </Button>
-                      {/* Give the reserved room to a different client — the
-                          check-in form opens on it and asks whether their
-                          booking loses the room or moves. Only the
-                          receptionist's desk has the check-in route. */}
-                      {current.room != null && me.role === 'branch_receptionist' && (
-                        <Button
-                          t={t} variant="ghost"
-                          onClick={() => nav(`${homePath(me)}/register-client/check-in`, { state: { room: current.room } })}
-                        >
-                          <UserPlus className="size-3.5" /> Check in another client
-                        </Button>
-                      )}
-                    </>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-3">
-                <div className="text-xs">
-                  <p className={t.muted}>Billed</p>
-                  <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(live.billed)}</p>
-                </div>
-                <div className="text-xs">
-                  <p className={t.muted}>Paid</p>
-                  <p className="mt-0.5 text-base font-semibold tabular-nums">{formatMoney(live.paid)}</p>
-                </div>
-                <div className="text-xs">
-                  <p className={t.muted}>Balance</p>
-                  <p className={`mt-0.5 text-base font-bold tabular-nums ${balClass(live.balance)}`}>
-                    {balText(live.balance)}
-                  </p>
-                </div>
+            {(c.suspended || hasCredit || Number(c.credit) > 0 || c.cleared || c.clear_pending
+              || (c.in_house && current?.status !== 'occupied')
+              || (live.balance > 0 && Number(current?.balance ?? 0) !== live.balance)
+              || (current?.packages?.length ?? 0) > 0) && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {c.suspended && <Pill tone="red">Suspended</Pill>}
+                {hasCredit && <Pill tone="amber">Out on credit{owed > 0 ? ` · owes ${formatMoney(owed)}` : ''}</Pill>}
+                {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
+                {live.balance > 0 && Number(current?.balance ?? 0) !== live.balance && (
+                  <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
+                )}
+                {c.in_house && current?.status !== 'occupied' && <Pill tone="blue">In house now</Pill>}
+                {c.cleared && <Pill tone="slate">History cleared</Pill>}
+                {c.clear_pending && <Pill tone="amber">History clear pending</Pill>}
+                {(current?.packages ?? []).map((x) => (
+                  <Pill key={x.id} tone="slate"><Package className="mr-1 inline size-3" />{x.name}</Pill>
+                ))}
               </div>
             )}
           </div>
-
-          {/* RIGHT — the client, with contacts and account actions folded
-              into a dropdown. */}
-          <div className={`lg:border-l lg:pl-6 ${t.sidebarDivider}`}>
-            <ProfileHead t={t} c={c} live={live} current={current} hasCredit={hasCredit} owed={owed} bookingCount={bookings?.length ?? c.bookings} />
-            <button
-              type="button"
-              onClick={() => setProfileOpen((o) => !o)}
-              aria-expanded={profileOpen}
-              className={`relative mt-3 flex w-full items-center gap-2 border-t pt-3 text-xs font-semibold transition hover:opacity-70 ${t.sidebarDivider} ${t.muted}`}
-            >
-              <Contact className="size-3.5" /> Profile details
-              <ChevronDown className={`ml-auto size-4 transition-transform ${profileOpen ? 'rotate-180' : ''}`} />
-            </button>
-            <AnimatePresence initial={false}>
-              {profileOpen && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.25 }}
-                  className="relative overflow-hidden"
-                >
-                  <ProfileMeta t={t} c={c} />
-                  {local && (
-                    <div className="relative mt-4 flex flex-wrap gap-2">
-                      <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
-                        <Pencil className="size-3.5" /> Edit details
-                      </Button>
-                      {c.suspended ? (
-                        <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
-                          <Check className="size-3.5" /> Reinstate account
-                        </Button>
-                      ) : (
-                        <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
-                          <Ban className="size-3.5" /> Suspend account
-                        </Button>
-                      )}
-                      <Button t={t} variant="ghost" onClick={() => setClearing(true)} disabled={c.clear_pending}>
-                        <Eraser className="size-3.5" /> {c.clear_pending ? 'Reset pending approval' : 'Reset client'}
-                      </Button>
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          <button
+            type="button"
+            onClick={() => setProfileOpen((o) => !o)}
+            aria-expanded={profileOpen}
+            aria-label="Profile details"
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold transition hover:brightness-95 dark:hover:brightness-125 ${t.radius} ${t.chip}`}
+          >
+            <Contact className="size-3.5" /><span className="hidden sm:inline">Details</span>
+            <ChevronDown className={`size-3.5 transition-transform ${profileOpen ? 'rotate-180' : ''}`} />
+          </button>
         </div>
+
+        {/* Live-stay strip — room, dates and money as cells, two-up on
+            phones to five across on wide screens. No stay: the strip
+            carries the client's all-time figures instead. */}
+        <div id="cp-current" className="relative mt-4 scroll-mt-24">
+          {current ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              <MiniStat
+                t={t} icon={BedDouble} label="Room"
+                value={current.room_name ?? 'Not allocated'}
+                hint={[current.kind_label, roomInfo?.type_label, system ? current.branch_name : ''].filter(Boolean).join(' · ') || undefined}
+              />
+              <MiniStat
+                t={t} icon={CalendarClock} label="Stay"
+                value={`${fmtD(current.start)} – ${fmtD(current.end)}`}
+                hint={`${stayLength(current)}${current.status === 'occupied' && current.kind !== 'day_rest' ? ` · ${nightsLeft} left` : ''}`}
+              />
+              <div className={`min-w-0 px-3 py-2.5 ${t.radius} ${t.chip}`}>
+                <p className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${t.muted}`}>
+                  <Receipt className="size-3 shrink-0" /> Billed
+                </p>
+                <p className="mt-0.5 flex items-center gap-1 text-sm font-semibold tabular-nums">
+                  {formatMoney(current.bill)}
+                  {!foreign(current) && (
+                    <button
+                      type="button" onClick={() => setBilling(current)}
+                      title="Edit the billing price" aria-label="Edit the billing price"
+                      className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                    >
+                      <Pencil className="size-3" />
+                    </button>
+                  )}
+                </p>
+              </div>
+              <MiniStat t={t} icon={Banknote} label="Paid" value={formatMoney(current.paid)} />
+              <MiniStat
+                t={t} icon={Wallet} label="Balance"
+                value={balText(todayBal)}
+                tone={balClass(todayBal)}
+                hint={Number(current.balance) !== todayBal ? `as per ${fmtD(current.end)} · ${balText(Number(current.balance))}` : undefined}
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              <MiniStat t={t} icon={Receipt} label="Billed" value={formatMoney(live.billed)} />
+              <MiniStat t={t} icon={Banknote} label="Paid" value={formatMoney(live.paid)} />
+              <MiniStat t={t} icon={Wallet} label="Balance" value={balText(live.balance)} tone={balClass(live.balance)} />
+            </div>
+          )}
+
+          {/* Reserved stays offer check-in here; a foreign stay just flags
+              the branch it lives at. Giving the room to another client opens
+              the check-in form on it — only the receptionist's desk has that
+              route. */}
+          {current && (foreign(current) || current.status === 'reserved') && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {foreign(current) ? (
+                <Pill tone="slate"><Building2 className="mr-1 inline size-3" />Stay at {current.branch_name}</Pill>
+              ) : (
+                <>
+                  <Button t={t} onClick={() => setCheckingIn(current)}>
+                    <LogIn className="size-3.5" /> Check in
+                  </Button>
+                  {current.room != null && me.role === 'branch_receptionist' && (
+                    <Button
+                      t={t} variant="ghost"
+                      onClick={() => nav(`${homePath(me)}/register-client/check-in`, { state: { room: current.room } })}
+                    >
+                      <UserPlus className="size-3.5" /> Check in another client
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Details — the client's contacts, notes and account actions,
+            folded behind the header's toggle. Multi-stay clients also get
+            their lifetime figures here. */}
+        <AnimatePresence initial={false}>
+          {profileOpen && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="relative overflow-hidden"
+            >
+              <div className={`mt-4 border-t pt-1 ${t.sidebarDivider}`}>
+                {(bookings?.length ?? c.bookings) > 1 && (
+                  <p className={`mt-3 text-xs ${t.muted}`}>
+                    All stays billed {formatMoney(live.billed)} · paid {formatMoney(live.paid)} · {c.nights} {c.nights === 1 ? 'night' : 'nights'}
+                  </p>
+                )}
+                <ProfileMeta t={t} c={c} />
+                {local && (
+                  <div className="relative mt-4 flex flex-wrap gap-2">
+                    <Button t={t} variant="ghost" onClick={() => setEditing(true)}>
+                      <Pencil className="size-3.5" /> Edit details
+                    </Button>
+                    {c.suspended ? (
+                      <Button t={t} variant="ghost" busy={acting} onClick={() => void reinstate()}>
+                        <Check className="size-3.5" /> Reinstate account
+                      </Button>
+                    ) : (
+                      <Button t={t} variant="danger" onClick={() => setSuspending(true)}>
+                        <Ban className="size-3.5" /> Suspend account
+                      </Button>
+                    )}
+                    <Button t={t} variant="ghost" onClick={() => setClearing(true)} disabled={c.clear_pending}>
+                      <Eraser className="size-3.5" /> {c.clear_pending ? 'Reset pending approval' : 'Reset client'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Desk notes on the live stay — the guest's own notes, notes on its
             payments and the referral's note. They only show while the stay is
@@ -1265,48 +1266,24 @@ function ClientPortal({ t, c, base, charge, th, rooms, me, system, readOnly, onC
   )
 }
 
-/** The client's identity block in the card's right column — avatar and name,
- *  since and stay count, status pills. Money figures appear once: the centre
- *  column's strip when it covers the balance, a muted line for lifetime
- *  totals on multi-stay clients. */
-function ProfileHead({ t, c, live, current, hasCredit, owed, bookingCount }: {
+/** A stat cell in the profile card's strip — a small icon-label over the
+ *  value, with an optional muted hint line underneath. `tone` recolours the
+ *  value — the balance cell uses it for the amber/excess/settled tones. */
+function MiniStat({ t, icon: Icon, label, value, hint, tone }: {
   t: WorkspaceTheme
-  c: ClientRow
-  live: { billed: number; paid: number; balance: number }
-  current: Booking | null
-  hasCredit: boolean
-  /** Still owed across out-on-credit stays — the pill carries the amount. */
-  owed: number
-  bookingCount: number
+  icon: LucideIcon
+  label: string
+  value: ReactNode
+  hint?: string
+  tone?: string
 }) {
   return (
-    <div className="relative">
-      <div className="flex items-center gap-3">
-        <span className={`grid size-12 shrink-0 place-items-center text-base font-bold ${t.radius} ${t.iconBox}`}>
-          {initials(c.name)}
-        </span>
-        <div className="min-w-0">
-          <p className={`text-[11px] font-medium uppercase tracking-wider ${t.muted}`}>Client</p>
-          <h2 className={`mt-0.5 truncate text-xl ${t.heading}`}>{c.name}</h2>
-        </div>
-      </div>
-      <p className={`mt-2.5 text-xs ${t.muted}`}>
-        Client since {formatDate(c.since)} · {c.stays} {c.stays === 1 ? 'stay' : 'stays'} · {c.nights} {c.nights === 1 ? 'night' : 'nights'}
+    <div className={`min-w-0 px-3 py-2.5 ${t.radius} ${t.chip}`}>
+      <p className={`flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider ${t.muted}`}>
+        <Icon className="size-3 shrink-0" /> <span className="truncate">{label}</span>
       </p>
-      {bookingCount > 1 && (
-        <p className={`mt-0.5 text-xs ${t.muted}`}>All stays billed {formatMoney(live.billed)} · paid {formatMoney(live.paid)}</p>
-      )}
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {c.suspended && <Pill tone="red">Suspended</Pill>}
-        {hasCredit && <Pill tone="amber">Out on credit{owed > 0 ? ` · owes ${formatMoney(owed)}` : ''}</Pill>}
-        {Number(c.credit) > 0 && <Pill tone="green">Advance {formatMoney(c.credit)}</Pill>}
-        {live.balance > 0 && Number(current?.balance ?? 0) !== live.balance && (
-          <Pill tone="amber">Balance {formatMoney(live.balance)}</Pill>
-        )}
-        {c.in_house && current?.status !== 'occupied' && <Pill tone="blue">In house now</Pill>}
-        {c.cleared && <Pill tone="slate">History cleared</Pill>}
-        {c.clear_pending && <Pill tone="amber">History clear pending</Pill>}
-      </div>
+      <p className={`mt-0.5 truncate text-sm font-semibold tabular-nums ${tone ?? ''}`}>{value}</p>
+      {hint && <p className={`mt-0.5 truncate text-[10px] ${t.muted}`}>{hint}</p>}
     </div>
   )
 }
@@ -1364,7 +1341,31 @@ function VouchersBody({ t, vouchers, loading, th, ckey }: {
   if (!vouchers.length)
     return <Empty t={t} icon={Ticket} title="No vouchers yet" text="Advance payments kept at checkout and credit from room changes appear here — they never expire and redeem on a future stay." />
   return (
-    <div className="overflow-x-auto">
+    <>
+      {/* Small screens — each voucher is a stacked row; the table needs
+          desktop width so it stays an `lg` feature. */}
+      <div className={`divide-y lg:hidden ${t.sidebarDivider}`}>
+        {vouchers.map((v) => (
+          <div key={v.id} className="py-3 first:pt-0 last:pb-0">
+            <div className="flex items-start justify-between gap-2">
+              <p className="min-w-0 truncate text-xs font-semibold"><Ticket className="mr-1 inline size-3" />{v.code}</p>
+              <p className="shrink-0 text-sm font-bold tabular-nums">{formatMoney(v.amount)}</p>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <Pill tone={v.kind === 'advance' ? 'blue' : 'slate'}>{v.kind_label}</Pill>
+              {v.redeemed_at
+                ? <Pill tone="slate">Redeemed{v.redeemed_booking ? ` on #${v.redeemed_booking}` : ''} {fmtD(v.redeemed_at)}</Pill>
+                : <Pill tone="green">Active</Pill>}
+            </div>
+            <p className={`mt-1.5 text-[11px] ${t.muted}`}>
+              Issued {fmtDT(v.created_at)} · Booking #{v.booking} · {v.room}
+              {v.key && v.key !== ckey && ` — to ${v.guest_name}`}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      <div className="hidden overflow-x-auto lg:block">
       <table className="w-full min-w-[40rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
@@ -1396,7 +1397,51 @@ function VouchersBody({ t, vouchers, loading, th, ckey }: {
           ))}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
+  )
+}
+
+/** A transaction's action icons — correct, null, reprint. They sit in the
+ *  mobile row's corner and in the table's trailing cell. */
+function TxnActions({ t, x, foreign, onEdit, onVoid }: {
+  t: WorkspaceTheme
+  x: Txn
+  foreign?: (b: Booking) => boolean
+  onEdit?: (x: Txn) => void
+  onVoid?: (x: Txn) => void
+}) {
+  const src = x.src
+  return (
+    <span className="flex shrink-0 justify-end gap-1">
+      {onEdit && x.pay && !x.voided && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && x.pay.p.method !== 'balance' && !foreign?.(x.pay.b) && (
+        <button
+          type="button" onClick={() => onEdit(x)}
+          title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
+          className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
+        >
+          <Pencil className="size-3.5" />
+        </button>
+      )}
+      {onVoid && x.pay && !x.voided && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
+        <button
+          type="button" onClick={() => onVoid(x)}
+          title="Null this payment — it stops counting as money" aria-label={`Null the ${formatMoney(x.amount)} payment`}
+          className={`inline-grid size-7 place-items-center text-rose-500 ${t.radius} ${t.iconButton}`}
+        >
+          <Ban className="size-3.5" />
+        </button>
+      )}
+      {src && (
+        <button
+          type="button" onClick={() => void printPaymentReceipt(src.b, src.p, { reprint: true })}
+          title="Reprint receipt" aria-label={`Reprint the receipt for ${formatMoney(x.amount)}`}
+          className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
+        >
+          <Printer className="size-3.5" />
+        </button>
+      )}
+    </span>
   )
 }
 
@@ -1419,7 +1464,37 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
   if (!txns.length)
     return <Empty t={t} icon={Wallet} title="No transactions yet" text="Deposits and payments recorded on this client's bookings will appear here." />
   return (
-    <div className="overflow-x-auto">
+    <>
+      {/* Small screens — each transaction is a stacked row; the table needs
+          desktop width so it stays an `lg` feature. */}
+      <div className={`divide-y lg:hidden ${t.sidebarDivider}`}>
+        {txns.map((x) => (
+          <div key={x.id} className={`py-3 first:pt-0 last:pb-0 ${x.voided ? 'opacity-60' : ''}`}>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="min-w-0 text-xs font-semibold">
+                {fmtDT(x.date)}
+                {x.at.slice(0, 16) !== x.date.slice(0, 16) && (
+                  <span className={`ml-1 font-normal ${t.muted}`}>rec. {fmtDT(x.at)}</span>
+                )}
+              </p>
+              <p className={`shrink-0 text-sm font-bold tabular-nums ${x.voided ? 'line-through' : ''}`}>{formatMoney(x.amount)}</p>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+              <Pill tone={x.kind === 'Deposit' ? 'amber' : 'green'}>{x.kind}</Pill>
+              {x.voided && <Pill tone="red">Nulled</Pill>}
+              <span className={t.muted}>{x.detail}</span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <p className={`min-w-0 truncate text-[11px] ${t.muted}`}>
+                {[x.ref, x.payer].filter(Boolean).join(' · ') || '—'}
+              </p>
+              <TxnActions t={t} x={x} foreign={foreign} onEdit={onEdit} onVoid={onVoid} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="hidden overflow-x-auto lg:block">
       <table className="w-full min-w-[46rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
@@ -1433,9 +1508,7 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
           </tr>
         </thead>
         <tbody>
-          {txns.map((x) => {
-            const src = x.src
-            return (
+          {txns.map((x) => (
             <tr key={x.id} className={`border-b last:border-b-0 ${t.sidebarDivider} ${x.voided ? 'opacity-60' : ''}`}>
               <td className="whitespace-nowrap px-3 py-2.5 text-xs">
                 {fmtDT(x.date)}
@@ -1454,42 +1527,14 @@ function TxnsBody({ t, txns, loading, th, foreign, onEdit, onVoid }: {
               <td className="px-3 py-2.5 text-xs">{x.payer}</td>
               <td className={`whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold ${x.voided ? 'line-through' : ''}`}>{formatMoney(x.amount)}</td>
               <td className="px-1 py-2 text-right">
-                <span className="flex justify-end gap-1">
-                  {onEdit && x.pay && !x.voided && x.pay.p.method !== 'later' && x.pay.p.method !== 'voucher' && x.pay.p.method !== 'balance' && !foreign?.(x.pay.b) && (
-                    <button
-                      type="button" onClick={() => onEdit(x)}
-                      title="Correct payment" aria-label={`Correct the ${formatMoney(x.amount)} payment`}
-                      className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
-                    >
-                      <Pencil className="size-3.5" />
-                    </button>
-                  )}
-                  {onVoid && x.pay && !x.voided && x.pay.p.method !== 'voucher' && !foreign?.(x.pay.b) && (
-                    <button
-                      type="button" onClick={() => onVoid(x)}
-                      title="Null this payment — it stops counting as money" aria-label={`Null the ${formatMoney(x.amount)} payment`}
-                      className={`inline-grid size-7 place-items-center text-rose-500 ${t.radius} ${t.iconButton}`}
-                    >
-                      <Ban className="size-3.5" />
-                    </button>
-                  )}
-                  {src && (
-                    <button
-                      type="button" onClick={() => void printPaymentReceipt(src.b, src.p, { reprint: true })}
-                      title="Reprint receipt" aria-label={`Reprint the receipt for ${formatMoney(x.amount)}`}
-                      className={`inline-grid size-7 place-items-center ${t.radius} ${t.iconButton}`}
-                    >
-                      <Printer className="size-3.5" />
-                    </button>
-                  )}
-                </span>
+                <TxnActions t={t} x={x} foreign={foreign} onEdit={onEdit} onVoid={onVoid} />
               </td>
             </tr>
-            )
-          })}
+          ))}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -1506,8 +1551,76 @@ function HistoryBody({ t, bookings, loading, th, charge, foreign, onEditBill }: 
   onEditBill: (b: Booking) => void
 }) {
   if (loading) return <Loading t={t} />
+  /** Money actually received on the stay — the deposit plus non-voided payments. */
+  const paidOf = (b: Booking) =>
+    Number(b.deposit ?? 0) + (b.payments ?? []).reduce((n, p) => n + (p.voided_at ? 0 : Number(p.amount)), 0)
   return (
-    <div className="overflow-x-auto">
+    <>
+      {/* Small screens — each stay is a stacked card; the table needs
+          desktop width so it stays an `lg` feature. */}
+      <div className={`divide-y lg:hidden ${t.sidebarDivider}`}>
+        {(bookings ?? []).map((b) => {
+          const paid = paidOf(b)
+          return (
+            <div key={b.id} className="py-3 first:pt-0 last:pb-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-sm font-semibold">
+                    <BedDouble className="size-4 shrink-0" /><span className="truncate">{b.room_name}</span>
+                  </p>
+                  <p className={`mt-0.5 text-[11px] ${t.muted}`}>
+                    {b.kind_label}{foreign && b.branch_name ? ` · ${b.branch_name}` : ''}
+                  </p>
+                </div>
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  <Pill tone={STATUS_TONE[b.status]}>{b.status_label}</Pill>
+                  {(b.vouchers ?? []).map((v) => (
+                    <Pill key={v.id} tone="amber"><Ticket className="mr-1 inline size-3" />{v.code}</Pill>
+                  ))}
+                </span>
+              </div>
+              <p className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] ${t.muted}`}>
+                <span className="inline-flex items-center gap-1">
+                  <CalendarClock className="size-3" />{fmtD(b.start)} → {fmtD(b.end)} · {stayLength(b)}
+                </span>
+                <span
+                  className="inline-flex items-center gap-1"
+                  title={(b.companions?.length ?? 0) > 0 ? b.companions.map((x) => x.name).join(', ') : undefined}
+                >
+                  <Users className="size-3" />{b.guests} {b.guests === 1 ? 'guest' : 'guests'}
+                  {(b.companions?.length ?? 0) > 0 && ` · with ${b.companions.map((x) => x.name).join(', ')}`}
+                </span>
+              </p>
+              {(b.packages ?? []).map((x) => (
+                <p key={x.id} className={`mt-0.5 text-[11px] ${t.muted}`} title={`${x.payer} · ${formatMoney(x.amount)}`}>
+                  <Package className="mr-1 inline size-3" />{x.name} — {x.payer}
+                </p>
+              ))}
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  {b.status === 'cancelled' ? '—' : (
+                    <>
+                      Billed <span className="tabular-nums">{formatMoney(charge(b))}</span>
+                      {!foreign?.(b) && (
+                        <button
+                          type="button" onClick={() => onEditBill(b)}
+                          title={`Edit booking #${b.id}'s billing price`} aria-label={`Edit booking #${b.id}'s billing price`}
+                          className={`grid size-5 place-items-center ${t.radius} ${t.iconButton}`}
+                        >
+                          <Pencil className="size-3" />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </span>
+                <span className="font-semibold tabular-nums">Paid {paid ? formatMoney(paid) : '—'}</span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="hidden overflow-x-auto lg:block">
       <table className="w-full min-w-[60rem] border-collapse">
         <thead>
           <tr className={`border-b ${t.sidebarDivider}`}>
@@ -1521,7 +1634,7 @@ function HistoryBody({ t, bookings, loading, th, charge, foreign, onEditBill }: 
         </thead>
         <tbody>
           {(bookings ?? []).map((b) => {
-            const paid = Number(b.deposit ?? 0) + (b.payments ?? []).reduce((n, p) => n + (p.voided_at ? 0 : Number(p.amount)), 0)
+            const paid = paidOf(b)
             return (
               <tr key={b.id} className={`border-b align-top last:border-b-0 ${t.sidebarDivider}`}>
                 <td className="px-3 py-3 text-xs">
@@ -1573,7 +1686,8 @@ function HistoryBody({ t, bookings, loading, th, charge, foreign, onEditBill }: 
           })}
         </tbody>
       </table>
-    </div>
+      </div>
+    </>
   )
 }
 

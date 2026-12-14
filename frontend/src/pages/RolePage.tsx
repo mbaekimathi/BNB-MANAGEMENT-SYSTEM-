@@ -116,16 +116,16 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
     <div className="space-y-6">
       {desk ? (
         <>
-          <section className={`relative overflow-hidden p-5 sm:p-7 ${t.radius} ${t.card}`}>
+          <section className={`relative overflow-hidden p-4 sm:p-7 ${t.radius} ${t.card}`}>
             <div className={`pointer-events-none absolute -right-20 -top-24 size-72 rounded-full blur-2xl ${t.glowA}`} />
             <MoodFloaters />
-            <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center">
+            <div className="relative flex flex-col gap-4 sm:gap-6 lg:flex-row lg:items-center">
               <div className="min-w-0 flex-1">
-                <h2 className={`text-2xl sm:text-3xl ${t.heading}`}>
+                <h2 className={`text-xl sm:text-3xl ${t.heading}`}>
                   {greetingFor(now)}, <span className={t.accentText}>{user.first_name}</span>
                   <WavingHand />
                 </h2>
-                <p className={`mt-1 text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
+                <p className={`mt-1 text-xs sm:text-sm ${t.muted}`}>Tap a room to open the guest staying in it.</p>
                 <DeskRoomStats t={t} branch={branchId} />
               </div>
               <DaySessionClock t={t} me={user} basePath={basePath} />
@@ -176,8 +176,8 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
       {isBranchRole(user.role) && !user.branch_detail && <NoBranchNotice t={t} />}
 
       {!desk && <section>
-        <h3 className={`mb-3 text-base ${t.heading}`}>Your tools</h3>
-        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <h3 className={`mb-3 text-sm sm:text-base ${t.heading}`}>Your tools</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
           {modules.map((item, i) => (
             <motion.div
               key={item.slug}
@@ -187,17 +187,17 @@ function Overview({ workspace, user, basePath }: { workspace: Workspace; user: E
             >
               <Link
                 to={`${basePath}/${item.slug}`}
-                className={`group flex h-full flex-col gap-4 p-5 transition-all duration-300 ${t.radius} ${t.card} ${t.cardHover}`}
+                className={`group flex h-full flex-col gap-2.5 p-3.5 transition-all duration-300 sm:gap-4 sm:p-5 ${t.radius} ${t.card} ${t.cardHover}`}
               >
                 <div className="flex items-start justify-between">
-                  <span className={`grid size-11 place-items-center ${t.radius} ${t.iconBox}`}>
-                    <item.icon className="size-5" />
+                  <span className={`grid size-9 place-items-center sm:size-11 ${t.radius} ${t.iconBox}`}>
+                    <item.icon className="size-4 sm:size-5" />
                   </span>
                   <ArrowUpRight className={`size-4 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 ${t.muted}`} />
                 </div>
                 <div>
-                  <p className={`text-base ${t.heading}`}>{item.label}</p>
-                  <p className={`mt-1 text-sm ${t.muted}`}>{item.description}</p>
+                  <p className={`text-sm sm:text-base ${t.heading}`}>{item.label}</p>
+                  <p className={`mt-1 text-xs sm:text-sm ${t.muted}`}>{item.description}</p>
                 </div>
               </Link>
             </motion.div>
@@ -381,17 +381,17 @@ function DeskRoomStats({ t, branch }: { t: WorkspaceTheme; branch?: number }) {
   const ready = !!rooms.data
   const order: RoomState[] = ['free', 'occupied', 'reserved', 'unavailable']
   return (
-    <div className="relative mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+    <div className="relative mt-4 grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2 sm:mt-5 sm:grid-cols-4 sm:gap-3">
       {order.map((s) => {
         const look = ROOM_STATE_LOOKS[s]
         return (
-          <div key={s} className={`flex items-center gap-3 bg-gradient-to-br p-3 ${t.radius} ${look.wash} ${look.edge} to-transparent`}>
-            <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${look.chip}`}>
-              <look.icon className="size-4" />
+          <div key={s} className={`flex items-center gap-2 bg-gradient-to-br p-2 sm:gap-3 sm:p-3 ${t.radius} ${look.wash} ${look.edge} to-transparent`}>
+            <span className={`grid size-7 shrink-0 place-items-center rounded-lg sm:size-9 ${look.chip}`}>
+              <look.icon className="size-3.5 sm:size-4" />
             </span>
             <div className="min-w-0">
-              <p className={`text-lg leading-tight tabular-nums sm:text-xl ${t.heading}`}>{ready ? counts[s] : '—'}</p>
-              <p className={`text-[11px] ${t.muted}`}>{s === 'unavailable' ? 'Suspended' : look.label}</p>
+              <p className={`text-base leading-tight tabular-nums sm:text-xl ${t.heading}`}>{ready ? counts[s] : '—'}</p>
+              <p className={`text-[10px] sm:text-[11px] ${t.muted}`}>{s === 'unavailable' ? 'Suspended' : look.label}</p>
             </div>
           </div>
         )
@@ -734,12 +734,12 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
   const loading = (rooms.loading || bookings.loading) && !rooms.data
   const error = rooms.error || bookings.error
 
-  const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
+  const th = `px-2 py-2 text-left text-[10px] font-medium uppercase tracking-wider sm:px-3 sm:py-2.5 sm:text-[11px] ${t.muted}`
 
   return (
     <section>
       <div className="mb-3 flex items-end justify-between gap-2">
-        <h3 className={`text-base ${t.heading}`}>Rooms</h3>
+        <h3 className={`text-sm sm:text-base ${t.heading}`}>Rooms</h3>
         <span className={`text-xs ${t.muted}`}>
           {loading ? 'Loading…' : error || (query ? `${list.length} of ${rows.length} rooms` : `${rows.length} rooms`)}
         </span>
@@ -761,7 +761,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search room, type or guest"
-            className={`h-10 w-full bg-transparent pl-9 pr-3 text-sm outline-none focus:ring-2 ${t.radius} ${t.chip} ${t.ring}`}
+            className={`h-9 w-full bg-transparent pl-9 pr-3 text-xs outline-none focus:ring-2 sm:h-10 sm:text-sm ${t.radius} ${t.chip} ${t.ring}`}
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -813,22 +813,22 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
           <div key={g.type} className="mb-6 last:mb-0">
             {g.look && (
               <div className="mb-2 flex items-center gap-2">
-                <span className={`grid size-6 place-items-center rounded-md ${g.look.chip}`}>
-                  <g.look.icon className="size-3.5" />
+                <span className={`grid size-5 place-items-center rounded-md sm:size-6 ${g.look.chip}`}>
+                  <g.look.icon className="size-3 sm:size-3.5" />
                 </span>
-                <h4 className={`text-sm ${t.heading}`}>{g.label} rooms</h4>
-                <span className={`text-[11px] ${t.muted}`}>{g.rows.length}</span>
+                <h4 className={`text-xs sm:text-sm ${t.heading}`}>{g.label} rooms</h4>
+                <span className={`text-[10px] sm:text-[11px] ${t.muted}`}>{g.rows.length}</span>
               </div>
             )}
             {view === 'card' ? (
-              <div className="grid grid-cols-3 gap-2 sm:gap-3 xl:grid-cols-4">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
                 {g.rows.map((row, i) => (
                   <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                 ))}
               </div>
             ) : view === 'list' ? (
               <div className={`overflow-x-auto ${t.radius} ${t.card}`}>
-                <table className="w-full min-w-[70rem] table-fixed border-collapse">
+                <table className="w-full min-w-[52rem] table-fixed border-collapse sm:min-w-[70rem]">
                   <thead>
                     <tr className={`border-b ${t.sidebarDivider}`}>
                       <th className={`w-64 ${th}`}>Room</th>
@@ -847,9 +847,9 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
                 </table>
               </div>
             ) : (
-              <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-2">
+              <div className="-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-2 sm:gap-3">
                 {g.rows.map((row, i) => (
-                  <div key={row.room.id} className="w-52 shrink-0 snap-start sm:w-60">
+                  <div key={row.room.id} className="w-36 shrink-0 snap-start sm:w-60">
                     <RoomTile t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
                   </div>
                 ))}
@@ -900,11 +900,11 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
             ? state === 'free' ? { room: room.id } : undefined
             : { branch: room.branch }
         }
-        className={`group flex h-full flex-col gap-1.5 bg-gradient-to-br p-2.5 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
+        className={`group flex h-full flex-col gap-1 bg-gradient-to-br p-2 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
       >
-        <div className="flex flex-wrap items-start justify-between gap-1.5 sm:flex-nowrap sm:gap-2">
-          <span className={`grid size-7 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${look.chip}`}>
-            <look.icon className="size-4 sm:size-5" />
+        <div className="flex flex-wrap items-start justify-between gap-1 sm:flex-nowrap sm:gap-2">
+          <span className={`grid size-6 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${look.chip}`}>
+            <look.icon className="size-3.5 sm:size-5" />
           </span>
           <div className="flex min-w-0 flex-col items-end gap-1 sm:gap-1.5">
             <span className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-center text-[9px] font-semibold leading-tight sm:gap-1.5 sm:px-2 sm:py-1 sm:text-[10px] ${st.chip}`}>
@@ -928,7 +928,7 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
           </div>
         </div>
         <div className="min-w-0">
-          <p className={`break-words text-sm leading-tight sm:truncate sm:text-lg lg:text-xl ${t.heading}`}>{room.name}</p>
+          <p className={`break-words text-xs leading-tight sm:truncate sm:text-lg lg:text-xl ${t.heading}`}>{room.name}</p>
           <p className={`break-words text-[10px] leading-snug sm:truncate sm:text-xs lg:text-sm ${t.muted}`}>
             {room.type_label}
             {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
@@ -1034,21 +1034,21 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
         occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : st.wash
       } to-transparent`}
     >
-      <td className="max-w-0 px-3 py-2.5">
-        <span className="flex min-w-0 items-center gap-3">
-          <span className={`grid size-9 shrink-0 place-items-center rounded-lg ${look.chip}`}>
-            <look.icon className="size-4" />
+      <td className="max-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
+        <span className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <span className={`grid size-7 shrink-0 place-items-center rounded-lg sm:size-9 ${look.chip}`}>
+            <look.icon className="size-3.5 sm:size-4" />
           </span>
           <span className="min-w-0">
-            <p className={`truncate text-sm ${t.heading}`}>{room.name}</p>
-            <p className={`truncate text-[11px] ${t.muted}`}>
+            <p className={`truncate text-xs sm:text-sm ${t.heading}`}>{room.name}</p>
+            <p className={`truncate text-[10px] sm:text-[11px] ${t.muted}`}>
               {room.type_label}
               {isBranchRole(me.role) || !room.branch_name ? '' : ` · ${room.branch_name}`}
             </p>
           </span>
         </span>
       </td>
-      <td className="max-w-0 px-3 py-2.5">
+      <td className="max-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
         {room.listed_only ? (
           <>
             <p className="truncate text-xs font-medium">
@@ -1068,9 +1068,9 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
           <span className={t.muted}>—</span>
         )}
       </td>
-      <td className="max-w-0 px-3 py-2.5">
+      <td className="max-w-0 px-2 py-2 sm:px-3 sm:py-2.5">
         {guest ? (
-          <p className="flex items-center gap-1.5 text-sm font-medium">
+          <p className="flex items-center gap-1.5 text-xs font-medium sm:text-sm">
             <span className="min-w-0 truncate">{guest.guest_name}</span>
             {bookingHasNotes(guest) && (
               <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" aria-label="Has desk notes" role="img" />
@@ -1080,7 +1080,7 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
           <span className={t.muted}>—</span>
         )}
       </td>
-      <td className={`max-w-0 px-3 py-2.5 text-xs ${guest ? '' : t.muted}`}>
+      <td className={`max-w-0 px-2 py-2 sm:px-3 sm:py-2.5 text-xs ${guest ? '' : t.muted}`}>
         {occ ? (
           <span className="flex min-w-0 items-center gap-1.5">
             {dayRest ? <Hourglass className="size-3 shrink-0 text-violet-500" /> : <Lock className="size-3 shrink-0 text-rose-500" />}
@@ -1100,10 +1100,10 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
           'Ready for the next guest'
         )}
       </td>
-      <td className="px-3 py-2.5">
+      <td className="px-2 py-2 sm:px-3 sm:py-2.5">
         {guest ? <RoomBalance bal={clientBal ?? Number(guest.balance)} /> : <span className={t.muted}>—</span>}
       </td>
-      <td className="px-3 py-2.5">
+      <td className="px-2 py-2 sm:px-3 sm:py-2.5">
         <div className="flex flex-col items-end gap-1">
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-semibold ${st.chip}`}>
             <span className="relative flex size-1.5">

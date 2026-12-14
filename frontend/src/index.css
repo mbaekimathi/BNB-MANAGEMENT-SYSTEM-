@@ -62,8 +62,8 @@
   }
   .dark .grid-pattern {
     background-image:
-      linear-gradient(to right, rgb(255 255 255 / 0.04) 1px, transparent 1px),
-      linear-gradient(to bottom, rgb(255 255 255 / 0.04) 1px, transparent 1px);
+      linear-gradient(to right, rgb(255 255 255 / 0.07) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 0.07) 1px, transparent 1px);
   }
 }
 
@@ -128,7 +128,7 @@
 .dark .sticky-col tr.row-rose > :is(td, th):first-child:not([colspan]),
 .dark .sticky-col-2 tr.row-rose > :is(td, th):nth-child(2):not([colspan]),
 .dark .sticky-col-3 tr.row-rose > :is(td, th):nth-child(3):not([colspan]) {
-  background: #3b1a2a;
+  background: #4d2137;
 }
 .sticky-col tr.row-emerald > :is(td, th):first-child:not([colspan]),
 .sticky-col-2 tr.row-emerald > :is(td, th):nth-child(2):not([colspan]),
@@ -138,7 +138,7 @@
 .dark .sticky-col tr.row-emerald > :is(td, th):first-child:not([colspan]),
 .dark .sticky-col-2 tr.row-emerald > :is(td, th):nth-child(2):not([colspan]),
 .dark .sticky-col-3 tr.row-emerald > :is(td, th):nth-child(3):not([colspan]) {
-  background: #1a3b2a;
+  background: #1d4a33;
 }
 
 /* A floatHead report table's scroll box — the JS sizes it to fill the
