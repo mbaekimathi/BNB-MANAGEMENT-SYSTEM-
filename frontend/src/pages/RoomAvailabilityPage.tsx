@@ -176,7 +176,7 @@ export default function RoomAvailabilityPage({ item, t, me, hidePrice }: { item:
                 text={rows.length ? 'Try a different search or filter.' : 'The branch manager can register rooms from Room management.'}
               />
             ) : (
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {list.map(({ room, occ, next, state }, i) => (
                   <RoomCard key={room.id} t={t} room={room} occ={occ} next={next} state={state} i={i} highlight={room.id === highlight} showBranch={branchFilter === 'all'} hidePrice={hidePrice} />
                 ))}

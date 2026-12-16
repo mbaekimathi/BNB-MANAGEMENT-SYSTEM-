@@ -275,7 +275,7 @@ function RoomCards({ list, onBook, page = 15 }: { list: Room[]; onBook: (r: Room
   const [all, setAll] = useState(false)
   const shown = all ? list : list.slice(0, page)
   return (
-    <div className="mt-1 grid gap-2">
+    <div className="mt-1 grid grid-cols-1 gap-2">
       {shown.map((r) => (
         <button
           key={r.id}

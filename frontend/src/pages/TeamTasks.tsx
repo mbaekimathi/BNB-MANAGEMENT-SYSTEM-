@@ -92,7 +92,7 @@ export function TasksPanel({ t, types, tasks, query, onQuery, onAssign, flash, o
 
   return (
     <>
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <Panel
           t={t}
           title="Task assignments"
@@ -487,7 +487,7 @@ function AssignTaskForm({ t, state, types, team, onClose, onSaved }: {
           </Select>
           {!types.length && <Flash sticky message="Register a task type first — use the New type button on the Task types panel." tone="amber" />}
           <Input t={t} label="Shift day" type="date" value={form.date} onChange={set('date')} error={errors.date} required />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="Start time (optional)" type="time" value={form.start} onChange={set('start')} error={errors.start} />
             <Input t={t} label="End time (optional)" type="time" value={form.end} onChange={set('end')} error={errors.end} />
           </div>

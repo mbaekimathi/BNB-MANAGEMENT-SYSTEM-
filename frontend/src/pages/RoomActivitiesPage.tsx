@@ -325,7 +325,7 @@ function ActivityFormDialog({ t, editing, company, branches, onClose, onSaved }:
         </header>
 
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Activity details</legend>
             {company && (
               <Select

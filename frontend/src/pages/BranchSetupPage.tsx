@@ -98,7 +98,7 @@ export default function BranchSetupPage({ item, t, me }: { item: NavItem; t: Wor
           <Empty t={t} icon={Building2} title="No branches registered yet" text="Register your first BnB branch, then create a manager login for it." />
         </section>
       ) : (
-        <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
           {branches.data.map((b) => (
             <BranchCard
               key={b.id}
@@ -396,7 +396,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
           </div>
 
           {mode === 'existing' ? (
-            <fieldset className="grid gap-3">
+            <fieldset className="grid grid-cols-1 gap-3">
               <legend className={`mb-1 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Promote a staff member</legend>
               <Select t={t} label="Staff member" value={pick} onChange={(e) => setPick(e.target.value)} error={errors.pick} required>
                 <option value="">Choose…</option>
@@ -426,7 +426,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
                 </div>
               </section>
 
-              <fieldset className="grid gap-3 sm:grid-cols-2">
+              <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Manager details</legend>
                 <Input t={t} label="First name" value={form.first_name} onChange={set('first_name')} error={errors.first_name} required />
                 <Input t={t} label="Last name" value={form.last_name} onChange={set('last_name')} error={errors.last_name} required />
@@ -437,7 +437,7 @@ function ManagerForm({ t, branch, staff, onClose, onSaved }: ManagerDialogProps 
                 <PhoneInput t={t} label="Phone number" value={form.phone} onChange={(v) => setForm((f) => ({ ...f, phone: v }))} error={errors.phone} required />
               </fieldset>
 
-              <fieldset className="grid gap-3 sm:grid-cols-2">
+              <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Sign-in</legend>
                 <div>
                   <Input

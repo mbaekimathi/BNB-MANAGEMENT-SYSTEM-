@@ -116,7 +116,7 @@ function DetailsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; onS
             <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void pickPhoto(e.target.files?.[0]); e.target.value = '' }} />
           </div>
         </section>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input t={t} label="Branch name" value={form.name} onChange={set('name')} error={p.errors.name} required />
           <PhoneInput t={t} label="Branch phone number" value={form.phone} onChange={(v) => setForm((f) => ({ ...f, phone: v }))} error={p.errors.phone} required />
           <Input t={t} label="Branch email" type="email" value={form.email} onChange={set('email')} error={p.errors.email} required />
@@ -208,7 +208,7 @@ function PaymentsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
     <Panel t={t}>
       <form onSubmit={submit} className="space-y-5">
         <SectionTitle t={t} icon={CreditCard} title="Branch payments" text="Which payment methods the front desk accepts — a method switched off disappears from payment sections and reports." />
-        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
           <Toggle t={t} on={form.mpesa_enabled} onChange={on('mpesa_enabled')} label="M-Pesa" hint="Till or paybill mobile payments." />
           <Toggle t={t} on={form.cash_enabled} onChange={on('cash_enabled')} label="Cash" hint="Walk-in cash payments." />
           <Toggle t={t} on={form.card_enabled} onChange={on('card_enabled')} label="Card (Visa)" hint="POS or online card payments." />
@@ -298,7 +298,7 @@ function ChannelsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
         <div className="space-y-4">
           <Toggle t={t} on={form.sms_enabled} onChange={on('sms_enabled')} label="SMS" hint="Text messages for confirmations and reminders." />
           {form.sms_enabled && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input t={t} label="Sender name (max 11 chars)" value={form.sms_sender_id} onChange={set('sms_sender_id')} error={p.errors.sms_sender_id} maxLength={11} placeholder="e.g. WESTHOUSE" />
               <Input t={t} label="SMS provider username" value={form.sms_api_username} onChange={set('sms_api_username')} error={p.errors.sms_api_username} placeholder="e.g. sandbox" />
               <div className="sm:col-span-2">
@@ -310,7 +310,7 @@ function ChannelsPanel({ t, profile, onSaved }: T & { profile: BranchProfile; on
         <div className="space-y-4">
           <Toggle t={t} on={form.whatsapp_enabled} onChange={on('whatsapp_enabled')} label="WhatsApp" hint="Chat guests on the branch WhatsApp line." />
           {form.whatsapp_enabled && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <PhoneInput t={t} label="WhatsApp number" value={form.whatsapp_number} onChange={(v) => setForm((f) => ({ ...f, whatsapp_number: v }))} error={p.errors.whatsapp_number} />
               <Input t={t} label="WhatsApp API key" value={form.whatsapp_api_key} onChange={set('whatsapp_api_key')} error={p.errors.whatsapp_api_key} {...keyProps} />
             </div>
@@ -416,22 +416,22 @@ function TimePanel({ t, profile, onSaved }: T & { profile: BranchProfile; onSave
       <form onSubmit={submit} className="space-y-6">
         <section className="space-y-5">
           <SectionTitle t={t} icon={Clock} title="Branch time" text="When the branch opens and the window guests can check in and out." />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="Opening time" type="time" value={form.opens_at} onChange={set('opens_at')} error={p.errors.opens_at} />
             <Input t={t} label="Closing time" type="time" value={form.closes_at} onChange={set('closes_at')} error={p.errors.closes_at} />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="Guest check-in from" type="time" value={form.checkin_from} onChange={set('checkin_from')} error={p.errors.checkin_from} />
             <Input t={t} label="Guest check-out by" type="time" value={form.checkout_by} onChange={set('checkout_by')} error={p.errors.checkout_by} />
           </div>
         </section>
         <section className={`space-y-4 border-t pt-5 ${t.sidebarDivider}`}>
           <SectionTitle t={t} icon={Clock} title="Staff shift" text="The expected clock-in and clock-out times, and the roles they apply to." />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="Shift clock-in" type="time" value={form.shift_clock_in} onChange={set('shift_clock_in')} error={p.errors.shift_clock_in} />
             <Input t={t} label="Shift clock-out" type="time" value={form.shift_clock_out} onChange={set('shift_clock_out')} error={p.errors.shift_clock_out} />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {BRANCH_ROLES.map((role) => (
               <Toggle
                 key={role} t={t} on={shiftRoles.includes(role)} onChange={toggleRole(role)}

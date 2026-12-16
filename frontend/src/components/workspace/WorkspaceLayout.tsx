@@ -16,6 +16,7 @@ import { dayBound, elapsed, fmtT, useNow, usePoll } from '../../lib/time'
 import { PROFILE_ITEM, type NavItem, type Workspace } from '../../lib/workspaces'
 import { isBranchRole, isDeskAccount } from '../../lib/roles'
 import { InstallAppButton } from '../InstallApp'
+import { OfflineBanner } from '../OfflineBanner'
 import { Avatar } from './Avatar'
 import { ClearRequestNags } from './ClearRequestNags'
 import { DepartureNags } from './DepartureNags'
@@ -1099,6 +1100,7 @@ export function WorkspaceLayout({ workspace, user, basePath, active, module, acc
 
         <main className="flex-1 px-4 pb-28 pt-6 sm:px-6 md:pb-10 lg:px-8">
           <div className="mx-auto w-full max-w-7xl">
+            <OfflineBanner t={t} />
             <TillGate workspace={workspace} user={user} basePath={basePath} />
             <AttendanceGate workspace={workspace} user={user} basePath={basePath} onLogout={onLogout} />
             <StaffCodeGate t={t} />

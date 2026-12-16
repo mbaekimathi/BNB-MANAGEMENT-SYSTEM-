@@ -24,10 +24,30 @@ Both entries are installable progressive web apps — open them in Chrome/Edge a
 | **Haven Chat** | `/chat.html` | Just the WhatsApp-style front-desk chat — install it separately (receptionist role required). |
 
 `frontend/public/manifest*.json` hold the per-app name/icon/scope, `frontend/public/sw.js` is the
-shared service worker (network-first for pages, cache-first for hashed assets, never caches
-`/api`, `/site-admin`, `/media` or dev modules). The apartment icons are generated — regenerate with
+shared service worker (network-first for pages, cache-first for hashed assets and `/media` uploads,
+never caches `/api`, `/site-admin` or dev modules). The apartment icons are generated — regenerate with
 `python frontend/scripts/generate_icons.py` after changing `frontend/public/favicon.svg` too.
 On iPhone/iPad install via Share → Add to Home Screen.
+
+## Offline support
+
+The apps keep working through connection drops — useful when the desk loses Wi-Fi mid-shift:
+
+- **Reads** — every successful GET writes through to an IndexedDB cache (`frontend/src/lib/offline/cache.ts`),
+  scoped to the signed-in employee, with per-endpoint freshness windows (reference data a week,
+  transaction lists a day). A GET that gets no network response serves its last good answer instead
+  of erroring, so boards and registers still render offline.
+- **Writes** — a mutation that gets no response (check-in, payment, expense, drawing, clock-in…)
+  parks in an IndexedDB outbox (`frontend/src/lib/offline/queue.ts`) instead of failing. Entries
+  replay oldest-first when connectivity returns — FIFO so a check-in always lands before the payment
+  that followed it. Server rejections on replay aren't retried blindly: they mark the entry *failed*
+  and sit in the banner's Review list for a manual retry or discard. Photo/file bodies (FormData)
+  survive the round trip — IndexedDB stores the files whole. Auth calls never queue.
+- **Connection state** — `navigator.onLine` plus observed request health (a dead server counts as
+  offline too). A banner in the workspace and in Haven Chat reports it all: offline notice, queued
+  count, sync progress and failed-entry review. After a successful sync, mounted pages refetch
+  automatically (`haven:offline-synced` event → `useApi`).
+- All of it lives behind the shared axios instance in `lib/api.ts` — no per-page wiring needed.
 
 ## Google Sheets — one live sheet per branch
 
@@ -56,7 +76,7 @@ mysql -u root -p < database/create_database.sql   # creates bnb_management + bnb
 
 Change the `change-me` password in that file (or with `ALTER USER`) and use the same value in `backend/.env`.
 
-### 2. Backend (port 8000)
+### 2. Backend (port 8010, `BNB_API_PORT` to change)
 
 ```bash
 cd backend
@@ -65,7 +85,7 @@ pip install -r requirements.txt
 cp .env.example .env                                   # then edit DB_PASSWORD, DJANGO_SECRET_KEY
 python manage.py migrate
 python manage.py createsuperuser                       # first admin account (asks for a 6-digit code)
-python manage.py runserver
+python manage.py runserver 127.0.0.1:8010
 python manage.py test accounts                         # run the tests
 ```
 
@@ -85,7 +105,7 @@ python manage.py test accounts                         # run the tests
 ```bash
 cd frontend
 npm install
-npm run dev        # proxies /api and /site-admin to http://127.0.0.1:8000
+npm run dev        # proxies /api and /site-admin to http://127.0.0.1:8010 (BNB_API_PORT)
 npm run build      # production build in frontend/dist
 ```
 

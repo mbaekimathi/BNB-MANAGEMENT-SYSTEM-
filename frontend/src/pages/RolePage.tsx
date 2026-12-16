@@ -1183,7 +1183,7 @@ function ModuleOverview({ workspace, module, basePath }: { workspace: Workspace;
           </div>
         </div>
       </section>
-      <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {pages.map((item, i) => (
           <motion.div key={item.slug} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 + i * 0.05, duration: 0.4 }}>
             <Link

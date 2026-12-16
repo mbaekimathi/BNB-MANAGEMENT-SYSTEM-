@@ -81,7 +81,7 @@ export function EmployeeRecords({ t, me }: HrPageProps) {
         </Button>
       }
     >
-      <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_11rem_11rem]">
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_11rem_11rem]">
         <div className="relative">
           <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
           <input
@@ -376,7 +376,7 @@ function RegisterEmployeeForm({ t, me, onClose, onSaved }: { t: WorkspaceTheme; 
             </div>
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Personal details</legend>
             <Input t={t} label="First name" autoComplete="off" value={form.first_name} onChange={set('first_name')} error={errors.first_name} required />
             <Input t={t} label="Last name" autoComplete="off" value={form.last_name} onChange={set('last_name')} error={errors.last_name} required />
@@ -387,7 +387,7 @@ function RegisterEmployeeForm({ t, me, onClose, onSaved }: { t: WorkspaceTheme; 
             <Input t={t} label="Phone number" type="tel" autoComplete="off" value={form.phone} onChange={set('phone')} error={errors.phone} required />
           </fieldset>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Work access</legend>
             <div>
               <Input
@@ -409,7 +409,7 @@ function RegisterEmployeeForm({ t, me, onClose, onSaved }: { t: WorkspaceTheme; 
             )}
           </fieldset>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Password</legend>
             <Input t={t} label="Password" type={showPw ? 'text' : 'password'} autoComplete="new-password" value={form.password} onChange={set('password')} error={errors.password} required />
             <Input t={t} label="Confirm password" type={showPw ? 'text' : 'password'} autoComplete="new-password" value={form.confirm_password} onChange={set('confirm_password')} error={errors.confirm_password} required />

@@ -12,7 +12,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="relative min-h-full">
       <AnimatedBackdrop />
-      <div className="mx-auto grid min-h-dvh max-w-[1440px] lg:grid-cols-[1.1fr_1fr]">
+      <div className="mx-auto grid grid-cols-1 min-h-dvh max-w-[1440px] lg:grid-cols-[1.1fr_1fr]">
         <aside className="relative hidden border-r border-slate-900/10 lg:block dark:border-white/5">
           <div className="sticky top-0 h-dvh">
             <div className="absolute left-10 top-10 z-10 xl:left-14">

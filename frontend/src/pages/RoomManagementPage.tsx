@@ -490,7 +490,7 @@ function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t
             </p>
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Room details</legend>
             {company && (
               <Select t={t} label="Branch" value={form.branch} onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))} error={errors.branch} required>
@@ -520,7 +520,7 @@ function RoomFormDialog({ t, editing, company, branches, onClose, onSaved }: { t
           </fieldset>
 
           {editing && (
-            <fieldset className="grid gap-3 sm:grid-cols-2">
+            <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Room status</legend>
               <Select t={t} label="Status" value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as RoomStatus }))} error={errors.status}>
                 <option value="active">Active</option>

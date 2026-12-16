@@ -244,7 +244,7 @@ function CashFlowTab({ t, receipts }: { t: WorkspaceTheme; receipts: KioskReceip
                     ))}
                   </td>
                   <td className="px-2 py-2 text-right">
-                    <span className="grid gap-0.5">
+                    <span className="grid grid-cols-1 gap-0.5">
                       {channels.map((m) => {
                         const v = byMethod(m)
                         return v.amount ? <span key={m} className={`tabular-nums ${TXT[METHOD_META[m].hue]}`}>{formatMoney(v.amount)}</span> : null

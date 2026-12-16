@@ -365,7 +365,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
           {tab === 'profile' ? (
           <section>
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Guest</legend>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input t={t} label="Full name" required value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
               <PhoneInput t={t} label="Phone" value={phone} onChange={setPhone} />
               <EmailInput t={t} label="Email" value={email} onChange={setEmail} />
@@ -391,7 +391,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
           <>
           <section>
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Stay</legend>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Select t={t} label="Room" value={room} onChange={(e) => setRoom(e.target.value)}>
                 {b.kind === 'reservation' && <option value="">Not allocated</option>}
                 {roomPicks.map((r) => (
@@ -421,7 +421,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
             </button>
             {stampsOpen && (
               <>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Input t={t} label="Registered" type="datetime-local" required value={registered} onChange={(e) => setRegistered(e.target.value)} />
                   <Input t={t} label="Checked out" type="datetime-local" value={actualEnd} onChange={(e) => setActualEnd(e.target.value)} />
                 </div>
@@ -434,7 +434,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
 
           <section>
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Billing</legend>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Input
                 t={t} label="Agreed rate" type="number" min={0} step="0.01"
                 value={rate} onChange={(e) => setRate(e.target.value)}
@@ -597,7 +597,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
                 </p>
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input
                 t={t} label="Referrer's name" value={refName} onChange={(e) => setRefName(e.target.value)}
                 placeholder={referral ? '' : 'Who sent them'} autoComplete="off" disabled={refLocked}
@@ -888,14 +888,14 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
         </header>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+          <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
             <p className="flex justify-between"><span className={t.muted}>Recorded</span><b>{formatMoney(p.amount)} · {p.method_label}</b></p>
             <p className="flex justify-between"><span className={t.muted}>Paid at</span><span>{fmtDT(p.paid_at ?? p.created_at)}</span></p>
             {p.reference && <p className="flex justify-between"><span className={t.muted}>Reference</span><span>{p.reference}</span></p>}
             {p.note && <p className="flex justify-between"><span className={t.muted}>Note</span><span>{p.note}</span></p>}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select t={t} label="Method" value={method} required onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
               {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </Select>
@@ -909,7 +909,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
             value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())}
             placeholder="Transaction / M-Pesa code" autoComplete="off"
           />
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input
               t={t} label="Time paid" type="datetime-local"
               value={paidAt} onChange={(e) => setPaidAt(e.target.value)}
@@ -1025,7 +1025,7 @@ export function VoidPayment({ t, b, p, onClose, onDone }: {
         </header>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+          <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
             <p className="flex justify-between"><span className={t.muted}>Recorded</span><b>{formatMoney(p.amount)} · {p.method_label}</b></p>
             <p className="flex justify-between"><span className={t.muted}>Paid at</span><span>{fmtDT(p.paid_at ?? p.created_at)}</span></p>
             {p.reference && <p className="flex justify-between"><span className={t.muted}>Reference</span><span>{p.reference}</span></p>}

@@ -110,7 +110,7 @@ export default function KioskItemsPage({ item, t, me, view = 'list' }: { item: N
                 text={data?.length ? 'Try a different search.' : 'Use the Register item button to add the first item the kiosk sells.'}
               />
             ) : (
-              <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <AnimatePresence initial={false}>
                   {items.map((it, i) => (
                     <motion.div
@@ -388,7 +388,7 @@ function ItemFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme; e
             {errors.image && <p className="mt-1.5 text-[11px] text-rose-500">{errors.image}</p>}
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Item details</legend>
             <Select t={t} label="Item category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value as KioskCategory }))} error={errors.category}>
               {KIOSK_CATEGORIES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
@@ -501,7 +501,7 @@ function StockMoveForm({ t, move, onClose, onDone }: {
           </button>
         </header>
 
-        <div className="grid gap-3 px-5 py-5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 px-5 py-5 sm:grid-cols-2">
           <Input t={t} label="Quantity" type="number" inputMode="numeric" min={1} max={kind === 'out' ? item.quantity : undefined} step={1} placeholder="e.g. 24" value={quantity} onChange={(e) => setQuantity(e.target.value)} error={errors.quantity} required autoFocus />
           <Select t={t} label="Reason" value={reason} onChange={(e) => setReason(e.target.value as KioskMoveReason)} error={errors.reason}>
             {reasons.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
@@ -653,7 +653,7 @@ function StockInForm({ t, items, seed, onClose, onDone }: {
         </header>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-1 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Supplier</legend>
             <div className="relative">
               <Input
@@ -751,7 +751,7 @@ function StockInForm({ t, items, seed, onClose, onDone }: {
             )}
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-1 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Supplier payment</legend>
             <Select t={t} label="Payment" value={pay} onChange={(e) => setPay(e.target.value as KioskPayStatus)} error={errors.payment_status}>
               {KIOSK_PAY_STATUSES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
@@ -912,7 +912,7 @@ function SaleForm({ t, items, onClose, onDone }: { t: WorkspaceTheme; items: Kio
           <Button t={t} type="button" variant="ghost" onClick={() => setRows((rs) => [...rs, { item: '', quantity: '1' }])} disabled={!sellable.length}>
             <Plus className="size-3.5" /> Add another item
           </Button>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select t={t} label="Paid through" value={picked} onChange={(e) => setMethod(e.target.value as KioskMethod)} error={errors.method}>
               {methods.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
             </Select>

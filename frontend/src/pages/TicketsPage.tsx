@@ -345,7 +345,7 @@ function RegisterTicketDialog({ t, me, rooms, staff, onClose, onSaved }: {
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 py-5">
           <Input t={t} label="Title" required placeholder="e.g. Leaking tap in room 204" value={form.title} onChange={(e) => set('title', e.target.value)} error={errors.title} />
           <Textarea t={t} label="Description" placeholder="What happened, where exactly, and anything the team should know." value={form.description} onChange={(e) => set('description', e.target.value)} error={errors.description} />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select t={t} label="Category" value={form.category} onChange={(e) => set('category', e.target.value)} error={errors.category}>
               {TICKET_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
             </Select>
@@ -353,7 +353,7 @@ function RegisterTicketDialog({ t, me, rooms, staff, onClose, onSaved }: {
               {TICKET_PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </Select>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select t={t} label="Room (optional)" value={form.room} onChange={(e) => set('room', e.target.value)} error={errors.room}>
               <option value="">— Not a room —</option>
               {rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

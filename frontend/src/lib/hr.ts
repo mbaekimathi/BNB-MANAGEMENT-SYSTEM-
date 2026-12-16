@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, invalidateGetCache, parseApiError, share, type Employee, type Role } from './api'
+import { OFFLINE_SYNCED } from './offline/status'
 
 export interface EmployeeBrief {
   id: number
@@ -254,6 +255,14 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []) {
       live = false
     }
   }, [run, tick])
+
+  /** After the outbox drains on reconnect, cached pages are showing
+   *  pre-offline data — refetch so views land on the synced truth. */
+  useEffect(() => {
+    const onSync = () => setTick((n) => n + 1)
+    window.addEventListener(OFFLINE_SYNCED, onSync)
+    return () => window.removeEventListener(OFFLINE_SYNCED, onSync)
+  }, [])
 
   /** An explicit reload always means "ask the server" — drop the shared GET
    *  cache first so the pull can't be answered from inside a freshness window

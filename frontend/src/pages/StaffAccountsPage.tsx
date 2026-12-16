@@ -95,7 +95,7 @@ export default function StaffAccountsPage({ item, t, me }: { item: NavItem; t: W
           </Button>
         }
       >
-        <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_11rem_13rem_12rem]">
+        <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_11rem_13rem_12rem]">
           <div className="relative">
             <Search className={`pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 ${t.muted}`} />
             <input

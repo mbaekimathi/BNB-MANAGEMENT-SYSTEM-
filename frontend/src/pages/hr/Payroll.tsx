@@ -74,7 +74,7 @@ export default function Payroll({ t }: HrPageProps) {
         <Stat t={t} i={2} icon={Banknote} label="Still to pay" value={formatMoney((data ?? []).filter((r) => r.status === 'draft').reduce((a, r) => a + Number(r.net_pay), 0))} hint={`${data?.filter((r) => r.status === 'draft').length ?? 0} drafts`} />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Panel t={t} title="Payslips" actions={<div className="w-44"><Input t={t} type="month" aria-label="Month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></div>}>
           {error ? (
             <ErrorNote t={t} message={error} onRetry={reload} />
@@ -119,7 +119,7 @@ export default function Payroll({ t }: HrPageProps) {
               {(people.data ?? []).filter((p) => !listed.has(p.id)).map((p) => <option key={p.id} value={p.id}>{p.full_name} ({p.code})</option>)}
             </Select>
             <Input t={t} label="Basic salary (KES)" type="number" min="0" step="0.01" value={form.basic_salary} onChange={set('basic_salary')} error={errors.basic_salary} required />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Input t={t} label="Allowances" type="number" min="0" step="0.01" value={form.allowances} onChange={set('allowances')} error={errors.allowances} />
               <Input t={t} label="Deductions" type="number" min="0" step="0.01" value={form.deductions} onChange={set('deductions')} error={errors.deductions} />
             </div>

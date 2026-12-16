@@ -340,7 +340,7 @@ export default function ClientsPage({ item, t, me, base, system, readOnly }: { i
             <>
               {/* Small screens — each client is a tappable card; the table
                   needs desktop width so it stays a `lg` feature. */}
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:hidden">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:hidden">
                 {list.map((c, i) => (
                   <motion.button
                     key={c.key}
@@ -1769,7 +1769,7 @@ function EditClient({ t, c, onClose, onDone }: {
         </header>
 
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="Full name" required value={name} onChange={(e) => setName(e.target.value.toUpperCase())} error={fields.guest_name} autoComplete="off" />
             <PhoneInput t={t} label="Phone" required value={phone} onChange={setPhone} error={fields.guest_phone} />
             <EmailInput t={t} label="Email" value={email} onChange={setEmail} error={fields.guest_email} />
@@ -2100,7 +2100,7 @@ function CheckoutSettle({ t, b, busy, onClose, onConfirm }: {
                 {b.guest_name} paid ahead — <b className="text-violet-600 dark:text-violet-400">{formatMoney(held)}</b> releases
                 over the repriced bill. Refund it, hold it as advance credit on their account, or offer it to another client's.
               </p>
-              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Settle the advance held">
                 {([
                   { id: 'keep' as const, icon: PiggyBank, title: 'House keeps it', detail: `${formatMoney(held)} stays with the house as advance credit — ${b.guest_name.split(' ')[0]} redeems it on their next check-in.`, off: '', span: '' },
                   { id: 'refund' as const, icon: Banknote, title: 'Refund it', detail: `Hand ${formatMoney(held)} back to the guest — pick the channel below.`, off: tillBlock, span: '' },
@@ -2699,7 +2699,7 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
                 text={q ? 'Try a different search.' : 'Register a room on the Rooms page first.'}
               />
             ) : (
-              <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
+              <div className="grid grid-cols-1 max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
                 {shown.map((r) => {
                   const sel = room?.id === r.id
                   const free = freeNow(r)
@@ -2945,7 +2945,7 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
                 text={q ? 'Try a different search.' : 'Register a room on the Rooms page first.'}
               />
             ) : (
-              <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
+              <div className="grid grid-cols-1 max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room for the stay">
                 {shown.map((r) => {
                   const sel = room?.id === r.id
                   const free = freeNow(r)
@@ -2999,12 +2999,12 @@ function ConvertStay({ t, b, rooms, credit, onClose, onDone }: {
                 </div>
                 <span className={`text-xs ${t.muted}`}>Checkout {fmtDT(new Date(newEndMs).toISOString())}</span>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input
                   t={t} label="Nightly rate" type="number" min={0} step="0.01" required
                   value={rate} onChange={(e) => setRateTxt(e.target.value)}
                 />
-                <div className="grid content-end gap-1 text-xs">
+                <div className="grid grid-cols-1 content-end gap-1 text-xs">
                   <p className="flex justify-between"><span className={t.muted}>New bill</span><b>{formatMoney(bill)}</b></p>
                   <p className="flex justify-between"><span className={t.muted}>Paid on the day rest</span><b>{formatMoney(paid)}</b></p>
                   {applyCredit && credit > 0 && (
@@ -3191,7 +3191,7 @@ function CancelStay({ t, b, onClose, onDone }: {
             <>
               <section>
                 <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Settle the paid balance</legend>
-                <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Settle the paid balance">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Settle the paid balance">
                   {opts.map((o) => {
                     const sel = settle === o.id
                     return (
@@ -3212,7 +3212,7 @@ function CancelStay({ t, b, onClose, onDone }: {
               </section>
 
               {settle === 'refund' && !tillBlock && (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Select t={t} label="Refund through" value={picked} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
                     {methods.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                   </Select>
@@ -3490,7 +3490,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                 ) : !shown.length ? (
                   <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>No rooms match your search.</p>
                 ) : (
-                  <div className="grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="New room">
+                  <div className="grid grid-cols-1 max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="New room">
                     {shown.map((r) => {
                       const free = freeNow(r)
                       const sel = room?.id === r.id
@@ -3532,7 +3532,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
 
               {room && (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Input
                       t={t} label={`${room.name} nightly rate`} type="number" min={0.01} step="0.01" required
                       value={rateDirty ? rateInput : String(room.price)}
@@ -3549,7 +3549,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                   ) : (
                     <>
                   {/* The quote — the server re-runs the same math before applying. */}
-                  <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+                  <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                     <p className="flex justify-between"><span className={t.muted}>Remaining credit · {nightsLeft} {nightsLeft === 1 ? 'night' : 'nights'} × {formatMoney(oldRate)}</span><b>{formatMoney(credit)}</b></p>
                     <p className="flex justify-between"><span className={t.muted}>New room cost · {nightsLeft} × {formatMoney(newRate)}</span><b>{formatMoney(cost)}</b></p>
                     <p className="flex justify-between"><span className="font-medium">Difference</span>
@@ -3930,7 +3930,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {/* The stay and where the money stands. */}
-          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+          <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
             <p className="flex justify-between"><span className={t.muted}>{b.room_name} · {fmtD(b.start)} → {fmtD(b.end)}</span><span className={t.muted}>{formatMoney(rate)}/night</span></p>
             <p className="flex justify-between"><span className={t.muted}>Billed</span><b>{formatMoney(b.bill)}</b></p>
             <p className="flex justify-between"><span className={t.muted}>Paid so far</span><b>{formatMoney(b.paid)}</b></p>
@@ -3984,7 +3984,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
           )}
 
           {(held > 0 || Number(credit ?? 0) > 0) && (
-            <section className={`grid gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <section className={`grid grid-cols-1 gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
               {held > 0 && (
                 <p className={t.muted}>
                   This booking holds <b className="text-emerald-600 dark:text-emerald-400">{formatMoney(held)}</b>
@@ -4014,7 +4014,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
             </section>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Select
               t={t} label={split ? 'Method 1' : 'Method'} value={method} required
               onChange={(e) => {
@@ -4079,7 +4079,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
           )}
           {split && (
             <>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Select
                   t={t} label="Method 2" value={method2} required
                   onChange={(e) => {
@@ -4266,7 +4266,7 @@ function AddPackage({ t, b, onClose, onDone }: {
             ) : !sellable.length ? (
               <Empty t={t} icon={Package} title="No packages on sale" text="The branch catalogue is empty — the manager registers packages under Extra packages." />
             ) : (
-              <div className="grid max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Package">
+              <div className="grid grid-cols-1 max-h-56 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Package">
                 {sellable.map((p) => {
                   const sel = pkg?.id === p.id
                   return (
@@ -4310,7 +4310,7 @@ function AddPackage({ t, b, onClose, onDone }: {
             </section>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {party.length > 1 && (
               <Select t={t} label="For" value={guest} onChange={(e) => setGuest(Number(e.target.value))}>
                 {party.map((name, i) => <option key={i} value={i}>{name}{i === 0 ? ' — main guest' : ''}</option>)}
@@ -4324,7 +4324,7 @@ function AddPackage({ t, b, onClose, onDone }: {
           </div>
 
           {payNow && (
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Select
                 t={t} label="Method" value={method} required
                 onChange={(e) => {
@@ -4444,7 +4444,7 @@ function EditBill({ t, b, rooms, onClose, onDone }: {
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {/* The stay and where the money stands. */}
-          <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+          <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
             <p className="flex justify-between"><span className={t.muted}>{b.room_name} · {fmtD(b.start)} → {fmtD(b.end)}</span><span className={t.muted}>{stayLength(b)}</span></p>
             <p className="flex justify-between"><span className={t.muted}>Billed now</span><b>{formatMoney(b.bill)}</b></p>
             <p className="flex justify-between"><span className={t.muted}>Paid so far</span><b>{formatMoney(b.paid)}</b></p>
@@ -4456,7 +4456,7 @@ function EditBill({ t, b, rooms, onClose, onDone }: {
           />
 
           {valid ? (
-            <div className={`grid gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+            <div className={`grid grid-cols-1 gap-1 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
               <p className="flex justify-between">
                 <span className={t.muted}>
                   {dayRest ? `House charge ${formatMoney(rate)}` : `${days} ${days === 1 ? 'night' : 'nights'} × ${formatMoney(rate)}`}

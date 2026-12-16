@@ -29,6 +29,8 @@ ENV_FILE = BACKEND / ".env"
 IS_WINDOWS = os.name == "nt"
 VENV_PY = VENV / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
 FRONTEND_URL = "http://localhost:5173"
+# The API listens here — overridable when another local system owns the port.
+BACKEND_PORT = int(os.environ.get("BNB_API_PORT", "8010"))
 
 
 def step(msg):
@@ -182,7 +184,7 @@ def port_free(port):
 def backend_up():
     """Our API answers 401 to an unauthenticated /auth/me/ — anything else isn't it."""
     try:
-        urllib.request.urlopen("http://127.0.0.1:8000/api/auth/me/", timeout=2)
+        urllib.request.urlopen(f"http://127.0.0.1:{BACKEND_PORT}/api/auth/me/", timeout=2)
     except urllib.error.HTTPError as e:
         return e.code == 401
     except OSError:
@@ -219,29 +221,32 @@ def stop_tree(p):
 def start(npm):
     step("Starting servers")
     backend, frontend = backend_up(), frontend_up()
-    if not backend and not port_free(8000):
-        fail("Port 8000 is in use by another app — close it, then run this again.")
+    if not backend and not port_free(BACKEND_PORT):
+        fail(f"Port {BACKEND_PORT} is in use by another app — close it, then run this again.")
     if not frontend and not port_free(5173):
         fail("Port 5173 is in use by another app — close it, then run this again.")
 
     procs = []
     if backend:
-        print("Backend already running on :8000 — leaving it as is.")
+        print(f"Backend already running on :{BACKEND_PORT} — leaving it as is.")
     else:
         # Debug on = runserver (auto-reloads on edits). Off = waitress, the
         # production WSGI server — a threaded evented server that outperforms
         # runserver under concurrent front-desk load.
         if read_env().get("DJANGO_DEBUG", "true").strip().lower() in {"1", "true", "yes", "on"}:
-            procs.append(spawn([str(VENV_PY), "manage.py", "runserver", "127.0.0.1:8000"], BACKEND))
+            procs.append(spawn([str(VENV_PY), "manage.py", "runserver", f"127.0.0.1:{BACKEND_PORT}"], BACKEND))
         else:
             procs.append(spawn(
                 [str(VENV_PY), "-m", "waitress",
-                 "--listen=127.0.0.1:8000", "--threads=8", "config.wsgi:application"],
+                 f"--listen=127.0.0.1:{BACKEND_PORT}", "--threads=8", "config.wsgi:application"],
                 BACKEND,
             ))
     if frontend:
         print("Frontend already running on :5173 — leaving it as is.")
     else:
+        # vite.config.ts proxies /api to the backend — hand it the port so the
+        # two sides can never drift onto different addresses.
+        os.environ["BNB_API_PORT"] = str(BACKEND_PORT)
         procs.append(spawn([npm, "run", "dev", "--", "--port", "5173", "--strictPort"], FRONTEND))
 
     if procs:
@@ -251,7 +256,7 @@ def start(npm):
 
     print(f"\n\033[1;32mBnB system is running:\033[0m")
     print(f"  Employee login : {FRONTEND_URL}/login")
-    print("  Admin (approve staff): http://127.0.0.1:8000/site-admin")
+    print(f"  Admin (approve staff): http://127.0.0.1:{BACKEND_PORT}/site-admin")
     webbrowser.open(f"{FRONTEND_URL}/login")
     if not procs:
         return  # Both were already up — nothing here to babysit.

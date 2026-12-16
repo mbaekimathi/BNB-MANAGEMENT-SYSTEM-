@@ -7,16 +7,24 @@
  *    deploy is picked up immediately (a stale shell once broke this app);
  *  - /assets/ and /icons/ are cache-first — Vite hashes asset filenames, so
  *    they're immutable;
- *  - /api, /site-admin, /media, /static and Vite's dev-module paths are never
- *    cached — they're live, authed or unhashed dev responses.
+ *  - /media/ (room photos, avatars, attachments) is cache-first too — the
+ *    same image URL always returns the same file, and caching keeps guest
+ *    and room cards rendering while offline;
+ *  - /api, /site-admin, /static and Vite's dev-module paths are never
+ *    cached here — API reads have their own offline layer in the app
+ *    (IndexedDB) where user scoping and freshness windows apply.
  * Bump VERSION to force a clean cache on the next load. */
-const VERSION = 'v3'
+const VERSION = 'v4'
 const SHELL_CACHE = `haven-shell-${VERSION}`
 const ASSET_CACHE = `haven-assets-${VERSION}`
 const PAGE_CACHE = `haven-pages-${VERSION}`
-const CACHES = [SHELL_CACHE, ASSET_CACHE, PAGE_CACHE]
+const MEDIA_CACHE = `haven-media-${VERSION}`
+const CACHES = [SHELL_CACHE, ASSET_CACHE, PAGE_CACHE, MEDIA_CACHE]
 const SHELL = ['/', '/index.html', '/chat.html', '/manifest.json', '/manifest-chat.json']
-const NEVER_CACHE = /^\/(api|site-admin|media|static|src|node_modules|@vite|@fs|@react-refresh|__vite)(\/|$)/
+const NEVER_CACHE = /^\/(api|site-admin|static|src|node_modules|@vite|@fs|@react-refresh|__vite)(\/|$)/
+/** Media entries are few-MB images at most — cap the store so a busy desk
+ *  can't fill the disk; oldest entries evict first. */
+const MEDIA_MAX = 400
 
 self.addEventListener('install', (event) => {
   // addAll aborts the whole install if any one file is missing (e.g. a
@@ -44,12 +52,15 @@ async function networkFirst(request, cacheName, fallback) {
   }
 }
 
-async function cacheFirst(request) {
-  const cache = await caches.open(ASSET_CACHE)
+async function cacheFirst(request, cacheName = ASSET_CACHE, cap = 0) {
+  const cache = await caches.open(cacheName)
   const hit = await cache.match(request)
   if (hit) return hit
   const res = await fetch(request)
-  if (res.ok) cache.put(request, res.clone())
+  if (res.ok) {
+    cache.put(request, res.clone())
+    if (cap) cache.keys().then((keys) => keys.length > cap && keys.slice(0, keys.length - cap).forEach((k) => cache.delete(k)))
+  }
   return res
 }
 
@@ -67,6 +78,10 @@ self.addEventListener('fetch', (event) => {
   }
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {
     event.respondWith(cacheFirst(request))
+    return
+  }
+  if (url.pathname.startsWith('/media/')) {
+    event.respondWith(cacheFirst(request, MEDIA_CACHE, MEDIA_MAX))
     return
   }
   event.respondWith(networkFirst(request, PAGE_CACHE))

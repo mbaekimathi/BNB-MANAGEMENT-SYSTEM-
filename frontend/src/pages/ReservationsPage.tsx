@@ -774,7 +774,7 @@ export function AllocateRoomDialog({ t, b, bookings, onAllocated, onCheckin, onC
         />
       ) : (
         <>
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Room to allocate">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Room to allocate">
             {free.map((r) => {
               const sel = picked?.id === r.id
               return (
@@ -1732,7 +1732,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         {!list.length ? (
           <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{q ? 'No rooms match your search.' : 'No rooms in this category.'}</p>
         ) : (
-          <div className="grid max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room">
+          <div className="grid grid-cols-1 max-h-72 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room">
             {list.map((r) => {
               const free = ok(r)
               // Check-ins can bump a reservation off its room — it stays pickable.
@@ -1904,7 +1904,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 !relocFree.length ? (
                   <p className={`px-3 py-2 text-[11px] ${t.radius} ${t.chip}`}>No other room is free over their stay — leave their booking without a room instead.</p>
                 ) : (
-                  <div className="grid max-h-48 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room to move them to">
+                  <div className="grid grid-cols-1 max-h-48 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" role="radiogroup" aria-label="Room to move them to">
                     {relocFree.map((r) => {
                       const selR = bump.to === String(r.id)
                       return (
@@ -1963,7 +1963,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           </p>
         ) : (
           <>
-            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
               <div className="relative" onFocus={() => setSuggest('rp')} onBlur={blurSuggest}>
                 <PhoneInput t={t} label="Referrer's phone (optional)" value={form.ref_phone} onChange={(v) => { put('ref_phone', v); clearErr('referrer_phone') }} error={errors.referrer_phone} />
                 {suggest === 'rp' && <SuggestList t={t} items={phoneSug(form.ref_phone, referrers)} onPick={pickReferrer} />}
@@ -1973,7 +1973,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 {suggest === 'rn' && <SuggestList t={t} items={nameSug(form.ref_name, referrers)} onPick={pickReferrer} />}
               </div>
             </div>
-            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
               <Input
                 t={t} label="Commission per day (optional)" type="number" min={0} step="0.01"
                 value={form.ref_commission}
@@ -2004,7 +2004,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         )}
         {refFull > 0 && mode !== 'reserve' && (
           <div className="space-y-3">
-            <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
               <Select
                 t={t} label="Commission payout" value={refStatus}
                 onChange={(e) => { put('ref_payout_status', e.target.value); clearErr('referrer_payout_status'); clearErr('referrer_payout_amount') }}
@@ -2059,7 +2059,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
         sub="ID, email, nationality & special requests."
         onClose={() => setExtrasOpen(false)}
       >
-        <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
           <EmailInput
             t={t} label="Email address" value={form.guest_email}
             onChange={(v) => { put('guest_email', v); clearErr('guest_email') }}
@@ -2108,7 +2108,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           </Button>
         ) : undefined}
       >
-        <div className="grid gap-2">
+        <div className="grid grid-cols-1 gap-2">
           {packages.map((x) => {
             const on = sel.includes(x.id)
             return (
@@ -2165,7 +2165,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   /** Card 0 — pick what this booking is. */
   const typeCard = (
     <>
-      <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Booking type">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Booking type">
         {modeCard('reserve', CalendarCheck, 'Reserve a room', 'Hold it for a future date')}
         {modeCard('stay', BedDouble, 'Check in now', 'Guest takes the room today')}
         {modeCard('dayrest', Hourglass, 'Day rest', 'A few hours in the room')}
@@ -2177,7 +2177,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   const mainGuestCard = (
     <>
       <div className={`${t.radius} ${t.chip}`}>
-        <div className="grid gap-3 sm:gap-4 p-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 p-3 sm:grid-cols-2">
             <div className="relative" onFocus={() => setSuggest('p')} onBlur={blurSuggest}>
               <PhoneInput t={t} label="Phone number (optional)" value={form.guest_phone} onChange={(v) => { put('guest_phone', v); clearErr('guest_phone') }} error={errors.guest_phone} />
               {suggest === 'p' && <SuggestList t={t} items={phoneSug(form.guest_phone)} onPick={pickGuest} />}
@@ -2243,7 +2243,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
           ? 'The room is optional on a reservation — pick it now if you know it, or leave it unallocated and assign one when the guest arrives.'
           : 'Allocate the guest a room — the stay bills that room over these dates.'}
       </p>
-      <div className={`grid gap-3 sm:gap-4 p-3 sm:grid-cols-2 ${t.radius} ${t.chip}`}>
+      <div className={`grid grid-cols-1 gap-3 sm:gap-4 p-3 sm:grid-cols-2 ${t.radius} ${t.chip}`}>
         <Input
           t={t} label={mode === 'reserve' ? 'Moving in — date & time' : 'Check-in — date & time'}
           type="datetime-local" value={form.start} onChange={(e) => { set('start')(e); clearErr('start') }} error={errors.start} required
@@ -2361,7 +2361,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                 <Wallet className="size-3.5 shrink-0" />
                 Recorded as a real payment on the reservation — it counts toward the bill when the guest pays and lands in the open till.
               </p>
-              <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
+              <div className={`grid grid-cols-1 gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                 <Input
                   t={t} label="Amount received" type="number" min={0} step="0.01"
                   value={preRow.amount} onChange={(e) => { setPreField('amount', e.target.value); clearErr('pre_amount') }}
@@ -2450,7 +2450,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                       {paid > 0 && bal < 0 && <span className="text-emerald-600 dark:text-emerald-400"> · overpaid {formatMoney(-bal)}</span>}
                     </span>
                   </p>
-                  <div className={`grid gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
+                  <div className={`grid grid-cols-1 gap-3 sm:gap-4 border-t p-3 sm:grid-cols-2 ${t.sidebarDivider}`}>
                     <div className="sm:col-span-2">
                       <Select
                         t={t} label="Method — how the guest pays" required={mode !== 'reserve'}
@@ -2539,7 +2539,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                           </label>
                         )}
                         {split && row.chans.slice(1).map((c, i) => (
-                          <div key={c.method} className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
+                          <div key={c.method} className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
                             <Select
                               t={t} label={`Method ${i + 2}`} value={c.method} required
                               onChange={(e) => renameChan(p.gi, c.method, e.target.value as PaymentMethod)}
@@ -2563,7 +2563,7 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
                           </div>
                         ))}
                         {split && row.chans.length === 1 && (
-                          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
+                          <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2 sm:gap-4">
                             <Select
                               t={t} label="Method 2" value="" required
                               onChange={(e) => {

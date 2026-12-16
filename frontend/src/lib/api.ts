@@ -1,4 +1,7 @@
 import axios, { AxiosError } from 'axios'
+import { recordGet, serveGet } from './offline/cache'
+import { enqueueWrite, initOffline, isQueuedError } from './offline/queue'
+import { markOffline, markOnline } from './offline/status'
 
 export type Role =
   | 'admin'
@@ -95,9 +98,41 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/** Extra axios config flags the offline layer understands. */
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Set by the drain — a replayed write must never re-queue itself. */
+    __replaying?: boolean
+    /** Connectivity probe — never cache-served, never queued, never counted. */
+    __probe?: boolean
+    /** Opt a write out of the offline outbox (auth flows opt out by URL). */
+    __noQueue?: boolean
+  }
+}
+
+/** Cache scope = the token's user id — two staff accounts sharing a device
+ *  get separate read caches, and queued writes only replay under the
+ *  identity that made them. 'anon' covers pre-login reads (roles). */
+export function tokenScope(): string {
+  const t = tokens.access ?? tokens.refresh
+  if (!t) return 'anon'
+  try {
+    const claims = JSON.parse(atob(t.split('.')[1]))
+    return String(claims.user_id ?? 'anon')
+  } catch {
+    return 'anon'
+  }
+}
+
 api.interceptors.request.use((config) => {
   const access = tokens.access
   if (access) config.headers.Authorization = `Bearer ${access}`
+  /** The browser reports no link — skip the doomed round trip entirely so
+   *  reads answer from cache instantly and writes park without hanging on a
+   *  TCP timeout. Lands in the response interceptor's network-error path. */
+  if (navigator.onLine === false && !config.__replaying) {
+    throw new AxiosError('browser reports offline', AxiosError.ERR_NETWORK, config)
+  }
   return config
 })
 
@@ -165,13 +200,40 @@ async function refreshAccess(): Promise<string | null> {
 
 api.interceptors.response.use(
   (res) => {
-    /** Any successful write invalidates every cached GET — the caller's own
-     *  changes always reflect on the next read, whatever the entry's TTL. */
-    if (res.config.method && res.config.method !== 'get') invalidateGetCache()
+    markOnline()
+    if (!res.config.method || res.config.method === 'get') {
+      /** Write every successful read through to the offline cache — the
+       *  fallback below then always has the freshest answer this device saw. */
+      if (!res.config.__probe) void recordGet(tokenScope(), res.config.url ?? '', res.config.params, res.data)
+    } else {
+      /** Any successful write invalidates every cached GET — the caller's own
+       *  changes always reflect on the next read, whatever the entry's TTL. */
+      invalidateGetCache()
+    }
     return res
   },
   async (error: AxiosError) => {
     const original = error.config as (typeof error.config & { _retry?: boolean; _staffCodeTries?: number }) | undefined
+    if (original?.__probe) return Promise.reject(error)
+    /** A response of any kind proves the link works — even a 4xx. */
+    if (error.response) markOnline()
+    /** Nothing came back — a dead link or an unreachable server, not a
+     *  server answer. Reads serve their last good response from the offline
+     *  cache; writes park in the outbox and replay when connectivity returns
+     *  (auth writes never queue — logging in needs the server). */
+    if (!error.response && original && !original.__replaying) {
+      markOffline()
+      if (!original.method || original.method === 'get') {
+        const cached = await serveGet(tokenScope(), original.url ?? '', original.params)
+        if (cached) {
+          return { data: cached.data, status: 200, statusText: 'OK (cache)', headers: {}, config: original, fromCache: true }
+        }
+      } else if (!original.__noQueue && !original.url?.startsWith('/auth/')) {
+        const queued = await enqueueWrite(original)
+        if (queued) return Promise.reject(queued)
+      }
+      return Promise.reject(error)
+    }
     /** A desk write bounced on `staff_code` — a shared front-desk account must
      *  approve with a named member's 6-digit code. Ask (up to three tries, so
      *  a mistyped code re-asks), inject it into the body and retry; a
@@ -266,8 +328,14 @@ export function share<P = void, T = unknown>(load: (params: P) => Promise<T>, fr
 /** Turns a DRF error response into a top-level message plus per-field messages. */
 export function parseApiError(err: unknown): { message: string; fields: FieldErrors } {
   const fields: FieldErrors = {}
+  /** A write parked in the outbox isn't a failure — it sends on reconnect. */
+  if (isQueuedError(err)) return { message: err.message, fields }
   if (axios.isAxiosError(err)) {
-    if (!err.response) return { message: 'Cannot reach the server. Check your connection and try again.', fields }
+    if (!err.response) {
+      return navigator.onLine === false
+        ? { message: "You're offline — this will work once you reconnect.", fields }
+        : { message: 'Cannot reach the server. Check your connection and try again.', fields }
+    }
     if (err.response.status === 429) return { message: 'Too many attempts. Please wait a minute and try again.', fields }
     const data = err.response.data as Record<string, unknown> | undefined
     let message = ''
@@ -282,3 +350,8 @@ export function parseApiError(err: unknown): { message: string; fields: FieldErr
   }
   return { message: 'Something went wrong. Please try again.', fields }
 }
+
+/** Boots the outbox drain (online events, self-heal probe, boot replay).
+ *  Injection — the queue replays through this instance, so importing it here
+ *  directly would circle the module graph. */
+initOffline(api)

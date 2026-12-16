@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, SESSION_EXPIRED, tokens, type Employee, type LoginResponse, type SignupPayload } from '../lib/api'
+import { api, SESSION_EXPIRED, tokens, tokenScope, type Employee, type LoginResponse, type SignupPayload } from '../lib/api'
+import { recordGet } from '../lib/offline/cache'
 
 interface AuthState {
   user: Employee | null
@@ -29,6 +30,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (code: string, password: string, remember: boolean, reception = false) => {
     const { data } = await api.post<LoginResponse>('/auth/login/', { code, password, remember_me: remember, reception })
     tokens.save(data.access, data.refresh, remember)
+    /** Seed the /auth/me/ read-cache entry with the login answer — the next
+     *  offline launch of the app resolves the session from it instead of
+     *  clearing tokens when the server can't be reached. */
+    void recordGet(tokenScope(), '/auth/me/', null, data.user)
     setUser(data.user)
     return data.user
   }, [])

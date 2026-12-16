@@ -3,6 +3,10 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+// run.py exports BNB_API_PORT when it launches the dev server; standalone
+// `npm run dev` falls back to the backend's default port.
+const backend = `http://127.0.0.1:${process.env.BNB_API_PORT ?? '8010'}`
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   /** Two entries → two installable apps: the portal and Haven Chat, each with
@@ -20,10 +24,10 @@ export default defineConfig({
     host: true,
     allowedHosts: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-      '^/site-admin/': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-      '/static': { target: 'http://127.0.0.1:8000', changeOrigin: true },
-      '/media': { target: 'http://127.0.0.1:8000', changeOrigin: true },
+      '/api': { target: backend, changeOrigin: true },
+      '^/site-admin/': { target: backend, changeOrigin: true },
+      '/static': { target: backend, changeOrigin: true },
+      '/media': { target: backend, changeOrigin: true },
     },
   },
 })

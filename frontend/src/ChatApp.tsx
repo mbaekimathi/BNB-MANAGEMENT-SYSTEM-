@@ -1,6 +1,7 @@
 import { ArrowUpRight, LogOut, MessageCircle } from 'lucide-react'
 import { Suspense } from 'react'
 import { BrowserRouter } from 'react-router-dom'
+import { OfflineBanner } from './components/OfflineBanner'
 import { FullScreenLoader } from './components/ProtectedRoute'
 import { useAuth, AuthProvider } from './context/AuthContext'
 import { ThemeProvider } from './context/ThemeContext'
@@ -31,10 +32,13 @@ function Gate() {
   if (!isDeskAccount(user)) return <WrongRole user={user} onLogout={logout} />
 
   return (
-    <div className="h-dvh w-full">
-      <Suspense fallback={<FullScreenLoader />}>
-        <BotPanel me={user} t={t} full onClose={() => (window.location.href = '/')} />
-      </Suspense>
+    <div className="flex h-dvh w-full flex-col">
+      <OfflineBanner t={t} className="mx-4 mt-4 mb-4 shrink-0 sm:mx-6" />
+      <div className="min-h-0 flex-1">
+        <Suspense fallback={<FullScreenLoader />}>
+          <BotPanel me={user} t={t} full onClose={() => (window.location.href = '/')} />
+        </Suspense>
+      </div>
     </div>
   )
 }

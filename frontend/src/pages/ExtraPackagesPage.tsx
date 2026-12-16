@@ -108,7 +108,7 @@ export default function ExtraPackagesPage({ item, t, me, view = 'list' }: { item
                 text={data?.length ? 'Try a different search.' : 'Use the Register package button to add your first package.'}
               />
             ) : (
-              <div className="grid gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 <AnimatePresence initial={false}>
                   {packages.map((p, i) => (
                     <motion.div
@@ -351,7 +351,7 @@ function PackageFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme
             {errors.image && <p className="mt-1.5 text-[11px] text-rose-500">{errors.image}</p>}
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Package details</legend>
             <Select t={t} label="Category" value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value as PackageCategory }))} error={errors.category}>
               {PACKAGE_CATEGORIES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
@@ -367,7 +367,7 @@ function PackageFormDialog({ t, editing, onClose, onSaved }: { t: WorkspaceTheme
           </fieldset>
 
           {editing && (
-            <fieldset className="grid gap-3 sm:grid-cols-2">
+            <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Package status</legend>
               <Select t={t} label="Status" value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value as PackageStatus }))} error={errors.status}>
                 <option value="active">Active</option>

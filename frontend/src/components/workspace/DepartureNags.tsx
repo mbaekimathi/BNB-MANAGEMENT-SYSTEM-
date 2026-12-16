@@ -102,7 +102,7 @@ function NagDialog({ t, now, list, checkoutCount, proceedCount, checkoutsTo, pro
           </button>
         </header>
 
-        <div className="grid gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5">
+        <div className="grid grid-cols-1 gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5">
           <BoardCard
             t={t} to={checkoutsTo} icon={LogOut} count={checkoutCount}
             label="to check out" hint="Who left — settle and free the rooms"

@@ -140,7 +140,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
             </div>
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Personal details</legend>
             <Input t={t} label="First name" value={form.first_name} onChange={set('first_name')} error={errors.first_name} required />
             <Input t={t} label="Last name" value={form.last_name} onChange={set('last_name')} error={errors.last_name} required />
@@ -148,7 +148,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
             <Input t={t} label="Phone number" type="tel" value={form.phone} onChange={set('phone')} error={errors.phone} required />
           </fieldset>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Work access</legend>
             <Input
               t={t} label="6-digit sign-in code" inputMode="numeric" maxLength={6} pattern="\d{6}" value={form.code}
@@ -174,7 +174,7 @@ function EditorPanel({ t, me, employee: u, onClose, onSaved }: Props & { employe
             {self && <p className={`self-end pb-2 text-[11px] ${t.muted}`}>You can't change your own role or status.</p>}
           </fieldset>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Reset password</legend>
             <Input t={t} label="New password" type={showPw ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} error={errors.new_password} placeholder="Leave blank to keep" />
             <Input t={t} label="Confirm new password" type={showPw ? 'text' : 'password'} autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} error={errors.confirm_password} />

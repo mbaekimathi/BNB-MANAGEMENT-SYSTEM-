@@ -66,7 +66,7 @@ export default function Attendance({ t }: HrPageProps) {
         <Stat t={t} i={3} icon={CalendarCheck} label="Not recorded" value={missing.length} hint="Active staff with no entry" />
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <Panel t={t} title="Attendance register" actions={<div className="w-44"><Input t={t} type="date" aria-label="Day" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} /></div>}>
           {error ? (
             <ErrorNote t={t} message={error} onRetry={reload} />
@@ -105,7 +105,7 @@ export default function Attendance({ t }: HrPageProps) {
               {ATTENDANCE_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </Select>
             {(form.status === 'present' || form.status === 'late') && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input t={t} label="Clock in" type="time" value={form.clock_in} onChange={set('clock_in')} error={errors.clock_in} />
                 <Input t={t} label="Clock out" type="time" value={form.clock_out} onChange={set('clock_out')} error={errors.clock_out} />
               </div>

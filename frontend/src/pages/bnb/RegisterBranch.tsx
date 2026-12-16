@@ -162,7 +162,7 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
             </div>
           </section>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Branch details</legend>
             <Input t={t} label="Branch name" value={form.name} onChange={setUpper('name')} error={errors.name} required />
             <PhoneInput t={t} label="Branch phone number" value={form.phone} onChange={(v) => setForm((f) => ({ ...f, phone: v }))} error={errors.phone} required />
@@ -170,7 +170,7 @@ function RegisterDialog({ t, editing, onClose, onSaved }: Omit<Props, 'open'>) {
             <Input t={t} label="Branch location" value={form.location} onChange={setUpper('location')} error={errors.location} required />
           </fieldset>
 
-          <fieldset className="grid gap-3 sm:grid-cols-2">
+          <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Branch sign-in</legend>
             <div>
               <Input

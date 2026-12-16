@@ -942,7 +942,7 @@ export default function FrontDeskChat({ me, rooms, bookings, packages, open, pre
     const all = !!roomsAll[mid]
     return (
       <div className="mt-1 space-y-2">
-        <div className="grid gap-2">
+        <div className="grid grid-cols-1 gap-2">
           {(all ? list : list.slice(0, 12)).map((r) => {
             const blocked = w.busy.get(r.id)
             const off = blocked || !usableFor(r, w.busy)

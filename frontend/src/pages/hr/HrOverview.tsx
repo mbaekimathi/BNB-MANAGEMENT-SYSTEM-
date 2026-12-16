@@ -27,7 +27,7 @@ export default function HrOverview({ t, base }: HrPageProps) {
         <Stat t={t} i={6} icon={Banknote} label={`Payroll · ${month}`} value={formatMoney(data.payroll_month.net_total)} hint={`${data.payroll_month.paid} of ${data.payroll_month.entries} payslips paid`} />
       </div>
 
-      <div className="grid gap-3 sm:gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-2">
         <Panel t={t} title="Staff by role">
           <ul className="space-y-2.5">
             {data.roles.map((r) => (

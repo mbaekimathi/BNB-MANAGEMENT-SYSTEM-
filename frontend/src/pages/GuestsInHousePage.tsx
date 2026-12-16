@@ -476,7 +476,7 @@ export function AllTransactionsPage({ item, t, me }: { item: NavItem; t: Workspa
                 <>
                 {/* Small screens get one card per transaction — the table
                     only has room from lg up. */}
-                <div className="grid gap-3 lg:hidden">
+                <div className="grid grid-cols-1 gap-3 lg:hidden">
                   <AnimatePresence initial={false}>
                     {list.map((b, i) => (
                       <TxnCard

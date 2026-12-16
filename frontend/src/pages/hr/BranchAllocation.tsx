@@ -74,7 +74,7 @@ export default function BranchAllocation({ t }: HrPageProps) {
           <Empty t={t} icon={Building2} title="No branches registered yet" text="Register a branch under BnB management, then allocate staff here." />
         </Panel>
       ) : (
-        <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
           {branches.data.map((b) => {
             const list = members(b.id)
             return (

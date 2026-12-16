@@ -1,0 +1,83 @@
+[
+  {
+    "route": "/",
+    "vp": "mobile",
+    "scrollW": 375,
+    "vw": 375,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/",
+    "vp": "tablet",
+    "scrollW": 820,
+    "vw": 820,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/",
+    "vp": "desktop",
+    "scrollW": 1440,
+    "vw": 1440,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/signup",
+    "vp": "mobile",
+    "scrollW": 375,
+    "vw": 375,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/signup",
+    "vp": "tablet",
+    "scrollW": 820,
+    "vw": 820,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/signup",
+    "vp": "desktop",
+    "scrollW": 1440,
+    "vw": 1440,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/login",
+    "vp": "mobile",
+    "scrollW": 375,
+    "vw": 375,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/login",
+    "vp": "tablet",
+    "scrollW": 820,
+    "vw": 820,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  },
+  {
+    "route": "/login",
+    "vp": "desktop",
+    "scrollW": 1440,
+    "vw": 1440,
+    "offenders": [],
+    "clipped": [],
+    "title": "My Accountant — Business Bookkeeping"
+  }
+]

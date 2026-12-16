@@ -57,7 +57,7 @@ export default function Leave({ t }: HrPageProps) {
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <Panel
         t={t}
         title="Leave requests"
@@ -116,7 +116,7 @@ export default function Leave({ t }: HrPageProps) {
           <Select t={t} label="Type of leave" value={form.leave_type} onChange={set('leave_type')}>
             {LEAVE_TYPES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
           </Select>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input t={t} label="From" type="date" min={todayISO()} value={form.start_date} onChange={set('start_date')} error={errors.start_date} required />
             <Input t={t} label="To" type="date" min={form.start_date || todayISO()} value={form.end_date} onChange={set('end_date')} error={errors.end_date} required />
           </div>

@@ -127,7 +127,7 @@ export default function SignupPage() {
               onError={(m) => setFields((prev) => ({ ...prev, photo: m }))}
             />
           </motion.div>
-          <motion.div custom={4} variants={section} className="grid gap-3 sm:gap-4 sm:grid-cols-2">
+          <motion.div custom={4} variants={section} className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2">
             <Field label="First name" icon={User} autoComplete="given-name" value={form.first_name} onChange={text('first_name')} error={fields.first_name} />
             <Field label="Last name" icon={User} autoComplete="family-name" value={form.last_name} onChange={text('last_name')} error={fields.last_name} />
           </motion.div>
