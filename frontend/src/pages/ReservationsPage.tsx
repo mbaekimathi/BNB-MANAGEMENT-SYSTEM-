@@ -1777,14 +1777,8 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
   }
 
   /** The room strip on the allocation card — opens the room popup. An allocated
-   *  room shows its photo, type, capacity and rate, then a check-in / check-out /
-   *  length strip so the stay reads at a glance. */
+   *  room shows its photo, type, capacity and rate. */
   const stayRow = () => {
-    const cells = start && end ? [
-      { l: 'Check-in', v: dayRest ? tFmt(start) : dFmt(start), v2: dayRest ? dFmt(start) : tFmt(start) },
-      { l: 'Check-out', v: dayRest ? tFmt(end) : dFmt(end), v2: dayRest ? dFmt(end) : tFmt(end) },
-      { l: dayRest ? 'Hours' : 'Nights', v: String(span), v2: dayRest ? (span === 1 ? 'hour' : 'hours') : (span === 1 ? 'night' : 'nights') },
-    ] : null
     return (
       <>
         <button
@@ -1807,24 +1801,9 @@ function RegisterForm({ t, rooms, bookings, clients, referrers, packages, onDone
               {chosen ? chosen.name : mode === 'reserve' ? 'No room yet — allocate on arrival' : 'Pick their room'}
             </span>
             {chosen ? (
-              <>
-                <span className={`block truncate text-[10px] ${t.muted}`}>
-                  {chosen.type_label} · sleeps {chosen.capacity} · {formatMoney(listRate(chosen))}{dayRest ? ' flat' : '/night'}
-                </span>
-                {cells ? (
-                  <span className="mt-1.5 grid grid-cols-3 gap-1.5">
-                    {cells.map((x) => (
-                      <span key={x.l} className={`px-2 py-1 text-center ${t.radius} ${t.chip}`}>
-                        <span className={`block text-[8px] font-bold uppercase tracking-wider ${t.muted}`}>{x.l}</span>
-                        <span className="block truncate text-[11px] font-semibold leading-tight">{x.v}</span>
-                        <span className={`block truncate text-[9px] leading-tight ${t.muted}`}>{x.v2}</span>
-                      </span>
-                    ))}
-                  </span>
-                ) : (
-                  <span className={`mt-0.5 block text-[10px] ${t.muted}`}>Dates not set yet</span>
-                )}
-              </>
+              <span className={`block truncate text-[10px] ${t.muted}`}>
+                {chosen.type_label} · sleeps {chosen.capacity} · {formatMoney(listRate(chosen))}{dayRest ? ' flat' : '/night'}
+              </span>
             ) : (
               <span className={`block truncate text-[10px] ${t.muted}`}>{spanText(start, end, span)}</span>
             )}

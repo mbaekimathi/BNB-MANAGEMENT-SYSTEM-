@@ -219,6 +219,18 @@ class BranchTeamViewSet(
         user = serializer.save()
         return Response(UserSerializer(user, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
+    @action(detail=False, methods=["get"], url_path="code-check")
+    def code_check(self, request):
+        """Live availability check — employee codes are unique across employees
+        (a branch holding the same code is unrelated)."""
+        code = request.query_params.get("code", "")
+        try:
+            six_digit_code(code)
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages[0]}, status=status.HTTP_400_BAD_REQUEST)
+        taken = User.objects.filter(code=code).exists()
+        return Response({"code": code, "available": not taken})
+
     def _set_status(self, request, new_status, role=None):
         user = self.get_object()
         if new_status == User.Status.SUSPENDED and user.status != User.Status.ACTIVE:

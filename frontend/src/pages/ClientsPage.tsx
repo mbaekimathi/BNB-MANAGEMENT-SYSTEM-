@@ -2552,10 +2552,22 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
   const [busy, setBusy] = useState(false)
   const [applyCredit, setApplyCredit] = useState(true)
   const due = Math.max(0, Number(b.balance))
-  const [pay, setPay] = useState<CheckinPayState>(() => blankCheckinPay(due))
+  /** What the arrival collection actually asks for — the bill net of the
+   *  credit the desk opted in, which settles first. */
+  const collectDue = Math.max(0, due - (applyCredit ? credit : 0))
+  const [pay, setPayRaw] = useState<CheckinPayState>(() => blankCheckinPay(collectDue))
+  /** The default amount tracks `collectDue` until the desk types over it. */
+  const amtTouched = useRef(false)
+  const setPay = (p: CheckinPayState) => {
+    if (p.amount !== pay.amount) amtTouched.current = true
+    setPayRaw(p)
+  }
+  useEffect(() => {
+    setPayRaw((p) => (amtTouched.current || p.method === 'later' ? p : { ...p, amount: collectDue > 0 ? String(collectDue) : '' }))
+  }, [collectDue])
   const tillOpen = tills.data != null
-  // A settled bill skips the pay form — there's simply nothing to collect.
-  const collectable = due > 0
+  // A bill the credit covers whole skips the pay form — nothing to collect.
+  const collectable = collectDue > 0
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -2744,11 +2756,13 @@ function CheckInStay({ t, b, rooms, credit, owed, onClose, onDone }: {
               Payment — collect on arrival
             </legend>
             {collectable ? (
-              <CheckinPayFields t={t} due={due} pay={pay} setPay={setPay} tillOpen={tillOpen} />
+              <CheckinPayFields t={t} due={collectDue} pay={pay} setPay={setPay} tillOpen={tillOpen} />
             ) : (
               <p className={`flex items-center gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                 <Wallet className={`size-3.5 shrink-0 ${t.muted}`} />
-                Fully settled ahead — nothing left to collect, the guest just takes the room.
+                {due > 0
+                  ? 'The credit on their account covers the bill — nothing left to collect, the guest just takes the room.'
+                  : 'Fully settled ahead — nothing left to collect, the guest just takes the room.'}
               </p>
             )}
           </section>
@@ -3275,6 +3289,9 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
    *  over it — `amtDirty` marks it manual, like `PayStay`'s `dirty`. */
   const [topupAmt, setTopupAmt] = useState('')
   const [amtDirty, setAmtDirty] = useState(false)
+  /** Spend the client's house-held advance credit on the top-up — the
+   *  vouchers redeem onto the bill first, then the shortfall nets out. */
+  const [useCredit, setUseCredit] = useState(true)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const now = useNow(30_000).getTime()
@@ -3326,12 +3343,22 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
   const diff = credit - cost
   const affordable = newRate ? Math.floor(credit / newRate) : 0
   const top = keep * newRate - credit
-  const needsMethod = option === 'refund' || option === 'topup' || (option === 'split' && top > 0)
   const shortfall = Math.max(0, -diff)
+  /** The client's outstanding house-held credit — offered to cover the top-up. */
+  const creditQ = useApi(() => bnb.clientCredit(clientKey(b)), [b.id])
+  const creditTotal = Number(creditQ.data?.total ?? 0)
+  // Money already held on the booking — an overpayment the reprice spends
+  // first. The client's advance credit joins it when the desk opts it in.
+  const held = Math.max(0, Number(b.held))
+  const spendable = held + (useCredit ? creditTotal : 0)
+  /** What the desk still has to collect once the held money soaks the shortfall. */
+  const topupDue = Math.max(0, shortfall - spendable)
   // Collecting less leaves the rest owing on the bill; more rides on as
-  // advance credit; 0 defers the whole shortfall to checkout.
-  const topupShown = amtDirty ? topupAmt : (shortfall ? String(shortfall) : '')
+  // advance credit; 0 defers the whole shortfall to the held money/checkout.
+  const topupShown = amtDirty ? topupAmt : (topupDue > 0 || shortfall ? String(topupDue) : '')
   const amtOk = option !== 'topup' || (topupShown.trim() !== '' && Number.isFinite(Number(topupShown)) && Number(topupShown) >= 0)
+  // A top-up the held money already covers collects nothing — no channel to pick.
+  const needsMethod = option === 'refund' || (option === 'topup' && Number(topupShown) > 0) || (option === 'split' && top > 0)
 
   type Opt = { id: RoomChangeOption; icon: LucideIcon; title: string; detail: string; off?: string }
   const left = (a: number) => (a > 0 ? ` Leftover ${formatMoney(a)} stays as credit.` : '')
@@ -3359,7 +3386,7 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
         ]
       })()
     : [
-        { id: 'topup', icon: Wallet, title: 'Top up the shortfall', detail: `Collect ${formatMoney(-diff)} to keep all ${nightsLeft} nights — still out ${fmtDT(b.end)}. The amount is editable below.` },
+        { id: 'topup', icon: Wallet, title: 'Top up the shortfall', detail: `Collect ${formatMoney(-diff)} to keep all ${nightsLeft} nights — still out ${fmtDT(b.end)}.${spendable > 0 ? ` ${formatMoney(Math.min(spendable, -diff))} held money covers it first.` : ''} The amount is editable below.` },
         { id: 'shorten', icon: CalendarMinus, title: 'Shorten the stay',
           detail: `The credit covers ${affordable} of ${nightsLeft} nights — checks out ${fmtDT(new Date(endMs - (nightsLeft - affordable) * DAY).toISOString())}.${left(credit - affordable * newRate)}`,
           off: affordable < 1 ? `The credit doesn't cover one night in ${room.name} — pick another room.` : undefined },
@@ -3396,6 +3423,11 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
     setBusy(true)
     setErr('')
     try {
+      // Credit the desk opted in redeems onto the bill first — its voucher
+      // row grows the money the top-up's shortfall settles from.
+      if (option === 'topup' && useCredit && creditTotal > 0) {
+        await bnb.redeemCredit(b.id)
+      }
       const r = await bnb.changeRoom(b.id, {
         room: room.id,
         option,
@@ -3615,11 +3647,27 @@ function ChangeRoom({ t, b, rooms, dir: dir0, onClose, onDone }: {
                       <Input t={t} label="Reference (optional)" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Receipt or transaction ref" />
                     </div>
                   )}
-                  {option === 'topup' && amtOk && Number(topupShown) !== shortfall && (
+                  {option === 'topup' && creditTotal > 0 && (
+                    <label className={`flex w-fit cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold ${t.radius} ${t.chip}`}>
+                      <input type="checkbox" checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} className="size-4 shrink-0 accent-violet-600" />
+                      <span className={t.muted}>
+                        <Ticket className="mr-1 inline size-3.5" /> Apply {b.guest_name.split(' ')[0]}'s {formatMoney(creditTotal)} advance credit —
+                        it settles onto the bill as a voucher payment, no money moves.
+                      </span>
+                    </label>
+                  )}
+                  {option === 'topup' && spendable > 0 && (
+                    <p className={`-mt-1 px-1 text-[11px] ${t.muted}`}>
+                      {shortfall <= spendable
+                        ? `${formatMoney(Math.min(spendable, shortfall))} held money covers the whole shortfall — nothing to collect.`
+                        : `${formatMoney(spendable)} held money covers part — collect ${formatMoney(topupDue)}.`}
+                    </p>
+                  )}
+                  {option === 'topup' && amtOk && Number(topupShown) !== topupDue && (
                     <p className={`-mt-3 px-1 text-[11px] ${t.muted}`}>
-                      {Number(topupShown) < shortfall
-                        ? `${formatMoney(shortfall - Number(topupShown))} of the shortfall stays owing on the bill.`
-                        : `${formatMoney(Number(topupShown) - shortfall)} over the shortfall stays on the booking as advance credit.`}
+                      {Number(topupShown) < topupDue
+                        ? `${formatMoney(topupDue - Number(topupShown))} of the shortfall stays owing on the bill.`
+                        : `${formatMoney(Number(topupShown) - topupDue)} over the shortfall stays on the booking as advance credit.`}
                     </p>
                   )}
                     </>
@@ -4170,6 +4218,9 @@ function AddPackage({ t, b, onClose, onDone }: {
   const [payNow, setPayNow] = useState(true)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
   const [ref, setRef] = useState('')
+  /** Spend the client's house-held advance credit on the sale — the vouchers
+   *  redeem onto the bill first, then the held balance settles what's covered. */
+  const [useCredit, setUseCredit] = useState(true)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -4178,10 +4229,10 @@ function AddPackage({ t, b, onClose, onDone }: {
    *  disabled is submitted. */
   const profile = useBranchProfile().data
   const collectMethods = useMemo(() => enabledMethods(profile, COLLECT_METHODS), [profile])
-  useEffect(() => {
-    if (method && !collectMethods.some((m) => m.value === method)) setMethod('')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectMethods])
+
+  /** The client's outstanding house-held credit — offered to settle the sale. */
+  const creditQ = useApi(() => bnb.clientCredit(clientKey(b)), [b.id])
+  const creditTotal = Number(creditQ.data?.total ?? 0)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose()
@@ -4197,14 +4248,59 @@ function AddPackage({ t, b, onClose, onDone }: {
   const party = [b.guest_name, ...(b.companions ?? []).map((c) => c.name)]
   const lineTotal = pkg ? Number(pkg.amount) * qty : 0
   const needsRef = methodNeedsRef
-  // "Pay later" collects nothing — the package just stays on the bill.
-  const ok = !!pkg && (!payNow || (!!method && (method === 'later' || ((!needsRef(method) || !!ref.trim()) && !tillBlock))))
+  // Money already held on the booking — an overpayment the sale spends first.
+  // The client's advance credit joins it when the desk opts it in.
+  const held = Math.max(0, Number(b.held))
+  const spendable = held + (useCredit ? creditTotal : 0)
+  /** What a money channel still has to collect after the held money soaks the sale. */
+  const collectAmt = Math.max(0, lineTotal - spendable)
+  // "Held balance" settles the sale without collecting — only offered when
+  // the balance covers the whole total; a shortfall takes a money channel.
+  const balOk = lineTotal > 0 && spendable >= lineTotal
+  const methods = useMemo(
+    () => (balOk ? [...collectMethods, { value: 'balance' as PaymentMethod, label: `Held balance (${formatMoney(spendable)})` }] : collectMethods),
+    [collectMethods, balOk, spendable],
+  )
+  useEffect(() => {
+    if (method && !methods.some((m) => m.value === method)) setMethod('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [methods])
+  // "Pay later" collects nothing — the package just stays on the bill; the
+  // 'balance' marker settles it from the advance the booking already holds.
+  const ok = !!pkg && (!payNow || (!!method && (method === 'later' || method === 'balance' || ((!needsRef(method) || !!ref.trim()) && !tillBlock))))
 
   async function confirm() {
     if (!pkg || !ok) return
     setBusy(true)
     setErr('')
     try {
+      // Credit the desk opted in lands first — its voucher row grows the held
+      // balance the sale settles from. The 'balance' marker then documents a
+      // sale the booking's own money covered; a money method collects just
+      // the shortfall after the held money soaks its share.
+      if (payNow && useCredit && creditTotal > 0) {
+        await bnb.redeemCredit(b.id)
+      }
+      if (payNow && method === 'balance') {
+        const r = await bnb.addPackage(b.id, { package: pkg.id, guest, quantity: qty })
+        const p = await bnb.payBooking(b.id, { amount: 0, method: 'balance' })
+        onDone(p.booking, r.applied)
+        return
+      }
+      if (payNow && method && method !== 'later' && collectAmt > 0 && collectAmt < lineTotal) {
+        // Partial cover — the package goes on the bill and the money leg
+        // collects only what the held balance didn't.
+        const r = await bnb.addPackage(b.id, { package: pkg.id, guest, quantity: qty })
+        const p = await bnb.payBooking(b.id, {
+          amount: collectAmt, method, reference: method === 'cash' ? undefined : ref.trim() || undefined,
+        })
+        try {
+          const pay = (p.booking.payments ?? []).find((x) => x.receipt_number === p.applied.receipt)
+          if (pay) await printPaymentReceipt(p.booking, receiptPayment(pay))
+        } catch { /* Printing is best-effort — the sale is already recorded. */ }
+        onDone(p.booking, r.applied)
+        return
+      }
       const r = await bnb.addPackage(b.id, {
         package: pkg.id,
         guest,
@@ -4330,13 +4426,13 @@ function AddPackage({ t, b, onClose, onDone }: {
                 onChange={(e) => {
                   const m = e.target.value as PaymentMethod | ''
                   setMethod(m)
-                  if (m === 'cash' || m === 'later') setRef('')
+                  if (m === 'cash' || m === 'later' || m === 'balance') setRef('')
                 }}
               >
                 <option value="" disabled>Pick a method</option>
-                {collectMethods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
-              {method !== '' && method !== 'cash' && method !== 'later' && (
+              {method !== '' && method !== 'cash' && method !== 'later' && method !== 'balance' && (
                 <Input
                   t={t} label={needsRef(method) ? 'Reference' : 'Reference (optional)'} required={needsRef(method)}
                   value={ref} onChange={(e) => setRef(e.target.value)}
@@ -4346,14 +4442,29 @@ function AddPackage({ t, b, onClose, onDone }: {
             </div>
           )}
 
-          {payNow && method !== 'later' && tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
+          {payNow && creditTotal > 0 && (
+            <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 text-xs font-semibold ${t.radius} ${t.chip}`}>
+              <input type="checkbox" checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} className="size-4 shrink-0 accent-violet-600" />
+              <span className={t.muted}>
+                <Ticket className="mr-1 inline size-3.5" /> {formatMoney(creditTotal)} advance credit on their account —
+                settles onto this bill as a voucher payment, no money moves.
+              </span>
+            </label>
+          )}
+          {payNow && method !== 'later' && method !== 'balance' && useCredit && collectAmt > 0 && collectAmt < lineTotal && (
+            <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
+              {formatMoney(lineTotal - collectAmt)} held money covers part — {formatMoney(collectAmt)} collects now{method ? ` via ${methods.find((m) => m.value === method)?.label ?? method}` : ''}.
+            </p>
+          )}
+
+          {payNow && method !== 'later' && method !== 'balance' && tillBlock && <p className={`px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>{tillBlock}</p>}
           <Flash message={err} tone="red" />
         </div>
 
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <PackagePlus className="size-4" /> {payNow && pkg && method !== 'later' ? `Add & collect ${formatMoney(lineTotal)}` : 'Add to bill'}
+            <PackagePlus className="size-4" /> {payNow && pkg && method === 'balance' ? `Add — ${formatMoney(lineTotal)} from balance` : payNow && pkg && method !== 'later' ? `Add & collect ${formatMoney(collectAmt > 0 && collectAmt < lineTotal ? collectAmt : lineTotal)}` : 'Add to bill'}
           </Button>
         </footer>
       </motion.div>

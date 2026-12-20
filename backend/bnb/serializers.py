@@ -1126,10 +1126,12 @@ class BookingPaymentSerializer(serializers.ModelSerializer):
     # backdated payment lands in the till of the receptionist who held the money.
     till = serializers.IntegerField(min_value=1, required=False, write_only=True)
     payer = serializers.SerializerMethodField()
-    # A 'balance' marker is written by the pay action only — the desk can't
-    # hand-write one through a booking's payments list.
+    # 'balance' and 'voucher' rows are written by the pay and redeem-credit
+    # actions only — the desk can't hand-write one through a booking's
+    # payments list (a 'voucher' row with no vouchers behind it would read as
+    # settled money the house never held).
     method = serializers.ChoiceField(
-        choices=[m for m in BookingPayment.Method.choices if m[0] != "balance"])
+        choices=[m for m in BookingPayment.Method.choices if m[0] not in ("balance", "voucher")])
     method_label = serializers.CharField(source="get_method_display", read_only=True)
     package_name = serializers.CharField(source="package.name", read_only=True, default=None)
     voided_by_name = serializers.SerializerMethodField()
@@ -1969,7 +1971,12 @@ class BookingSerializer(serializers.ModelSerializer):
             if companions is not None:
                 instance.companions.all().delete()
             if payments is not None:
-                instance.payments.all().delete()
+                # The replace only covers rows the desk can write — 'voucher'
+                # and 'balance' rows belong to the redeem-credit and pay
+                # flows, so dropping them here would orphan the credit they
+                # stand for (redeemed vouchers with no row on the ledger).
+                instance.payments.exclude(method__in=(
+                    BookingPayment.Method.VOUCHER, BookingPayment.Method.BALANCE)).delete()
             if packages is not None:
                 instance.extra_packages.all().delete()
             if companions is not None or payments is not None or packages is not None:

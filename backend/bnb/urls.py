@@ -29,5 +29,6 @@ urlpatterns = [
     path("my-branch/sheet-sync/", views.BranchSheetSyncView.as_view(), name="my-branch-sheet-sync"),
     path("clients/<str:key>/", views.ClientPortalView.as_view(), name="client-portal"),
     path("clients/<str:key>/clear/", views.ClientClearView.as_view(), name="client-clear"),
+    path("data-reset/", views.DataResetView.as_view(), name="data-reset"),
     *router.urls,
 ]

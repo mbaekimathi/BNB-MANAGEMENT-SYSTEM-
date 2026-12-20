@@ -188,6 +188,8 @@ export const hr = {
   team: share((params: Record<string, string> = {}) => api.get<Employee[]>('/hr/team/', { params }).then((r) => r.data), 15_000),
   registerMember: (data: MemberSignup, photo?: File | null) =>
     api.post<Employee>('/hr/team/', memberForm({ ...data }, photo), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data),
+  checkMemberCode: (code: string) =>
+    api.get<{ code: string; available: boolean }>('/hr/team/code-check/', { params: { code } }).then((r) => r.data),
   updateMember: (id: number, data: EmployeeEdit, photo?: File | null) => {
     if (photo instanceof File) {
       return api.patch<Employee>(`/hr/team/${id}/`, memberForm({ ...data }, photo), { headers: { 'Content-Type': 'multipart/form-data' } }).then((r) => r.data)

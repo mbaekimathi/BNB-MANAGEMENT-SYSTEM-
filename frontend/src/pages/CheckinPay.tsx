@@ -416,7 +416,6 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
   // rollup-key lookup fills it in otherwise.
   const creditQ = useApi(() => bnb.clientCredit(clientKey(b)))
   const due = Math.max(0, Number(b.balance))
-  const [pay, setPay] = useState<CheckinPayState>(() => blankCheckinPay(due))
   const [applyCredit, setApplyCredit] = useState(true)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -432,8 +431,23 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
   // Flagged on their account — a balance still owed on an earlier stay the
   // client checked out of on credit. The check-in goes ahead; the desk is told.
   const owedTotal = Number(creditQ.data?.owed ?? 0)
-  // A settled bill skips the pay form — there's simply nothing to collect.
-  const collectable = due > 0
+  /** What the arrival collection actually asks for — the bill net of the
+   *  credit the desk opted in, which settles first. */
+  const collectDue = Math.max(0, due - (applyCredit ? creditTotal : 0))
+  const [pay, setPayRaw] = useState<CheckinPayState>(() => blankCheckinPay(collectDue))
+  /** The default amount tracks `collectDue` until the desk types over it. */
+  const amtTouched = useRef(false)
+  const setPay = (p: CheckinPayState) => {
+    if (p.amount !== pay.amount) amtTouched.current = true
+    setPayRaw(p)
+  }
+  // The credit lookup lands after mount — the untouched default keeps pace
+  // with what still collects once the credit settles.
+  useEffect(() => {
+    setPayRaw((p) => (amtTouched.current || p.method === 'later' ? p : { ...p, amount: collectDue > 0 ? String(collectDue) : '' }))
+  }, [collectDue])
+  // A bill the credit covers whole skips the pay form — nothing to collect.
+  const collectable = collectDue > 0
   const ready = !collectable || !tillOpen
     ? true
     : checkinPayRequest(pay) !== null
@@ -507,11 +521,13 @@ export function CheckinPayDialog({ t, b, credit, onClose, onDone }: {
               <CreditCard className="mr-1 inline size-3.5" /> Payment — collect on arrival
             </legend>
             {collectable ? (
-              <CheckinPayFields t={t} due={due} pay={pay} setPay={setPay} tillOpen={tillOpen} />
+              <CheckinPayFields t={t} due={collectDue} pay={pay} setPay={setPay} tillOpen={tillOpen} />
             ) : (
               <p className={`flex items-center gap-2 px-3 py-2.5 text-xs ${t.radius} ${t.chip}`}>
                 <Wallet className={`size-3.5 shrink-0 ${t.muted}`} />
-                Fully settled ahead — nothing left to collect, the guest just takes the room.
+                {due > 0
+                  ? 'The credit on their account covers the bill — nothing left to collect, the guest just takes the room.'
+                  : 'Fully settled ahead — nothing left to collect, the guest just takes the room.'}
               </p>
             )}
           </section>

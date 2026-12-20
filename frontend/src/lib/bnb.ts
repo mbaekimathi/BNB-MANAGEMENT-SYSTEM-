@@ -1456,6 +1456,27 @@ export interface ClientRollup {
   years: number[]
 }
 
+/** A data-reset group — client-scoped groups also work one client at a time;
+ *  the rest only make sense on a whole-branch wipe. */
+export type ResetGroup =
+  | 'stays' | 'payments' | 'vouchers' | 'referrals' | 'transfers' | 'suspensions' | 'clear_requests'
+  | 'expenses' | 'stock' | 'till' | 'kiosk' | 'tickets' | 'activities' | 'kra'
+
+export interface ResetGroupCount {
+  key: ResetGroup
+  label: string
+  /** Rows the group currently holds in scope — the preview's "what goes" tally. */
+  rows: number
+}
+
+export interface ResetPreview {
+  branch_name: string
+  client: string | null
+  groups: ResetGroupCount[]
+}
+
+export interface ResetResult extends ResetPreview {}
+
 export type PackageCategory = 'food' | 'travel' | 'tourist' | 'safe_storage' | 'other'
 export type PackageStatus = 'active' | 'suspended'
 
@@ -2118,7 +2139,7 @@ export const bnb = {
 
   bookings: share((params: BookingQuery = {}) => api.get<Booking[]>('/bnb/bookings/', { params }).then((r) => r.data), 10_000),
   roomAccounts: share(() => api.get<RoomAccountRow[]>('/bnb/bookings/accounts/').then((r) => r.data), 15_000),
-  clientRollup: share((params: { from?: string; to?: string; scope?: 'all' } = {}) =>
+  clientRollup: share((params: { from?: string; to?: string; scope?: 'all'; branch?: number } = {}) =>
     api.get<ClientRollup>('/bnb/bookings/clients/', { params }).then((r) => r.data), 15_000),
   /** Payment corrections stamped inside `from`/`to` — reports list them beside
    *  the money so an edit doesn't move a payment between days unseen. */
@@ -2165,6 +2186,14 @@ export const bnb = {
   /** The desk pulls back a waiting offer. */
   cancelTransfer: (id: number) =>
     api.post<CreditTransfer>(`/bnb/credit-transfers/${id}/cancel/`).then((r) => r.data),
+  /** Data reset — the admin's wipe tool. GET returns every group valid in the
+   *  scope with its live row count; POST deletes the checked groups once
+   *  `confirm` carries the branch name ('ALL' for the whole chain). */
+  dataResetPreview: (params: { branch: number | 'all'; client?: string }) =>
+    api.get<ResetPreview>('/bnb/data-reset/', { params }).then((r) => r.data),
+  /** A confirmed wipe never queues for offline replay — it must run now or fail. */
+  dataReset: (data: { branch: number | 'all'; groups: ResetGroup[]; client?: string; confirm: string }) =>
+    api.post<ResetResult>('/bnb/data-reset/', data, { __noQueue: true }).then((r) => r.data),
   registerBooking: (data: BookingRegister) => api.post<Booking>('/bnb/bookings/', data).then((r) => r.data),
   /** Edit a booking's own fields — the agreed `rate` rebuilds its bill. */
   updateBooking: (id: number, data: BookingEdit) =>

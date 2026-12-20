@@ -21,7 +21,7 @@ from rest_framework.views import APIView
 from accounts.models import User, six_digit_code
 from hr.models import Attendance
 
-from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, CreditTransfer, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, KraCode, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TillDrawing, TillSession, Voucher
+from .models import Booking, BookingGuest, BookingPackage, BookingPayment, BookingPaymentCorrection, Branch, ClientClearRequest, ClientSuspension, CreditTransfer, Expense, ExtraPackage, KioskItem, KioskMovement, KioskPurchase, KioskReceipt, KraCode, Referral, Room, RoomActivity, StockPurchase, Supplier, Ticket, TicketAttachment, TicketItem, TillDrawing, TillSession, Voucher
 from .permissions import BNB_ROLES, CHAIN_VIEW_ROLES, CanManageAccounts, CanManageBookings, CanManageBranchProfile, CanManageKioskItems, CanManagePackages, CanManageRooms, CanManageTickets, CanSellKiosk, IsBnBStaff
 from .serializers import AddPackageSerializer, BookingSerializer, BranchProfileSerializer, BranchSerializer, CancelBookingSerializer, CheckinBookingSerializer, CheckoutBookingSerializer, ClientProfileSerializer, ConvertStaySerializer, ExpenseSerializer, ExtraPackageSerializer, KioskItemSerializer, KioskMovementSerializer, KioskMoveSerializer, KioskPurchaseSerializer, KioskReceiptSerializer, KraCodeWriteSerializer, PayBookingSerializer, PaymentEditSerializer, PaymentVoidSerializer, ProceedBookingSerializer, ReferralPayoutSerializer, ReferralSerializer, RoomActivitySerializer, RoomChangeSerializer, RoomSerializer, StockPurchaseSerializer, SupplierSerializer, TicketSerializer, TillCloseSerializer, TillDrawingSerializer, TillSessionSerializer, _approve_desk_activity, _clear_prefetch, _client_key_of, _correction_dict, _kracode_dict, _lock_rooms, _room_clash, _staff_approver, _withdrawal_as_cash
 
@@ -536,7 +536,9 @@ class BookingViewSet(
                 overlap &= Q(start__lt=act_to)
             qs = qs.filter(touched | overlap).distinct()
         if room := params.get("room"):
-            qs = qs.filter(room_id=room)
+            # Stays on this room — the main guest's booking plus any extra
+            # guest allocated the room on a shared booking.
+            qs = qs.filter(Q(room_id=room) | Q(companions__room_id=room)).distinct()
         if client := params.get("client"):
             # One client's bookings — the rollup key (e.g. "ph:2547…") the
             # clients directory assigns, stored on the row and indexed.
@@ -3502,3 +3504,174 @@ class KioskPurchaseViewSet(
         # the serializer files its restock movements under them too.
         record = serializer.save(branch=branch, created_by=_desk_actor(self.request, branch))
         Supplier.register(branch, record.supplier_name, record.supplier_phone)
+
+
+# ── Data reset ────────────────────────────────────────────────────────────
+# The admin's reset page wipes branch data in selectable groups — every
+# client at once, one client's records only, or the branch's transaction
+# ledgers. Groups delete leaf-first in a fixed order: linked records picked
+# on their own (a voucher, a referral) go before the stays that would have
+# cascaded them, so each group's count lands where the admin checked it.
+# Records the wipe leaves behind lose their links to it — SET_NULL clears
+# ticket → booking and expense → referral/session — while rows the model
+# tethers tighter (an activity's expenses, a booking's whole history)
+# cascade with their parent.
+
+# Groups a single client's reset can pick from — everything hangs off their
+# rollup key, scoped to the chosen branch (or chain-wide on 'all').
+CLIENT_RESET_GROUPS = ("transfers", "referrals", "vouchers", "suspensions", "clear_requests", "payments", "stays")
+# Branch-wide operation ledgers — only pickable on a whole-branch reset.
+BRANCH_RESET_GROUPS = ("expenses", "stock", "till", "kiosk", "tickets", "activities", "kra")
+RESET_GROUPS = CLIENT_RESET_GROUPS + BRANCH_RESET_GROUPS
+
+RESET_LABELS = {
+    "stays": "Stays & bookings — guests, package sales, payments, the stay's referral, vouchers and transfers go with it",
+    "payments": "Booking payments & their correction log — stays stay on record, the money trail is erased",
+    "vouchers": "Client vouchers — held advances and credit the house owes",
+    "referrals": "Referrals & gift vouchers — commission payouts already expensed keep their money record",
+    "transfers": "Advance-credit transfers — pending and decided offers between clients",
+    "suspensions": "Client suspensions — bars on new bookings",
+    "clear_requests": "Client clear requests — pending asks and the wiped-client snapshots",
+    "expenses": "Expenses — every money-out record",
+    "stock": "Stock purchases — supplier deliveries",
+    "till": "Till sessions & drawings — every opened/closed session and mid-session drawing",
+    "kiosk": "Kiosk — items, sales receipts, purchases and the stock ledger",
+    "tickets": "Tickets — with their line items and attachments",
+    "activities": "Room activities — cleaning, repairs, setups; expenses logged under one go with it",
+    "kra": "KRA transaction codes — the coding layer over the ledger",
+}
+
+
+def _reset_plan(branch, client_key, groups):
+    """The querysets a reset deletes — [(group key, queryset)] in delete
+    order. `branch=None` wipes chain-wide; `client_key` narrows the client
+    groups to one rollup."""
+    def bf(qs, field="branch"):
+        return qs.filter(**{field: branch}) if branch else qs
+
+    plan = []
+    if "transfers" in groups:
+        qs = bf(CreditTransfer.objects.all())
+        plan.append(("transfers", qs.filter(Q(from_key=client_key) | Q(to_key=client_key)) if client_key else qs))
+    if "referrals" in groups:
+        qs = bf(Referral.objects.all())
+        plan.append(("referrals", qs.filter(booking__client_key=client_key) if client_key else qs))
+    if "vouchers" in groups:
+        qs = bf(Voucher.objects.all())
+        plan.append(("vouchers", qs.filter(key=client_key) if client_key else qs))
+    if "suspensions" in groups:
+        qs = bf(ClientSuspension.objects.all())
+        plan.append(("suspensions", qs.filter(key=client_key) if client_key else qs))
+    if "clear_requests" in groups:
+        qs = bf(ClientClearRequest.objects.all())
+        plan.append(("clear_requests", qs.filter(key=client_key) if client_key else qs))
+    if "payments" in groups:
+        payments = bf(BookingPayment.objects.all(), "booking__branch")
+        corrections = bf(BookingPaymentCorrection.objects.all(), "payment__booking__branch")
+        if client_key:
+            payments = payments.filter(booking__client_key=client_key)
+            corrections = corrections.filter(payment__booking__client_key=client_key)
+        plan += [("payments", corrections), ("payments", payments)]
+    if "stays" in groups:
+        qs = bf(Booking.objects.all())
+        plan.append(("stays", qs.filter(client_key=client_key) if client_key else qs))
+    if "expenses" in groups:
+        plan.append(("expenses", bf(Expense.objects.all())))
+    if "stock" in groups:
+        plan.append(("stock", bf(StockPurchase.objects.all())))
+    if "till" in groups:
+        plan += [
+            ("till", bf(TillDrawing.objects.all(), "session__branch")),
+            ("till", bf(TillSession.objects.all())),
+        ]
+    if "kiosk" in groups:
+        plan += [
+            ("kiosk", bf(KioskMovement.objects.all(), "item__branch")),
+            ("kiosk", bf(KioskReceipt.objects.all())),
+            ("kiosk", bf(KioskPurchase.objects.all())),
+            ("kiosk", bf(KioskItem.objects.all())),
+        ]
+    if "tickets" in groups:
+        plan += [
+            ("tickets", bf(TicketItem.objects.all(), "ticket__branch")),
+            ("tickets", bf(TicketAttachment.objects.all(), "ticket__branch")),
+            ("tickets", bf(Ticket.objects.all())),
+        ]
+    if "activities" in groups:
+        plan.append(("activities", bf(RoomActivity.objects.all())))
+    if "kra" in groups:
+        plan.append(("kra", bf(KraCode.objects.all())))
+    return plan
+
+
+def _reset_branch(value):
+    """`branch` takes a branch id or 'all' — returns (Branch | None, display name)."""
+    if str(value) == "all":
+        return None, "all branches"
+    if not str(value).isdigit():
+        raise serializers.ValidationError({"branch": "Pass a branch id or 'all'."})
+    branch = Branch.objects.filter(pk=value).first()
+    if branch is None:
+        raise serializers.ValidationError({"branch": "No branch with that id."})
+    return branch, branch.name
+
+
+class DataResetView(APIView):
+    """Wipe branch data — preview on GET, execute on POST.
+
+    GET `?branch=<id|all>&client=<key>` — every group valid in that scope with
+    its live row count; the page renders its checkboxes and the preview from
+    this one answer.
+
+    POST `{branch: <id|'all'>, groups: [...], client?: key, confirm: name}` —
+    deletes the checked groups inside one transaction. `confirm` must be the
+    branch's name ('ALL' for the whole chain) so the click is deliberate.
+    """
+
+    permission_classes = [IsBnBStaff]
+
+    def _scope(self, params):
+        branch, branch_name = _reset_branch(params.get("branch"))
+        client_key = (params.get("client") or "").strip() or None
+        return branch, branch_name, client_key
+
+    def get(self, request):
+        branch, branch_name, client_key = self._scope(request.query_params)
+        allowed = CLIENT_RESET_GROUPS if client_key else RESET_GROUPS
+        counts = {}
+        for key, qs in _reset_plan(branch, client_key, allowed):
+            counts[key] = counts.get(key, 0) + qs.count()
+        return Response({
+            "branch_name": branch_name,
+            "client": client_key,
+            "groups": [
+                {"key": key, "label": RESET_LABELS[key], "rows": counts[key]}
+                for key in allowed if key in counts
+            ],
+        })
+
+    def post(self, request):
+        branch, branch_name, client_key = self._scope(request.data)
+        groups = request.data.get("groups")
+        if not isinstance(groups, list) or not groups:
+            raise serializers.ValidationError({"groups": "Check at least one data group to reset."})
+        allowed = set(CLIENT_RESET_GROUPS if client_key else RESET_GROUPS)
+        bad = [g for g in groups if g not in allowed]
+        if bad:
+            raise serializers.ValidationError({"groups": f"Unknown or out-of-scope groups: {', '.join(map(str, bad))}."})
+        expected = "ALL" if branch is None else branch.name
+        if (request.data.get("confirm") or "").strip().upper() != expected.upper():
+            raise serializers.ValidationError({"confirm": f"Type {expected} to confirm the reset."})
+        deleted = {}
+        with transaction.atomic():
+            for key, qs in _reset_plan(branch, client_key, groups):
+                n, _ = qs.delete()
+                deleted[key] = deleted.get(key, 0) + n
+        return Response({
+            "branch_name": branch_name,
+            "client": client_key,
+            "groups": [
+                {"key": key, "label": RESET_LABELS[key], "rows": deleted.get(key, 0)}
+                for key in groups
+            ],
+        })

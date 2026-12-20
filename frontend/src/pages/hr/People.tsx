@@ -262,7 +262,7 @@ function RegisterEmployeeForm({ t, me, onClose, onSaved }: { t: WorkspaceTheme; 
     return () => clearTimeout(timer)
   }, [form.email])
 
-  const set = (k: keyof typeof blankEmployee) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const set = (k: keyof typeof blankEmployee) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value.toUpperCase() }))
 
   async function pickPhoto(f: File | undefined) {
     if (!f) return

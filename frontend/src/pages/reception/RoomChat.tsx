@@ -152,13 +152,29 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
     }])
   }
 
-  const startPay = (b: Booking) => {
-    if (!open) return bot([{ text: 'The counter till is closed — open it before taking money.', chips: [{ act: 'nav:accounts/counter', label: 'Open the counter' }] }])
+  const startPay = async (b: Booking) => {
+    // Money the house already holds for this client settles the bill without
+    // the till — their advance credit redeems first, then the booking's held
+    // balance covers the rest.
+    let credit = 0
+    try { credit = Number((await bnb.clientCredit(clientKey(b))).total) || 0 } catch { /* A failed lookup doesn't hold the payment. */ }
     const owing = Math.max(0, Number(b.balance))
+    const held = Math.max(0, Number(b.held))
+    const creditChip = credit > 0 ? [{ act: `credit:${b.id}`, label: `Use ${formatMoney(credit)} credit` }] : []
+    if (!open && held < owing) {
+      return bot([{
+        text: `${b.guest_name} owes ${formatMoney(owing)} — the counter till is closed${credit > 0 ? `, but ${formatMoney(credit)} credit can come off the bill first` : ''}. Open it before taking money.`,
+        chips: [...creditChip, { act: 'nav:accounts/counter', label: 'Open the counter' }],
+      }])
+    }
     setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method' })
+    const chips: { act: string; label: string }[] = [...creditChip]
+    // The held balance settles the bill outright when it covers what's due.
+    if (owing > 0 && held >= owing) chips.push({ act: 'pm:balance', label: `Held balance (${formatMoney(held)})` })
+    if (open) chips.push(...checkinMethods.filter((m) => m.value !== 'later').map((m) => ({ act: `pm:${m.value}`, label: m.label })))
     bot([{
       text: `${b.guest_name} owes ${formatMoney(owing)} on this booking. How are they paying?`,
-      chips: checkinMethods.filter((m) => m.value !== 'later').map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+      chips,
     }])
   }
 
@@ -167,31 +183,35 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
   const startCheckin = async (b: Booking) => {
     // Flag what the client carries before the room changes hands — advance
     // credit to redeem, or a balance still owed from an out-on-credit stay.
+    let creditTotal = 0
     try {
       const c = await bnb.clientCredit(clientKey(b))
+      creditTotal = Number(c.total) || 0
       const flags = [
         Number(c.owed) > 0 ? `still owes ${formatMoney(Number(c.owed))} from an earlier stay — checked out on credit` : '',
-        Number(c.total) > 0 ? `has ${formatMoney(Number(c.total))} advance credit on their account` : '',
+        creditTotal > 0 ? `has ${formatMoney(creditTotal)} advance credit on their account` : '',
       ].filter(Boolean)
       if (flags.length) bot([{ text: `Heads up — ${b.guest_name} ${flags.join(' and ')}.` }])
     } catch { /* A failed lookup doesn't hold the check-in. */ }
     const owing = Math.max(0, Number(b.balance))
     // Fully settled ahead — nothing to collect, the guest just takes the room.
     if (!(owing > 0)) return void act(() => bnb.checkinBooking(b.id).then((r) => r.booking), `${b.guest_name} checked into ${room.name}.`)
+    // The client's advance credit files as a prepayment — no till needed.
+    const creditChip = creditTotal > 0 ? [{ act: `credit:${b.id}`, label: `Use ${formatMoney(creditTotal)} credit` }] : []
     if (!open) {
       return bot([{
         text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation. The counter till is closed — check them in to pay later?`,
-        chips: [{ act: `ci:later:${b.id}`, label: 'Check in — pays later' }, { act: 'menu', label: 'Wait' }],
+        chips: [...creditChip, { act: `ci:later:${b.id}`, label: 'Check in — pays later' }, { act: 'menu', label: 'Wait' }],
       }])
     }
     setPay({ booking: b, method: '', amount: String(owing), ref: '', step: 'method', checkin: true })
     bot([{
       text: `${b.guest_name} owes ${formatMoney(owing)} on the reservation — how are they settling it?`,
-      chips: checkinMethods.map((m) => ({ act: `pm:${m.value}`, label: m.label })),
+      chips: [...creditChip, ...checkinMethods.map((m) => ({ act: `pm:${m.value}`, label: m.label }))],
     }])
   }
 
-  const onChip = (msg: Msg, act_: string) => {
+  const onChip = async (msg: Msg, act_: string) => {
     consume(msg.id)
     const [kind, val] = act_.split(/:(.*)/) as [string, string?]
     const label = (msg.chips ?? (msg.actions ? actionChips() : [])).find((c) => c.act === act_)?.label ?? act_
@@ -266,7 +286,37 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
       }
       case 'pay': {
         const b = history.find((x) => x.id === Number(val))
-        if (b) return startPay(b)
+        if (b) return void startPay(b)
+        return
+      }
+      case 'credit': {
+        // The client's house-held credit redeems onto the booking, then the
+        // flow re-asks for whatever's still due — a reservation files it as
+        // prepayment, an in-house stay grows its held balance.
+        const b = history.find((x) => x.id === Number(val))
+        if (!b) return
+        setPay(null)
+        setBusy(true)
+        try {
+          const r = await bnb.redeemCredit(b.id)
+          onChanged()
+          const spent = formatMoney(Number(r.applied.amount))
+          const next = r.booking
+          if (next.status === 'reserved') {
+            bot([{ text: `${spent} advance credit applied to ${next.guest_name}'s booking.` }])
+            return void startCheckin(next)
+          }
+          const left = Math.max(0, Number(next.balance))
+          if (left > 0) {
+            bot([{ text: `${spent} advance credit applied — ${formatMoney(left)} still owing.` }])
+            return void startPay(next)
+          }
+          bot([{ text: `${spent} advance credit applied — the bill's settled.` }, { text: 'Anything else?', actions: true }])
+        } catch (err) {
+          bot([{ text: `Couldn't redeem it — ${parseApiError(err).message}` }, { text: 'Try again?', actions: true }])
+        } finally {
+          setBusy(false)
+        }
         return
       }
       case 'pm': {
@@ -274,6 +324,8 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
         const m = val as PaymentMethod
         // Pay later on a check-in — straight in, the balance stays due.
         if (pay.checkin && m === 'later') return void saveCheckin(pay.booking, 'later', 0, '')
+        // The held balance marker settles the bill — no money moves.
+        if (m === 'balance') return void settleBalance(pay.booking)
         setPay({ ...pay, method: m, step: needsRef(m) ? 'ref' : 'amount' })
         if (needsRef(m)) return bot([{ text: `Type the ${m === 'mpesa' ? 'M-Pesa' : 'transaction'} reference.` }])
         return bot([{
@@ -294,6 +346,24 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
       case 'menu':
         setPay(null)
         return bot([{ text: 'No problem.', actions: true }])
+    }
+  }
+
+  /** Settle the bill from money the booking already holds — an overpayment or
+   *  credit just redeemed. The 'balance' marker moves no money, so the till
+   *  can stay shut. */
+  async function settleBalance(b: Booking) {
+    if (busy) return
+    setBusy(true)
+    try {
+      await bnb.payBooking(b.id, { amount: 0, method: 'balance' })
+      setPay(null)
+      onChanged()
+      bot([{ text: `${b.guest_name}'s bill settled from the held balance.` }, { text: 'Anything else?', actions: true }])
+    } catch (err) {
+      bot([{ text: `Couldn't — ${parseApiError(err).message}` }])
+    } finally {
+      setBusy(false)
     }
   }
 

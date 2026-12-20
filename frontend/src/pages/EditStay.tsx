@@ -7,10 +7,10 @@ import { NatIdInput } from '../components/hr/NationalityInput'
 import { PhoneInput } from '../components/hr/PhoneInput'
 import { parseApiError, type Employee } from '../lib/api'
 import {
-  bnb, CHECKIN_METHODS, enabledMethods, methodNeedsRef, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
+  bnb, CHECKIN_METHODS, clientKey, enabledMethods, methodNeedsRef, PAYMENT_METHODS, useBranchProfile, validMethod, type Booking, type BookingEdit, type BookingPayment,
   type ExpenseMethod, type ExtraPackage, type GuestIdType, type PaymentEditResult, type PaymentMethod, type PaymentVoidResult, type Room,
 } from '../lib/bnb'
-import { formatMoney } from '../lib/hr'
+import { formatMoney, useApi } from '../lib/hr'
 import { TillPick, backdated, stampInside, suggestTill, useTillPicks } from './CheckinPay'
 import type { WorkspaceTheme } from '../lib/workspaces'
 
@@ -86,6 +86,9 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const [payNote, setPayNote] = useState('')
   const [payAt, setPayAt] = useState('')
   const [payTill, setPayTill] = useState<string | undefined>(undefined)
+  /** Spend the client's house-held advance credit on the bill — the vouchers
+   *  redeem onto it first, then the held balance settles what's covered. */
+  const [useCredit, setUseCredit] = useState(true)
   const [payBusy, setPayBusy] = useState(false)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -116,11 +119,33 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
   const payMethods = useMemo(() => enabledMethods(profile, PAYMENT_METHODS), [profile])
   const checkinMethods = useMemo(() => enabledMethods(profile, CHECKIN_METHODS), [profile])
 
+  /** The client's outstanding house-held credit — offered to settle the bill.
+   *  Only worth a lookup while the booking can still take a payment. */
+  const creditQ = useApi(
+    () => (b.status === 'reserved' || b.status === 'occupied' || b.status === 'credit')
+      ? bnb.clientCredit(clientKey(b))
+      : Promise.resolve(null),
+    [b.id, b.status],
+  )
+  const creditTotal = Number(creditQ.data?.total ?? 0)
+  /** Money already held on the booking — an overpayment that settles the
+   *  bill first, with the client's credit joining it when opted in. */
+  const payHeld = Math.max(0, Number(b.held))
+  const spendable = payHeld + (useCredit ? creditTotal : 0)
+  /** 'later' and 'balance' are marker rows — no amount, no till, no paid-at. */
+  const payMarker = payMethod === 'later' || payMethod === 'balance'
+  // The held balance settles the bill without collecting — offered once
+  // there's anything held to spend.
+  const payChoices = useMemo(
+    () => (spendable > 0 ? [...checkinMethods, { value: 'balance' as PaymentMethod, label: `Held balance (${formatMoney(spendable)})` }] : checkinMethods),
+    [checkinMethods, spendable],
+  )
+
   // A payment missed at check-in is backdated — the session running at the
   // paid time takes the record by default; the till open now stays pickable
   // for money that genuinely sat in today's drawer.
-  const payTillPicks = useTillPicks(payOpen && payMethod !== 'later' ? payAt : null)
-  const payTillNeeded = payOpen && payMethod !== 'later' && backdated(payTillPicks.open, payAt)
+  const payTillPicks = useTillPicks(payOpen && !payMarker ? payAt : null)
+  const payTillNeeded = payOpen && !payMarker && backdated(payTillPicks.open, payAt)
   const payTillSug = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!payTillNeeded) {
@@ -313,13 +338,16 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
 
   const recordPayment = () =>
     act(async () => {
+      // Credit the desk opted in lands first — its voucher row grows the
+      // held balance the marker (or a smaller money leg) settles with.
+      if (useCredit && creditTotal > 0) await bnb.redeemCredit(b.id)
       const r = await bnb.payBooking(b.id, {
-        amount: payMethod === 'later' ? 0 : Number(payAmount) || 0,
-        method: validMethod(checkinMethods, payMethod) as PaymentMethod,
+        amount: payMarker ? 0 : Number(payAmount) || 0,
+        method: validMethod(payChoices, payMethod) as PaymentMethod,
         reference: payRef.trim() || undefined,
         note: payNote.trim() || undefined,
-        paid_at: payAt ? new Date(payAt).toISOString() : undefined,
-        till: payMethod === 'later' ? undefined : (payTill ? Number(payTill) : undefined),
+        paid_at: !payMarker && payAt ? new Date(payAt).toISOString() : undefined,
+        till: payMarker ? undefined : (payTill ? Number(payTill) : undefined),
       })
       setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt(''); setPayTill(undefined)
       return r.booking
@@ -670,38 +698,49 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
             )}
             {payable && (
               payOpen ? (
-                <div className="mt-2.5 flex flex-wrap items-end gap-2">
-                  <div className="w-32">
-                    <Input t={t} label="Amount" type="number" min={0} step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} disabled={payMethod === 'later'} />
-                  </div>
-                  <div className="w-36">
-                    <Select t={t} label="Method" value={validMethod(checkinMethods, payMethod)} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
-                      {checkinMethods.filter((m) => m.value !== 'voucher').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-                    </Select>
-                  </div>
-                  <div className="w-40">
-                    <Input t={t} label="Reference" value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Optional" autoComplete="off" />
-                  </div>
-                  <div className="w-44">
-                    <Input t={t} label="Note" value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Optional" autoComplete="off" maxLength={200} />
-                  </div>
-                  <div className="w-48">
-                    <Input t={t} label="Paid at" type="datetime-local" value={payAt} onChange={(e) => setPayAt(e.target.value)} />
-                    <p className={`mt-1 text-[11px] ${t.muted}`}>Matches the arrival — a blank stamps it now.</p>
-                  </div>
-                  {payTillNeeded && (
-                    <div className="w-56">
-                      <TillPick
-                        t={t} open={payTillPicks.open} sessions={payTillPicks.sessions}
-                        value={payTill ?? ''} onChange={setPayTill} required={!payTillPicks.open}
-                        dayIso={payAt}
-                      />
+                <div className="mt-2.5">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="w-32">
+                      <Input t={t} label="Amount" type="number" min={0} step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} disabled={payMarker} />
                     </div>
+                    <div className="w-36">
+                      <Select t={t} label="Method" value={validMethod(payChoices, payMethod)} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                        {payChoices.filter((m) => m.value !== 'voucher').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                      </Select>
+                    </div>
+                    <div className="w-40">
+                      <Input t={t} label="Reference" value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="Optional" autoComplete="off" />
+                    </div>
+                    <div className="w-44">
+                      <Input t={t} label="Note" value={payNote} onChange={(e) => setPayNote(e.target.value)} placeholder="Optional" autoComplete="off" maxLength={200} />
+                    </div>
+                    <div className="w-48">
+                      <Input t={t} label="Paid at" type="datetime-local" value={payAt} onChange={(e) => setPayAt(e.target.value)} disabled={payMarker} />
+                      <p className={`mt-1 text-[11px] ${t.muted}`}>Matches the arrival — a blank stamps it now.</p>
+                    </div>
+                    {payTillNeeded && (
+                      <div className="w-56">
+                        <TillPick
+                          t={t} open={payTillPicks.open} sessions={payTillPicks.sessions}
+                          value={payTill ?? ''} onChange={setPayTill} required={!payTillPicks.open}
+                          dayIso={payAt}
+                        />
+                      </div>
+                    )}
+                    <Button t={t} variant="ghost" busy={payBusy} disabled={!payMarker && !(Number(payAmount) > 0)} onClick={() => void recordPayment()}>
+                      Record
+                    </Button>
+                    <Button t={t} variant="ghost" onClick={() => setPayOpen(false)} disabled={payBusy}>Cancel</Button>
+                  </div>
+                  {creditTotal > 0 && (
+                    <label className={`mt-2 flex w-fit cursor-pointer items-center gap-2 px-3 py-2 text-xs ${t.radius} ${t.chip}`}>
+                      <input type="checkbox" checked={useCredit} onChange={(e) => setUseCredit(e.target.checked)} className="size-3.5 accent-[#008069]" />
+                      <span>
+                        Apply {b.guest_name.split(' ')[0]}'s <b className="text-emerald-600 dark:text-emerald-400">{formatMoney(creditTotal)}</b> advance credit —
+                        it settles onto this bill as a voucher payment, no money moves.
+                      </span>
+                    </label>
                   )}
-                  <Button t={t} variant="ghost" busy={payBusy} disabled={payMethod !== 'later' && !(Number(payAmount) > 0)} onClick={() => void recordPayment()}>
-                    Record
-                  </Button>
-                  <Button t={t} variant="ghost" onClick={() => setPayOpen(false)} disabled={payBusy}>Cancel</Button>
                 </div>
               ) : (
                 <button

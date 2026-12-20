@@ -19,6 +19,7 @@ import {
   ConciergeBell,
   Contact,
   CreditCard,
+  DatabaseZap,
   FileBarChart,
   FileSpreadsheet,
   Gift,
@@ -276,6 +277,12 @@ export const WORKSPACES: Record<Role, Workspace> = {
           { slug: '', label: 'Settings', short: 'Config', icon: Settings, description: 'Company details, taxes and system preferences.' },
         ],
       },
+      {
+        slug: 'data-reset', label: 'Data reset', short: 'Reset', icon: DatabaseZap, description: 'Wipe client, transaction and operations data — one client, one branch or the whole chain, all of it or in part.',
+        children: [
+          { slug: '', label: 'Data reset', short: 'Reset', icon: DatabaseZap, description: 'Wipe client, transaction and operations data — one client, one branch or the whole chain, all of it or in part.' },
+        ],
+      },
     ],
   },
 
@@ -451,6 +458,12 @@ export const WORKSPACES: Record<Role, Workspace> = {
           { slug: 'corporate', label: 'Corporate clients', short: 'Corporate', icon: Building2, description: 'Companies with accounts and agreed rates.' },
           { slug: 'guest-feedback', label: 'Guest feedback', short: 'Feedback', icon: MessageSquare, description: 'Reviews and complaints from guests.' },
           { slug: 'loyalty', label: 'Loyalty rewards', short: 'Loyalty', icon: Award, description: 'Repeat guests and rewards.' },
+        ],
+      },
+      {
+        slug: 'data-reset', label: 'Data reset', short: 'Reset', icon: DatabaseZap, description: 'Wipe client, transaction and operations data — one client, one branch or the whole chain, all of it or in part.',
+        children: [
+          { slug: '', label: 'Data reset', short: 'Reset', icon: DatabaseZap, description: 'Wipe client, transaction and operations data — one client, one branch or the whole chain, all of it or in part.' },
         ],
       },
     ],

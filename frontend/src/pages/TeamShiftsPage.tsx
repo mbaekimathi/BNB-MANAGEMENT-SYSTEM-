@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  Ban, Building2, CircleCheck, Eye, EyeOff, ListChecks, Loader2, Mail, Pencil, Phone, Plus,
+  Ban, Building2, Check, CircleAlert, CircleCheck, Eye, EyeOff, ListChecks, Loader2, Mail, Pencil, Phone, Plus,
   Search, Trash2, UserCheck, Users, UserX, X,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -28,6 +28,7 @@ const blankSignup: MemberSignup = {
 }
 
 const isPin = (pw: string) => /^\d{6,}$/.test(pw)
+type CheckStatus = 'idle' | 'checking' | 'available' | 'taken'
 
 export default function TeamShiftsPage({ item, t, me, view = 'list' }: { item: NavItem; t: WorkspaceTheme; me: Employee; view?: 'list' | 'register' | 'tasks' | 'pending' }) {
   const { data, error, loading, reload, setData } = useApi(() => hr.team({ sort: 'name' }))
@@ -592,6 +593,8 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
   const [errors, setErrors] = useState<FieldErrors>({})
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
+  const [codeStatus, setCodeStatus] = useState<CheckStatus>('idle')
+  const codeSeq = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : null), [photo])
 
@@ -605,7 +608,21 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const set = (k: keyof MemberSignup) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  // Live availability lookup — debounced like the HR register dialog.
+  useEffect(() => {
+    const seq = ++codeSeq.current
+    const timer = setTimeout(() => {
+      if (form.code.length !== 6) return setCodeStatus('idle')
+      setCodeStatus('checking')
+      hr.checkMemberCode(form.code)
+        .then((r) => codeSeq.current === seq && setCodeStatus(r.available ? 'available' : 'taken'))
+        .catch(() => codeSeq.current === seq && setCodeStatus('idle'))
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [form.code])
+
+  const set = (k: keyof MemberSignup) => (e: { target: { value: string } }) =>
+    setForm((f) => ({ ...f, [k]: k === 'email' ? e.target.value.toLowerCase() : e.target.value.toUpperCase() }))
 
   async function pickPhoto(f: File | undefined) {
     if (!f) return
@@ -634,6 +651,7 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
   async function save(e: FormEvent) {
     e.preventDefault()
     const errs = validate()
+    if (codeStatus === 'taken') errs.code = 'This code is already used by an employee or a branch.'
     setErrors(errs)
     setMessage('')
     if (Object.keys(errs).length) return
@@ -648,6 +666,21 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
       setSaving(false)
     }
   }
+
+  const hint = (status: CheckStatus, free: string, used: string) =>
+    status === 'idle' ? null : (
+      <p
+        className={`mt-1 flex items-center gap-1 text-[11px] ${
+          status === 'available' ? 'text-emerald-600 dark:text-emerald-400' : status === 'taken' ? 'text-rose-500' : t.muted
+        }`}
+        role="status"
+      >
+        {status === 'checking' && <Loader2 className="size-3 animate-spin" />}
+        {status === 'available' && <Check className="size-3" />}
+        {status === 'taken' && <CircleAlert className="size-3" />}
+        {status === 'checking' ? 'Checking…' : status === 'available' ? free : used}
+      </p>
+    )
 
   return (
     <motion.div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -708,10 +741,13 @@ function RegisterDialog({ t, onClose, onSaved }: { t: WorkspaceTheme; onClose: (
 
           <fieldset className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <legend className={`mb-2 text-xs font-semibold uppercase tracking-wider ${t.muted}`}>Work access</legend>
-            <Input
-              t={t} label="6-digit sign-in code" inputMode="numeric" maxLength={6} pattern="\d{6}" value={form.code}
-              onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} error={errors.code} required
-            />
+            <div>
+              <Input
+                t={t} label="6-digit sign-in code" inputMode="numeric" maxLength={6} pattern="\d{6}" value={form.code}
+                onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.replace(/\D/g, '').slice(0, 6) }))} error={errors.code} required
+              />
+              {!errors.code && hint(codeStatus, 'This code is available.', 'This code is already used by an employee or a branch.')}
+            </div>
             <Select t={t} label="Role" value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as Role }))} error={errors.role}>
               {TEAM_ROLES.map((v) => <option key={v} value={v}>{ROLE_LABELS[v]}</option>)}
             </Select>

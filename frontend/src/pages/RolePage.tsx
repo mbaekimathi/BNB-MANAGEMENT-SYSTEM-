@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Calculator, CalendarDays, Columns2, ConciergeBell, Construction, Contact, Crown, DoorClosed, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, LogOut, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Presentation, Search, Sofa, Sparkles, Star, Sunrise, Ticket, Timer, Users, UsersRound, Wallet, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, BadgeCheck, BedDouble, BedSingle, Bookmark, Briefcase, Building2, Calculator, CalendarDays, Columns2, ConciergeBell, Construction, Contact, Crown, DoorClosed, DoorOpen, Gem, Hash, History, Hourglass, Layers, LayoutGrid, List, ListOrdered, Lock, LogOut, Mail, MapPin, MoveHorizontal, NotepadText, Phone, Presentation, Search, Sofa, Sparkles, Star, Sunrise, Ticket, Timer, Users, UsersRound, Wallet, Wrench, X, type LucideIcon } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { Empty, Loading, Select } from '../components/hr/ui'
+import { Empty, ErrorNote, Loading, Pill, Select, type Tone } from '../components/hr/ui'
 import { Avatar } from '../components/workspace/Avatar'
 import { WorkspaceLayout, type SidebarAnchor } from '../components/workspace/WorkspaceLayout'
 import { useAuth } from '../context/AuthContext'
@@ -10,7 +10,7 @@ import type { Employee } from '../lib/api'
 import { clientPath, homePath, isBranchRole, isDeskAccount } from '../lib/roles'
 import { dayBound, elapsed, fmtT, greetingFor, useNow, usePoll } from '../lib/time'
 import { NOTIFICATIONS_ITEM, PROFILE_ITEM, RECEPTIONIST_PORTAL_NAV, THEMES, WORKSPACES, type NavItem, type Workspace, type WorkspaceTheme } from '../lib/workspaces'
-import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, TILL_CHANGED, useBranchProfile, type Booking, type Branch, type Room, type RoomType, type TillSession } from '../lib/bnb'
+import { BNB_PAGE_SLUGS, bnb, bookingHasNotes, clientKey, TILL_CHANGED, useBranchProfile, type Booking, type BookingStatus, type Branch, type Room, type RoomType, type TillSession } from '../lib/bnb'
 import { formatMoney, HR_PAGE_SLUGS, useApi } from '../lib/hr'
 import type { RegisterMode } from './ReservationsPage'
 import { CloseTillDialog, OpenTillDialog } from './accounts/Counter'
@@ -24,6 +24,7 @@ const BranchSetupPage = lazy(() => import('./BranchSetupPage'))
 const BranchTransactionsPage = lazy(() => import('./BranchTransactionsPage'))
 const CheckInPage = lazy(() => import('./CheckInPage'))
 const ClientsPage = lazy(() => import('./ClientsPage'))
+const DataResetPage = lazy(() => import('./DataResetPage'))
 const ExtraPackagesPage = lazy(() => import('./ExtraPackagesPage'))
 const GuestsInHousePage = lazy(() => import('./GuestsInHousePage'))
 const KioskItemsPage = lazy(() => import('./KioskItemsPage'))
@@ -645,6 +646,10 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
   const bookings = useApi(recentBookings)
   // Half-minute tick keeps the tiles' check-out countdowns current.
   const now = useNow(30000)
+  /** On the admin page a room click opens the room's whole summary instead of
+   *  leaving the dashboard — who's been in it, what they paid, their stay. */
+  const [picked, setPicked] = useState<Room | null>(null)
+  const onPick = me.role === 'admin' ? setPicked : undefined
   const [q, setQ] = useState('')
   const [view, setView] = useState<RoomView>(() => {
     const v = localStorage.getItem(ROOM_VIEW_KEY)
@@ -823,7 +828,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
             {view === 'card' ? (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
                 {g.rows.map((row, i) => (
-                  <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
+                  <RoomTile key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} onPick={onPick} {...row} />
                 ))}
               </div>
             ) : view === 'list' ? (
@@ -841,7 +846,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
                   </thead>
                   <tbody>
                     {g.rows.map((row, i) => (
-                      <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
+                      <RoomRow key={row.room.id} t={t} me={me} basePath={basePath} now={now} i={i} onPick={onPick} {...row} />
                     ))}
                   </tbody>
                 </table>
@@ -850,7 +855,7 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
               <div className="-mx-1 flex snap-x snap-mandatory gap-2 overflow-x-auto px-1 pb-2 sm:gap-3">
                 {g.rows.map((row, i) => (
                   <div key={row.room.id} className="w-36 shrink-0 snap-start sm:w-60">
-                    <RoomTile t={t} me={me} basePath={basePath} now={now} i={i} {...row} />
+                    <RoomTile t={t} me={me} basePath={basePath} now={now} i={i} onPick={onPick} {...row} />
                   </div>
                 ))}
               </div>
@@ -858,14 +863,19 @@ function FrontDeskRooms({ t, me, basePath, branches, branch, onBranch }: {
           </div>
         ))
       )}
+      <AnimatePresence>
+        {picked && <RoomSummaryDialog t={t} room={picked} onClose={() => setPicked(null)} />}
+      </AnimatePresence>
     </section>
   )
 }
 
 /** One room on the front desk grid — occupied and reserved tiles land on the
  *  guest's client portal (the client report for company roles); free and
- *  out-of-service rooms land on the availability board or room report. */
-function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }: {
+ *  out-of-service rooms land on the availability board or room report.
+ *  On the admin console a tile opens the room's summary right on the page —
+ *  `onPick` is set only there. */
+function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i, onPick }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -877,6 +887,53 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
   clientBal?: number
   now: Date
   i: number
+  /** Admin-console behaviour — opens the room summary instead of navigating. */
+  onPick?: (room: Room) => void
+}) {
+  const dayRest = occ?.kind === 'day_rest'
+  const st = dayRest ? DAY_REST_LOOK : ROOM_STATE_LOOKS[state]
+  const guest = occ ?? next
+  /** Free rooms jump straight into check-in (a new reservation for the
+   *  manager) with the room pre-picked — carried as router state, still
+   *  changeable in the form's room picker. */
+  const to = guest
+    ? guestDest(me, basePath, guest)
+    : vacantDest(me, basePath, state === 'free')
+  const tile = `group flex h-full w-full flex-col gap-1 bg-gradient-to-br p-2 text-left transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`
+  return (
+    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.35 }}>
+      {onPick ? (
+        <button type="button" onClick={() => onPick(room)} className={tile}>
+          <RoomTileBody t={t} me={me} room={room} occ={occ} next={next} state={state} clientBal={clientBal} now={now} />
+        </button>
+      ) : (
+        <Link
+          to={to}
+          state={
+            isBranchRole(me.role)
+              ? state === 'free' ? { room: room.id } : undefined
+              : { branch: room.branch }
+          }
+          className={tile}
+        >
+          <RoomTileBody t={t} me={me} room={room} occ={occ} next={next} state={state} clientBal={clientBal} now={now} />
+        </Link>
+      )}
+    </motion.div>
+  )
+}
+
+/** The tile's face — shared by the link (desk roles) and the summary-opening
+ *  button (admin) so both click behaviours render the room identically. */
+function RoomTileBody({ t, me, room, occ, next, state, clientBal, now }: {
+  t: WorkspaceTheme
+  me: Employee
+  room: Room
+  occ?: Booking
+  next?: Booking
+  state: RoomState
+  clientBal?: number
+  now: Date
 }) {
   const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
   const dayRest = occ?.kind === 'day_rest'
@@ -885,23 +942,8 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
   /** The desk note left on the guest's latest payment — pinned under the
    *  countdown chip so 'paid through a relative' reads on the board. */
   const payNote = (guest?.payments ?? []).map((p) => p.note?.trim()).filter(Boolean).pop()
-  /** Free rooms jump straight into check-in (a new reservation for the
-   *  manager) with the room pre-picked — carried as router state, still
-   *  changeable in the form's room picker. */
-  const to = guest
-    ? guestDest(me, basePath, guest)
-    : vacantDest(me, basePath, state === 'free')
   return (
-    <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.35 }}>
-      <Link
-        to={to}
-        state={
-          isBranchRole(me.role)
-            ? state === 'free' ? { room: room.id } : undefined
-            : { branch: room.branch }
-        }
-        className={`group flex h-full flex-col gap-1 bg-gradient-to-br p-2 transition sm:gap-3 sm:p-4 ${t.radius} ${t.card} ${t.cardHover} ${occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : `${st.wash} ${st.edge}`} to-transparent`}
-      >
+    <>
         <div className="flex flex-wrap items-start justify-between gap-1 sm:flex-nowrap sm:gap-2">
           <span className={`grid size-6 shrink-0 place-items-center rounded-lg sm:size-10 sm:rounded-xl ${look.chip}`}>
             <look.icon className="size-3.5 sm:size-5" />
@@ -972,8 +1014,7 @@ function RoomTile({ t, me, basePath, room, occ, next, state, clientBal, now, i }
           )}
         </div>
         {guest && <RoomBalance bal={clientBal ?? Number(guest.balance)} />}
-      </Link>
-    </motion.div>
+    </>
   )
 }
 
@@ -999,7 +1040,7 @@ function RoomBalance({ bal }: { bal: number }) {
 /** One room in list view — the same live state as a tile, laid out as a
  *  table row so the room, its client, stay detail, balance and status line
  *  up in columns. The whole row still jumps where the tile would. */
-function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }: {
+function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i, onPick }: {
   t: WorkspaceTheme
   me: Employee
   basePath: string
@@ -1010,6 +1051,8 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
   clientBal?: number
   now: Date
   i: number
+  /** Admin-console behaviour — opens the room summary instead of navigating. */
+  onPick?: (room: Room) => void
 }) {
   const nav = useNavigate()
   const look = ROOM_TYPE_LOOKS[room.room_type] ?? ROOM_TYPE_LOOKS.single
@@ -1022,14 +1065,14 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
   const linkState = isBranchRole(me.role)
     ? state === 'free' ? { room: room.id } : undefined
     : { branch: room.branch }
-  const open = () => nav(to, { state: linkState })
+  const open = () => (onPick ? onPick(room) : nav(to, { state: linkState }))
   return (
     <motion.tr
       initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i * 0.03, 0.3), duration: 0.3 }}
       role="link" tabIndex={0}
       onClick={open}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open() } }}
-      title={guest ? `Open ${guest.guest_name}` : `Open ${room.name}`}
+      title={onPick ? `${room.name} — stay summary` : guest ? `Open ${guest.guest_name}` : `Open ${room.name}`}
       className={`cursor-pointer border-b bg-gradient-to-r transition-colors last:border-b-0 ${t.sidebarDivider} hover:bg-black/[0.03] dark:hover:bg-white/[0.04] ${
         occ && !dayRest ? ((clientBal ?? Number(occ.balance)) > 0 ? BAL_TINT.due : BAL_TINT.settled) : st.wash
       } to-transparent`}
@@ -1117,6 +1160,142 @@ function RoomRow({ t, me, basePath, room, occ, next, state, clientBal, now, i }:
         </div>
       </td>
     </motion.tr>
+  )
+}
+
+const STAY_STATUS_TONE: Record<BookingStatus, Tone> = { reserved: 'amber', occupied: 'blue', completed: 'slate', credit: 'amber', cancelled: 'red' }
+
+/** The money one occupant paid in — the booking's deposit lands on the main
+ *  guest; each payment files under the party member who made it (companion
+ *  null = the main guest). Voided payments count as nothing. */
+const occupantPaid = (b: Booking, companionId: number | null) =>
+  (companionId == null ? Number(b.deposit ?? 0) : 0)
+  + (b.payments ?? []).filter((p) => p.voided_at == null && p.companion === companionId).reduce((s, p) => s + Number(p.amount), 0)
+
+/** An occupant's own span as a length — a day rest reads in hours, an
+ *  overnight stay in nights, each counted on their own days in the room. */
+const spanLength = (b: Booking, start: string, end: string) => {
+  const ms = new Date(end).getTime() - new Date(start).getTime()
+  if (b.kind === 'day_rest') {
+    const h = Math.max(1, Math.round(ms / 3_600_000))
+    return `${h} ${h === 1 ? 'hour' : 'hours'}`
+  }
+  const n = Math.max(1, Math.ceil(ms / 86_400_000))
+  return `${n} ${n === 1 ? 'night' : 'nights'}`
+}
+
+/** The room's whole ledger on the admin console — every guest who has held
+ *  the room from the first record to today: who they were, the day they
+ *  entered and the day they left, and what they paid. Extra guests given
+ *  the room on a shared booking count too — the server already pulls their
+ *  booking in on the room filter, and each gets their own row and span. */
+function RoomSummaryDialog({ t, room, onClose }: { t: WorkspaceTheme; room: Room; onClose: () => void }) {
+  const api = useApi(() => bnb.bookings({ room: room.id, limit: 500 }), [room.id])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  /** One row per person who actually occupied the room — the main guest plus
+   *  every companion allocated the room on the booking — first stay to the
+   *  latest. A finished stay reads the real check-out day; a live one reads
+   *  the booked check-out. */
+  const rows = useMemo(() =>
+    (api.data ?? [])
+      .flatMap((b) => [
+        ...(b.room === room.id ? [{
+          key: `b${b.id}`, b, name: b.guest_name, note: b.guest_phone || '—',
+          start: b.start, end: b.actual_end ?? b.end, paid: occupantPaid(b, null),
+        }] : []),
+        ...(b.companions ?? []).filter((c) => c.room === room.id).map((c) => ({
+          key: `c${c.id}`, b, name: c.name, note: `with ${b.guest_name}`,
+          start: c.start ?? b.start, end: c.end ?? b.actual_end ?? b.end, paid: occupantPaid(b, c.id),
+        })),
+      ])
+      .sort((a, z) => a.start.localeCompare(z.start)),
+    [api.data, room.id])
+
+  const collected = rows.reduce((s, r) => s + r.paid, 0)
+  const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onClose} className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm" />
+      <motion.div
+        role="dialog" aria-modal="true" aria-label={`${room.name} stay summary`}
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <BedDouble className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>{room.name} — stay summary</h3>
+              <p className={`text-xs ${t.muted}`}>
+                {room.type_label}{room.branch_name ? ` · ${room.branch_name}` : ''} · every guest from the first record to today
+              </p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          {api.error ? (
+            <ErrorNote t={t} message={api.error} onRetry={api.reload} />
+          ) : api.loading && !api.data ? (
+            <Loading t={t} />
+          ) : !rows.length ? (
+            <Empty t={t} icon={BedDouble} title="No guests yet" text="Nobody has stayed in this room yet — every check-in appears here from arrival day to check-out." />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[40rem] border-collapse text-left text-xs">
+                <thead>
+                  <tr className={`border-b ${t.sidebarDivider}`}>
+                    <th className={th}>Guest</th>
+                    <th className={th}>In → Out</th>
+                    <th className={`${th} text-right`}>Length</th>
+                    <th className={`${th} text-right`}>Paid</th>
+                    <th className={`${th} text-right`}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.key} className={`border-b last:border-b-0 ${t.sidebarDivider}`}>
+                      <td className="px-3 py-2.5">
+                        <p className="text-sm font-medium">{r.name}</p>
+                        <p className={t.muted}>{r.note}</p>
+                      </td>
+                      <td className={`px-3 py-2.5 ${t.muted}`}>{fmtD(r.start)} → {fmtD(r.end)}</td>
+                      <td className="px-3 py-2.5 text-right font-medium">{spanLength(r.b, r.start, r.end)}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatMoney(r.paid)}</td>
+                      <td className="px-3 py-2.5 text-right"><Pill tone={STAY_STATUS_TONE[r.b.status]}>{r.b.status_label}</Pill></td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className={`border-t ${t.sidebarDivider}`}>
+                    <td className={`px-3 py-2.5 text-xs font-semibold ${t.heading}`}>{rows.length} {rows.length === 1 ? 'guest' : 'guests'}</td>
+                    <td colSpan={2} className={`px-3 py-2.5 text-right text-[11px] uppercase tracking-wider ${t.muted}`}>Total collected</td>
+                    <td className={`px-3 py-2.5 text-right text-sm font-bold tabular-nums ${t.heading}`}>{formatMoney(collected)}</td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
   )
 }
 
@@ -1365,6 +1544,8 @@ export default function RolePage() {
     content = <StaffAccountsPage item={active} t={workspace.theme} me={user} />
   else if (user.role === 'admin' && module?.slug === 'branch-setup')
     content = <BranchSetupPage item={active} t={workspace.theme} me={user} />
+  else if ((user.role === 'admin' || user.role === 'it_support') && module?.slug === 'data-reset')
+    content = <DataResetPage item={active} t={workspace.theme} me={user} />
   else if (user.role === 'admin' && module?.slug === 'room-management')
     content =
       active.slug === 'activities' ? (
