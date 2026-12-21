@@ -1584,16 +1584,18 @@ class BookingViewSet(
                 vd["created_at"] = session.stamp_inside(
                     vd.get("paid_at") or payment.paid_at or timezone.now()
                 )
-            elif "created_at" not in vd:
-                # No explicit re-file — the paid time still decides the window:
-                # a payment stamped outside the session that held its money
-                # (recorded today, paid yesterday) moves back onto that session,
-                # re-created when none ran, so a plain correction also repairs
-                # a wrong filing.
+            elif vd.get("created_at") is None or vd["created_at"] == payment.created_at:
+                # No real re-file — an echoed stamp counts as none sent — the
+                # paid time still decides the window: a payment stamped outside
+                # the session that held its money (recorded today, paid
+                # yesterday) moves back onto that session, re-created when none
+                # ran, so a plain correction also repairs a wrong filing.
                 when = (vd["paid_at"] if "paid_at" in vd else payment.paid_at) or payment.created_at
                 session = TillSession.filing_for(booking.branch, when)
                 if session is not None and not session.covers(payment.created_at):
                     vd["created_at"] = session.stamp_inside(when)
+                else:
+                    vd.pop("created_at", None)
             changes = {}
             for field in ("amount", "method", "reference", "note", "paid_at", "created_at"):
                 if field not in vd:

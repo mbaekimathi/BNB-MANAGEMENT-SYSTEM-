@@ -267,6 +267,46 @@ class TillBackdateTests(APITestCase):
         pay = BookingPayment.objects.get(booking=b)
         self.assertEqual(pay.created_at, inside)
 
+    def test_edit_paid_at_to_today_refiles_into_the_open_session(self):
+        """Correcting Time paid to now re-files the record stamp inside the
+        open session — the amount counts on today's session report."""
+        b = self.booking()
+        self.pay(b, amount="500", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        # The record stands as filed inside the morning session.
+        inside = self.past.opened_at + timedelta(hours=1)
+        BookingPayment.objects.filter(pk=pay.pk).update(created_at=inside, paid_at=inside)
+        pay.refresh_from_db()
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "paid_at": timezone.now().isoformat(),
+            "reason": "The money actually came in on this shift",
+            "staff_code": "600600",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        pay.refresh_from_db()
+        self.assertGreaterEqual(pay.created_at, self.open.opened_at)
+        rows = {s["id"]: s for s in self.client.get("/api/bnb/tills/").json()}
+        self.assertEqual(Decimal(rows[self.open.pk]["cash_in"]), Decimal("500"))
+        self.assertEqual(Decimal(rows[self.past.pk]["cash_in"]), Decimal("0"))
+
+    def test_echoed_created_at_does_not_block_the_refile(self):
+        """A `created_at` sent back unchanged isn't a stamp correction — a
+        paid-at move still re-files the record into its session."""
+        b = self.booking()
+        self.pay(b, amount="500", method="cash")
+        pay = BookingPayment.objects.get(booking=b)
+        inside = self.past.opened_at + timedelta(hours=1)
+        BookingPayment.objects.filter(pk=pay.pk).update(created_at=inside, paid_at=inside)
+        pay.refresh_from_db()
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/edit-payment/", {
+            "payment": pay.pk, "paid_at": timezone.now().isoformat(),
+            "created_at": pay.created_at.isoformat(),
+            "reason": "Only the paid time moved", "staff_code": "600600",
+        }, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        pay.refresh_from_db()
+        self.assertGreaterEqual(pay.created_at, self.open.opened_at)
+
     def test_edit_payment_refiles_the_record(self):
         b = self.booking()
         self.pay(b, amount="2000", method="cash")

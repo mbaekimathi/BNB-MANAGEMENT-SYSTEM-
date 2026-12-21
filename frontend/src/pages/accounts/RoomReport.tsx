@@ -147,6 +147,16 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
      *  stay's real checkout — so a collected debt always shows under the
      *  channel that took it. */
     const stayIds = new Set(live.map((b) => b.id))
+    /** Payments a correction in the period re-filed (moved paid/recorded
+     *  stamp) — the desk deliberately moved this money into the session, so
+     *  its room lists on the report even when the stay's own dates sit
+     *  outside the pick. Plain in-window filings on out-of-period stays
+     *  still don't pull a row — a back-dated entry's stay stays off. */
+    const refiled = new Set(
+      (corrections.data ?? [])
+        .filter((c) => c.changes.created_at != null || c.changes.paid_at != null)
+        .map((c) => c.payment),
+    )
     /** Money filed by the picked member pulls another member's booking into
      *  their view — the row then shows only that member's own legs. */
     const moneyed = all.filter(
@@ -154,6 +164,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         !stayIds.has(b.id) &&
         (b.payments ?? []).some((p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by)) &&
         (overlaps(b.start, b.actual_end ?? b.end) ||
+          (b.payments ?? []).some((p) => refiled.has(p.id) && inRange(fileTime(p))) ||
           (b.actual_end != null &&
             (b.payments ?? []).some(
               (p) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by) && payTime(p) > b.actual_end!,
@@ -277,7 +288,7 @@ function RoomReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       deposit: sum(rows.map((r) => Math.max(0, -r.closing))),
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookings.data, activeStays.data, rooms.data, expenses.data, fromD, toD, fromISO, toISO, staffFilter.selected, wdCash])
+  }, [bookings.data, activeStays.data, rooms.data, expenses.data, corrections.data, fromD, toD, fromISO, toISO, staffFilter.selected, wdCash])
 
   /** Period length in days — nights sold ÷ room-nights available = occupancy. */
   const days = Math.max(1, Math.round((+new Date(`${toD}T00:00:00`) - +new Date(`${fromD}T00:00:00`)) / 86400000) + 1)

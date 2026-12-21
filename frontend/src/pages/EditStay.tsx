@@ -811,7 +811,10 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
   const [ref, setRef] = useState(p.reference)
   const [note, setNote] = useState(p.note)
   const [paidAt, setPaidAt] = useState(localDT(new Date(p.paid_at ?? p.created_at)))
-  const [recordedAt, setRecordedAt] = useState(localDT(new Date(p.created_at)))
+  /** The record stamp is display-only here, so it keeps its full precision —
+   *  a stamp clamped to a session's open tick must still land inside the
+   *  window (a datetime-local truncation could drop it just before it). */
+  const [recordedAt, setRecordedAt] = useState(p.created_at)
   /** Re-filing the payment into another receptionist's till — a pick moves the
    *  recorded stamp into that session's window (the read-only Recorded at
    *  line shows exactly what gets sent — only Time paid is edited by hand). */
@@ -837,26 +840,27 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
    *  inside that window there's nothing to move; '' restores the original. */
   const applyTill = (v: string) => {
     setMoveTill(v)
-    if (!v) return setRecordedAt(localDT(new Date(p.created_at)))
+    if (!v) return setRecordedAt(p.created_at)
     const s = tillOptions.find((x) => String(x.id) === v)
     if (!s) return
     const created = new Date(p.created_at).getTime()
     const end = s.closed_at ? new Date(s.closed_at).getTime() : Date.now()
-    setRecordedAt(localDT(
+    setRecordedAt(
       created >= new Date(s.opened_at).getTime() && created < end
-        ? new Date(p.created_at)
-        : stampInside(s, paidAt ? new Date(paidAt) : new Date()),
-    ))
+        ? p.created_at
+        : stampInside(s, paidAt ? new Date(paidAt) : new Date()).toISOString(),
+    )
   }
-  // The session running at the paid time is the natural filing — select it
-  // automatically until the desk picks another.
+  // The session running at the paid time is the natural filing — an untouched
+  // pick follows Time paid's edits (clearing when no session covers it); a
+  // hand-picked till stays put.
   const tillTouched = useRef(false)
   useEffect(() => {
-    if (tillTouched.current || moveTill !== '') return
+    if (tillTouched.current) return
     const sug = suggestTill(tillPicks.open, tillPicks.sessions, paidAt)
-    if (sug) applyTill(sug)
+    if (sug !== moveTill) applyTill(sug)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tillPicks.open?.id, tillPicks.sessions, paidAt])
+  }, [tillPicks.open?.id, tillPicks.sessions, paidAt, moveTill])
   const [reason, setReason] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -872,8 +876,15 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
   const methodChanged = method !== p.method
   const refChanged = ref.trim() !== p.reference
   const noteChanged = note.trim() !== p.note
-  const paidAtChanged = !!paidAt && new Date(paidAt).toISOString() !== new Date(p.paid_at ?? p.created_at).toISOString()
-  const recordedAtChanged = !!recordedAt && new Date(recordedAt).toISOString() !== new Date(p.created_at).toISOString()
+  /** `paidAt` is a datetime-local string — compare it against the stored stamp
+   *  cut to the same minute precision, or the seconds the input can't hold
+   *  would read as a change on every save. */
+  const paidAtChanged = !!paidAt && paidAt !== localDT(new Date(p.paid_at ?? p.created_at))
+  /** `recordedAt` carries the stored stamp's full precision, so a plain
+   *  equality holds — an unchanged stamp must NOT be sent, or the backend's
+   *  paid-at-driven re-file would never run and the money would stay in the
+   *  old session's report. */
+  const recordedAtChanged = !!recordedAt && recordedAt !== p.created_at
   const changed = amountChanged || methodChanged || refChanged || noteChanged || paidAtChanged || recordedAtChanged
   const ok = Number(amount) > 0 && (!needsRef || !!ref.trim()) && !!reason.trim() && changed
 
@@ -889,7 +900,7 @@ export function EditPayment({ t, b, p, onClose, onDone }: {
         reference: refChanged ? ref.trim() : undefined,
         note: noteChanged ? note.trim() : undefined,
         paid_at: paidAtChanged ? new Date(paidAt).toISOString() : undefined,
-        created_at: recordedAtChanged ? new Date(recordedAt).toISOString() : undefined,
+        created_at: recordedAtChanged ? recordedAt : undefined,
         reason: reason.trim(),
       })
       onDone(r.booking, r.applied)
