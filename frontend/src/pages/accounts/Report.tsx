@@ -187,7 +187,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       tax: sum(g.rows.map((r) => r.tax)),
       receipts: g.rows.map((r) => r.receipts).filter(Boolean).join(', '),
       cancelled: g.rows.some((r) => r.b.status === 'cancelled'),
-    }))
+    })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
     /** Money received in the period — the same legs the till counts (any
      *  booking status, live payments only, filed inside the window). */
     const payments = all.flatMap((b) => (b.payments ?? []).map((p) => ({ b, p }))).filter(({ p }) => moneyIn(p) && inRange(fileTime(p)) && forStaff(p.created_by))
