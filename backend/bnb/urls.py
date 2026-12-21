@@ -26,6 +26,7 @@ router.register("kra-codes", views.KraCodeViewSet, basename="bnb-kra-code")
 
 urlpatterns = [
     path("my-branch/", views.BranchProfileView.as_view(), name="my-branch"),
+    path("report-approval/", views.ReportApprovalView.as_view(), name="report-approval"),
     path("my-branch/sheet-sync/", views.BranchSheetSyncView.as_view(), name="my-branch-sheet-sync"),
     path("clients/<str:key>/", views.ClientPortalView.as_view(), name="client-portal"),
     path("clients/<str:key>/clear/", views.ClientClearView.as_view(), name="client-clear"),

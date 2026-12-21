@@ -14,6 +14,7 @@ import { formatMoney, useApi } from '../lib/hr'
 import { clientPath } from '../lib/roles'
 import { EditStay } from './EditStay'
 import { RangePanel, useRange } from './accounts/reportTools'
+import { participantsOf } from './accounts/reportDoc'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 
 const fmtDT = (iso: string) =>
@@ -43,7 +44,7 @@ const KIND_FILTERS: { value: Booking['kind'] | ''; label: string }[] = [
  *  overlapping it, or one with something recorded inside it (a registration,
  *  a payment, a package sale, a voucher). Rows open for editing. */
 export default function BranchTransactionsPage({ item, t, me }: { item: NavItem; t: WorkspaceTheme; me: Employee }) {
-  const { fromD, toD, setFromD, setToD, from, to } = useRange(null, null, me.id)
+  const { fromD, toD, setFromD, setToD, from, to, inRange } = useRange(null, null, me.id)
   const bookings = useApi(
     () => bnb.bookings({ activity_from: from.toISOString(), activity_to: to.toISOString(), limit: 500 }),
     [fromD, toD],
@@ -71,6 +72,23 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
   const due = list.reduce((s, b) => s + Math.max(0, Number(b.balance)), 0)
   const th = `px-3 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider ${t.muted}`
 
+  /** The report's participants — each member's share of the money filed in
+   *  the window (payment legs plus registration deposits), printed bold
+   *  under the title. */
+  const participants = useMemo(
+    () =>
+      participantsOf(
+        (bookings.data ?? []).flatMap((b) => [
+          ...(b.payments ?? [])
+            .filter((p) => !p.voided_at && inRange(p.created_at))
+            .map((p) => [p.created_by_name, Number(p.amount)] as const),
+          ...(Number(b.deposit ?? 0) > 0 && inRange(b.created_at) ? [[b.created_by_name, Number(b.deposit)] as const] : []),
+        ]),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookings.data, fromD, toD],
+  )
+
   const ready = Boolean(bookings.data)
   const error = bookings.error
   const loading = bookings.loading && !ready
@@ -96,7 +114,7 @@ export default function BranchTransactionsPage({ item, t, me }: { item: NavItem;
         </Panel>
       ) : (
         <div data-report-root className="space-y-5">
-          <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title="Branch transactions" me={me} item={item} allowFuture />
+          <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title="Branch transactions" me={me} item={item} allowFuture participants={participants} />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <Stat t={t} i={0} icon={Receipt} label="Transactions" value={bookings.data ? list.length : '—'} hint="stays, reservations & day rests" />

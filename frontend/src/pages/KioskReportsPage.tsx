@@ -6,6 +6,7 @@ import { bnb, type KioskItem, type KioskMethod, type KioskMovement, type KioskRe
 import { formatMoney, useApi } from '../lib/hr'
 import type { NavItem, WorkspaceTheme } from '../lib/workspaces'
 import { BAND, CH_HUE, fmtDT, RangePanel, SheetBoundary, SheetFrame, SheetHead, sum, TD, TableScroll, TH, TXT, useRange, type Hue } from './accounts/reportTools'
+import { participantsOf } from './accounts/reportDoc'
 
 type KioskTab = 'cash' | 'stock' | 'analytics'
 
@@ -49,6 +50,18 @@ export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: Wo
     () => (movements.data ?? []).filter((m) => inRange(m.created_at)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [movements.data, fromD, toD],
+  )
+
+  /** The report's participants — each member's share of the period's kiosk
+   *  money (sales on receipts, restock costs on purchase movements), printed
+   *  bold under the title. */
+  const participants = useMemo(
+    () =>
+      participantsOf([
+        ...inRangeReceipts.map((r) => [r.created_by_name, Number(r.total)] as const),
+        ...inRangeMoves.filter((m) => m.purchase_number).map((m) => [m.created_by_name, Number(m.amount ?? 0)] as const),
+      ]),
+    [inRangeReceipts, inRangeMoves],
   )
 
   /** Item analytics — sales rolled up per item for the selected period. */
@@ -122,7 +135,7 @@ export default function KioskReportsPage({ item, t, me }: { item: NavItem; t: Wo
       ) : (
         <SheetBoundary t={t}>
           <div data-report-root className="space-y-5">
-            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title={active.title} me={me} item={item} />
+            <RangePanel t={t} fromD={fromD} toD={toD} setFromD={setFromD} setToD={setToD} ready={ready} title={active.title} me={me} item={item} participants={participants} />
 
             <div data-report-toolbar className="flex flex-wrap gap-1.5">
               {TABS.map((x) => (

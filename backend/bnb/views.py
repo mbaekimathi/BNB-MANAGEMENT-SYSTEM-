@@ -1,4 +1,5 @@
 from bisect import bisect_left
+from collections import defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import ceil
@@ -225,6 +226,39 @@ class BranchProfileView(APIView):
         serializer = BranchProfileSerializer(_profile_branch(request), data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         return Response(BranchProfileSerializer(serializer.save()).data)
+
+
+class ReportApprovalView(APIView):
+    """Approval to print, download or share a report — the branch manager keys
+    their 6-digit staff code and the response names them for the document's
+    APPROVED stamp. A branch account approves against its own branch (a shared
+    front desk against the branch it serves); a company role passes
+    ?branch=<id> — no branch means any branch manager's code approves.
+    Throttled like sign-in so the code can't be brute-forced."""
+
+    throttle_scope = "auth"
+
+    def post(self, request):
+        user = request.user
+        if not (user and user.is_authenticated and user.can_sign_in):
+            raise PermissionDenied("Only signed-in staff can request a report approval.")
+        code = (request.data.get("code") or "").strip()
+        try:
+            six_digit_code(code)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"code": exc.messages[0]})
+        if user.branch_id or user.reception_of_id:
+            branch = user.branch or user.reception_of
+        else:
+            branch_id = request.query_params.get("branch")
+            branch = get_object_or_404(Branch, pk=branch_id) if branch_id else None
+        approver = _staff_approver(code, branch, roles={User.Role.BRANCH_MANAGER}, field="code")
+        stamp_branch = branch or approver.branch
+        return Response({
+            "approved_by": approver.get_full_name() or approver.code,
+            "approved_at": timezone.now().isoformat(),
+            "branch_name": stamp_branch.name if stamp_branch else None,
+        })
 
 
 class BranchSheetSyncView(APIView):
@@ -3243,53 +3277,123 @@ class TillViewSet(
         name. Branch roles get their own branch; company roles pass ?branch=
         (or get everyone when viewing all branches). ?session=<id> narrows the
         list to the members who actually filed records inside that session's
-        window — suspended members stay listed so their filings keep a name."""
+        window — suspended members stay listed so their filings keep a name.
+        Each row also carries `records` (how many report records attributed to
+        the member) and `contribution` (the money they handled) inside the
+        window — the session's own bounds, or the ?from=&to= the caller names
+        ('All sessions' reports span the period's first open to now) — which
+        printed reports turn into the participant line under the title."""
         from hr.serializers import EmployeeBriefSerializer
         user = request.user
+        stats = {}
         if sid := request.query_params.get("session"):
             session = get_object_or_404(self.get_queryset(), pk=sid)
-            qs = User.objects.filter(reception_of__isnull=True, pk__in=self._participant_ids(session))
+            stats = self._participant_stats(
+                (session.opened_at, session.closed_at or timezone.now()),
+                session.branch_id,
+                TillDrawing.objects.filter(session=session),
+            )
+            qs = User.objects.filter(reception_of__isnull=True, pk__in=set(stats))
         else:
             qs = User.objects.filter(status=User.Status.ACTIVE, reception_of__isnull=True)
+            branch_id = None
             if user.role in BNB_ROLES:
                 if branch := request.query_params.get("branch"):
-                    qs = qs.filter(branch_id=branch)
+                    branch_id = int(branch)
+                    qs = qs.filter(branch_id=branch_id)
             else:
                 qs = qs.filter(branch=user.branch)
+                branch_id = user.branch_id
+            start = parse_datetime(request.query_params.get("from") or "")
+            end = parse_datetime(request.query_params.get("to") or "")
+            if start and end:
+                if timezone.is_naive(start):
+                    start = timezone.make_aware(start)
+                if timezone.is_naive(end):
+                    end = timezone.make_aware(end)
+                stats = self._participant_stats(
+                    (start, end),
+                    branch_id,
+                    TillDrawing.objects.filter(
+                        created_at__range=(start, end),
+                        **({"session__branch_id": branch_id} if branch_id else {}),
+                    ),
+                )
         qs = qs.order_by("first_name", "last_name")
-        return Response(EmployeeBriefSerializer(qs, many=True).data)
+        data = list(EmployeeBriefSerializer(qs, many=True).data)
+        # Filers missing from the pick list — a suspended member in a
+        # 'All sessions' window, say — still get a row so the printed
+        # participant line can name everyone who touched the money.
+        missing = [uid for uid in stats if uid not in {row["id"] for row in data}]
+        if missing:
+            data += EmployeeBriefSerializer(
+                User.objects.filter(reception_of__isnull=True, pk__in=missing).order_by("first_name", "last_name"), many=True
+            ).data
+        for row in data:
+            s = stats.get(row["id"], {"records": 0, "money": Decimal("0")})
+            row["records"] = s["records"]
+            row["contribution"] = str(s["money"])
+        return Response(data)
 
     @staticmethod
-    def _participant_ids(session):
-        """Ids of the members who filed any report record inside the session's
-        open→close window — the staff pick's options for that session. Rows
-        attribute to `created_by`/`redeemed_by`/`corrected_by`; a referral or
-        voucher row attributes to its booking's creator, and a booking row to
-        whoever booked the overlapping stay."""
-        end = session.closed_at or timezone.now()
-        win = (session.opened_at, end)
-        branch = {"branch_id": session.branch_id}
-        ids = set()
+    def _participant_stats(win, branch_id, drawings):
+        """Per-member participation inside a report window — `records` counts
+        the rows attributing to them and `money` sums what those rows moved,
+        the figures behind the staff pick's options and the printed
+        participant line's shares. Rows attribute to `created_by`/
+        `redeemed_by`/`corrected_by`; a referral or voucher row attributes to
+        its booking's creator too, and a booking row to whoever booked the
+        overlapping stay. `drawings` scopes the till drawings — a picked
+        session's own list, or the window's when reports span all sessions."""
+        start, end = win
+        stats = defaultdict(lambda: {"records": 0, "money": Decimal("0")})
+        seen = defaultdict(set)
+        branch = {"branch_id": branch_id} if branch_id else {}
+        via_booking = {"booking__branch_id": branch_id} if branch_id else {}
+        via_payment = {"payment__booking__branch_id": branch_id} if branch_id else {}
 
-        def collect(qs, *fields):
+        def collect(kind, qs, *fields):
             for field in fields:
-                ids.update(v for v in qs.values_list(field, flat=True).distinct() if v)
+                for pk, uid in qs.values_list("pk", field):
+                    if uid and (kind, pk) not in seen[uid]:
+                        seen[uid].add((kind, pk))
+                        stats[uid]["records"] += 1
 
-        collect(RoomActivity.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(Booking.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(Booking.objects.filter(start__lt=end, end__gt=session.opened_at, **branch), "created_by")
-        collect(BookingPayment.objects.filter(created_at__range=win, booking__branch_id=session.branch_id), "created_by")
-        collect(BookingPaymentCorrection.objects.filter(created_at__range=win, payment__booking__branch_id=session.branch_id), "corrected_by")
-        collect(Referral.objects.filter(redeemed_at__range=win, **branch), "redeemed_by", "booking__created_by")
-        collect(Voucher.objects.filter(redeemed_at__range=win, **branch), "redeemed_by", "booking__created_by")
-        collect(ClientSuspension.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(Expense.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(StockPurchase.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(TillDrawing.objects.filter(session=session), "created_by")
-        collect(KioskReceipt.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(KioskPurchase.objects.filter(created_at__range=win, **branch), "created_by")
-        collect(KraCode.objects.filter(created_at__range=win, **branch), "created_by")
-        return ids
+        def money(qs, amount="amount"):
+            for uid, m in qs.values_list("created_by", amount):
+                if uid and m:
+                    stats[uid]["money"] += abs(m)
+
+        collect("activity", RoomActivity.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("booking", Booking.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("stay", Booking.objects.filter(start__lt=end, end__gt=start, **branch), "created_by")
+        collect("payment", BookingPayment.objects.filter(created_at__range=win, **via_booking), "created_by")
+        collect("correction", BookingPaymentCorrection.objects.filter(created_at__range=win, **via_payment), "corrected_by")
+        collect("referral", Referral.objects.filter(redeemed_at__range=win, **branch), "redeemed_by", "booking__created_by")
+        collect("voucher", Voucher.objects.filter(redeemed_at__range=win, **branch), "redeemed_by", "booking__created_by")
+        collect("suspension", ClientSuspension.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("expense", Expense.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("stock", StockPurchase.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("drawing", drawings, "created_by")
+        collect("kiosk-sale", KioskReceipt.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("kiosk-buy", KioskPurchase.objects.filter(created_at__range=win, **branch), "created_by")
+        collect("kra", KraCode.objects.filter(created_at__range=win, **branch), "created_by")
+
+        # Money handled — live payment legs in either direction (a refund leg
+        # counts as money moved), registration deposits, spend actually paid
+        # out, the till's drawings and the kiosk's sales and restocks.
+        money(BookingPayment.objects.filter(created_at__range=win, voided_at__isnull=True, **via_booking))
+        money(Booking.objects.filter(created_at__range=win, deposit__gt=0, **branch), "deposit")
+        money(Expense.objects.filter(created_at__range=win, payment_status=Expense.PaymentStatus.PAID, **branch))
+        money(drawings)
+        money(KioskReceipt.objects.filter(created_at__range=win, **branch), "total")
+        money(KioskPurchase.objects.filter(created_at__range=win, **branch), "amount_paid")
+        for uid, price, qty in StockPurchase.objects.filter(
+            created_at__range=win, payment_status=StockPurchase.PaymentStatus.PAID, **branch
+        ).values_list("created_by", "unit_price", "quantity"):
+            if uid and price:
+                stats[uid]["money"] += price * qty
+        return stats
 
     @action(detail=True, methods=["post"])
     def drawings(self, request, pk=None):

@@ -1,7 +1,7 @@
 import type { Employee } from '../lib/api'
 import type { Booking } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
-import { companyOf, escHtml, mono, stamp } from './accounts/reportDoc'
+import { companyOf, escHtml, mono, participantsOf, shareText, stamp } from './accounts/reportDoc'
 
 /** What the payment column reads for a booking on a printed guest list. */
 const payText = (b: Booking) => {
@@ -26,6 +26,15 @@ export async function printGuestList(doc: {
   const c = await companyOf(doc.me)
   const generated = stamp()
   const prepared = doc.me ? `by ${doc.me.full_name} · ${doc.me.role_label}` : ''
+  /** The list's participants — the members behind the listed bookings' money
+   *  (registration deposits plus every live payment leg), each with their
+   *  share, printed bold under the title like every other report. */
+  const crew = participantsOf(
+    doc.bookings.flatMap((b) => [
+      [b.created_by_name, Number(b.deposit ?? 0)] as const,
+      ...(b.payments ?? []).filter((p) => !p.voided_at).map((p) => [p.created_by_name, Number(p.amount)] as const),
+    ]),
+  )
 
   const rows = doc.bookings.map((b, i) => `
     <tr>
@@ -62,6 +71,7 @@ export async function printGuestList(doc: {
       </div>
       <div class="rp-meta">
         <p class="rp-title">${escHtml(doc.title)}</p>
+        ${crew.length ? `<p class="rp-crew">Participants — ${crew.map((p) => `<b>${escHtml(p.name)} ${shareText(p.pct)}</b>`).join(' · ')}</p>` : ''}
         <p class="rp-sub">${doc.bookings.length} ${doc.bookings.length === 1 ? 'client' : 'clients'} · live list</p>
         <p class="rp-sub">Generated ${escHtml(generated)}${prepared ? ` · ${escHtml(prepared)}` : ''}</p>
       </div>

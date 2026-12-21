@@ -2,6 +2,24 @@ import { share, type Employee } from '../../lib/api'
 import { bnb } from '../../lib/bnb'
 import { formatDate } from '../../lib/hr'
 
+/** One name on the report's participant strip — who they are and their
+ *  share of the money the report's window handled (0–100). */
+export interface ReportParticipant {
+  name: string
+  pct: number
+}
+
+/** The branch manager's sign-off on a report's paper trail — prints as the
+ *  APPROVED stamp at the document's top-right corner. */
+export interface ReportApproval {
+  /** The approving manager's full name. */
+  by: string
+  /** When they approved — the stamp() date-time text. */
+  at: string
+  /** The branch they manage — shown under their name. */
+  branch?: string
+}
+
 /** Document identity for a printed/PDF report — every report page sets its title. */
 export interface ReportDocMeta {
   title: string
@@ -11,8 +29,55 @@ export interface ReportDocMeta {
   /** Session/shift chip text — appended to the period line so an overnight
    *  till's report reads as its "5–6" span, not just the picked day. */
   session?: string
+  /** The members whose work the report covers, biggest money share first —
+   *  printed bold under the title. */
+  participants?: ReportParticipant[]
+  /** The manager's sign-off — set once their 6-digit code approves the
+   *  print/download/share; the document carries their APPROVED stamp. */
+  approval?: ReportApproval
   /** Wide ledgers print sideways so their columns fit the page. */
   landscape?: boolean
+}
+
+/** A report's participant strip — `[member, money]` pairs collapse to each
+ *  member's share of the total handled, biggest first. Pages outside the
+ *  session flow (kiosk, transactions, guest lists) build it from the very
+ *  rows they print; session reports get the same figures from tillStaff. */
+export const participantsOf = (entries: Iterable<readonly [string | null | undefined, number]>): ReportParticipant[] => {
+  const per = new Map<string, number>()
+  for (const [name, amount] of entries) {
+    if (name) per.set(name, (per.get(name) ?? 0) + Math.abs(amount))
+  }
+  const total = [...per.values()].reduce((s, n) => s + n, 0)
+  return [...per.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, money]) => ({ name, pct: total > 0 ? (money / total) * 100 : 0 }))
+}
+
+/** A share's print text — whole percents read clean, small ones keep a decimal. */
+export const shareText = (pct: number) => `${pct < 10 && pct !== Math.round(pct) ? pct.toFixed(1) : Math.round(pct)}%`
+
+/** The bold participant strip under the title — names with each one's
+ *  money-handled share of the report, e.g. "Participants — Jane 62% · John 38%". */
+const crewHtml = (doc: ReportDocMeta) =>
+  doc.participants?.length
+    ? `<p class="rp-crew">Participants — ${doc.participants.map((p) => `<b>${escHtml(p.name)} ${shareText(p.pct)}</b>`).join(' · ')}</p>`
+    : ''
+
+/** The manager's APPROVED stamp — sits at the document's top-right corner in
+ *  normal flow (inside .rp-meta), so it can never overlap the letterhead. */
+const approvalHtml = (doc: ReportDocMeta) => {
+  const a = doc.approval
+  if (!a) return ''
+  const line = [a.branch, 'Branch Manager', a.at].filter(Boolean).join(' · ')
+  return `
+    <div class="rp-stamp">
+      <span class="rp-stamp-in">
+        <span class="rp-stamp-word">&#10003; Approved</span>
+        <span class="rp-stamp-by">${escHtml(a.by)}</span>
+        <span class="rp-stamp-at">${escHtml(line)}</span>
+      </span>
+    </div>`
 }
 
 export const escHtml = (s: string) =>
@@ -31,8 +96,8 @@ export const mono = (name: string) =>
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
-export const stamp = () =>
-  new Date().toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+export const stamp = (d?: string | Date) =>
+  (d ? new Date(d) : new Date()).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 export interface Company {
   name: string
@@ -91,7 +156,9 @@ function docHtml(doc: ReportDocMeta, c: Company, generated: string, bodyHtml: st
         </div>
       </div>
       <div class="rp-meta">
+        ${approvalHtml(doc)}
         <p class="rp-title">${escHtml(doc.title)}</p>
+        ${crewHtml(doc)}
         <p class="rp-sub">${escHtml((doc.fromD === doc.toD ? formatDate(doc.fromD) : `${formatDate(doc.fromD)} — ${formatDate(doc.toD)}`) + (doc.session ? ` · ${doc.session}` : ''))}</p>
         <p class="rp-sub">Generated ${escHtml(generated)}${prepared ? ` · ${escHtml(prepared)}` : ''}</p>
       </div>

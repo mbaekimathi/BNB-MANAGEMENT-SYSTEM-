@@ -1,16 +1,16 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, Share2, User, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, Clock, FileDown, Printer, RefreshCw, Share2, ShieldCheck, User, X, type LucideIcon } from 'lucide-react'
 import { Component, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { Button, Panel } from '../../components/hr/ui'
-import type { Employee } from '../../lib/api'
-import { bnb, earnedAt, type Booking, type PaymentCorrection, type TillSession } from '../../lib/bnb'
-import { formatDate, formatMoney, todayISO, useApi, type EmployeeBrief } from '../../lib/hr'
+import { Button, Panel, PinField } from '../../components/hr/ui'
+import { parseApiError, type Employee } from '../../lib/api'
+import { bnb, earnedAt, type Booking, type PaymentCorrection, type TillSession, type TillStaffMember } from '../../lib/bnb'
+import { formatDate, formatMoney, todayISO, useApi } from '../../lib/hr'
 import { clientPath, homePath, isBranchRole } from '../../lib/roles'
 import type { NavItem, WorkspaceTheme } from '../../lib/workspaces'
 import type { Tone } from '../../components/hr/ui'
-import { downloadReportPdf, printReport, shareReportPdf, type ReportDocMeta } from './reportDoc'
+import { downloadReportPdf, printReport, shareReportPdf, stamp, type ReportApproval, type ReportDocMeta, type ReportParticipant } from './reportDoc'
 
 export type Hue = 'amber' | 'emerald' | 'green' | 'sky' | 'violet' | 'rose' | 'fuchsia' | 'teal' | 'indigo' | 'slate'
 
@@ -316,6 +316,9 @@ export interface SessionFilter {
   sessions: TillSession[]
   selected: number | null
   select: (id: number | null) => void
+  /** The report's branch pick — company roles only; scopes the manager whose
+   *  code can approve the report's paper trail. */
+  branch?: number
 }
 
 /** localStorage keys of the report's two picks — one pick shared by every
@@ -331,7 +334,7 @@ const staffPickKey = (employee: number) => `report-staff-pick:${employee}`
  *  narrows every record to that member (null = All staff — the general
  *  overview). */
 export interface StaffFilter {
-  staff: EmployeeBrief[]
+  staff: TillStaffMember[]
   selected: number | null
   select: (id: number | null) => void
 }
@@ -393,12 +396,18 @@ export function useReportRange(me: Employee, branch?: number) {
     return d >= from && d <= to
   }
   const overlaps = (start: string, end: string) => new Date(start) < to && new Date(end) > from
-  const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select }
+  const sessionFilter: SessionFilter = { sessions, selected: sel?.id ?? null, select, branch }
   /** The session's own staff — the members who filed records inside the
-   *  picked session's window; 'All sessions' lists every branch member. */
+   *  picked session's window, each with their money-handled share for the
+   *  printed participant line; 'All sessions' bounds the same figures to
+   *  the report's window via from/to. */
   const staffApi = useApi(
-    () => bnb.tillStaff({ ...(branch ? { branch } : {}), ...(sel ? { session: sel.id } : {}) }),
-    [branch, sel?.id],
+    () =>
+      bnb.tillStaff({
+        ...(branch ? { branch } : {}),
+        ...(sel ? { session: sel.id } : { from: from.toISOString(), to: to.toISOString() }),
+      }),
+    [branch, sel?.id, +from, +to],
   )
   /** Staff pick — persisted across report pages like the session pick. A
    *  personal receptionist defaults to their own filings; a shared desk or a
@@ -656,7 +665,7 @@ function StaffMenu({ t, filter, inSession }: { t: WorkspaceTheme; filter: StaffF
 
 /** Report banner + period picker + Print/PDF — the single compact header
  *  card on every report. `item` supplies the banner's icon, label and blurb. */
-export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, staffFilter, landscape }: {
+export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh, ready, title, me, item, allowFuture, sessionLabel, rangeText, sessionFilter, staffFilter, landscape, participants }: {
   t: WorkspaceTheme
   fromD: string
   toD: string
@@ -686,6 +695,10 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
   staffFilter?: StaffFilter
   /** Wide ledgers download their PDF in landscape so the columns fit. */
   landscape?: boolean
+  /** The report's participants with each one's money-handled share — printed
+   *  bold under the title. Session reports derive it from the staff pick's
+   *  figures; reports outside that flow (kiosk, transactions) supply it. */
+  participants?: ReportParticipant[]
   /** Intercepts the Print button — receives the resolved doc meta so the
    *  page can ask extra questions (e.g. what to print) before printing. */
   onPrint?: (doc: ReportDocMeta) => void
@@ -722,20 +735,46 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
    *  shows whose filings it reports. */
   const selStaff = staffFilter?.staff.find((s) => s.id === staffFilter.selected)?.full_name ?? null
   const docLabel = [sessionLabel, selStaff && `by ${selStaff}`].filter(Boolean).join(' · ') || undefined
+  /** The participant strip under the printed title — a picked member is the
+   *  report's only contributor; otherwise every member who filed in the
+   *  window, each with their share of the money it handled. */
+  const crew: ReportParticipant[] | undefined =
+    participants ??
+    (!staffFilter
+      ? undefined
+      : staffFilter.selected != null
+        ? selStaff
+          ? [{ name: selStaff, pct: 100 }]
+          : undefined
+        : (() => {
+            const filers = staffFilter.staff.filter((s) => s.records > 0 || Number(s.contribution) > 0)
+            const moneyTotal = filers.reduce((n, s) => n + Number(s.contribution), 0)
+            return filers.length
+              ? [...filers]
+                  .sort((a, b) => Number(b.contribution) - Number(a.contribution))
+                  .map((s) => ({ name: s.full_name, pct: moneyTotal > 0 ? (Number(s.contribution) / moneyTotal) * 100 : 0 }))
+              : undefined
+          })())
   const doc = selSession
-    ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: docLabel }
-    : { title, fromD, toD, me, landscape, session: docLabel }
-  const pdf = () => {
+    ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: docLabel, participants: crew }
+    : { title, fromD, toD, me, landscape, session: docLabel, participants: crew }
+  /** Print, Download and Share all pause on the branch manager's sign-off —
+   *  clicking one opens the code prompt; the verified approval rides the doc
+   *  meta and prints as the APPROVED stamp at the paper's top-right corner. */
+  const [gate, setGate] = useState<{ run: (approval: ReportApproval) => void } | null>(null)
+  const requestApproval = (run: (doc: ReportDocMeta) => void) =>
+    setGate({ run: (approval) => run({ ...doc, approval }) })
+  const pdfDoc = (d: ReportDocMeta) => {
     setPdfBusy(true)
-    downloadReportPdf(doc)
+    downloadReportPdf(d)
       .catch(() => window.alert('Could not generate the PDF. Please try again.'))
       .finally(() => setPdfBusy(false))
   }
   /** Share runs the same build as Download — one spinner for both so the
    *  staged render never overlaps itself. */
-  const sharePdf = () => {
+  const sharePdfDoc = (d: ReportDocMeta) => {
     setPdfBusy(true)
-    shareReportPdf(doc)
+    shareReportPdf(d)
       .catch(() => window.alert('Could not generate the PDF. Please try again.'))
       .finally(() => setPdfBusy(false))
   }
@@ -788,13 +827,25 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
                 <RefreshCw className="size-3.5" /> Refresh
               </Button>
             )}
-            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={() => (onPrint ? onPrint(doc) : void printReport(doc))} disabled={!ready}>
+            <Button
+              t={t} variant="ghost" className="flex-1 sm:flex-none" disabled={!ready}
+              onClick={() => requestApproval((d) => (onPrint ? onPrint(d) : void printReport(d)))}
+              title="Print this report — needs the branch manager's approval"
+            >
               <Printer className="size-3.5" /> Print
             </Button>
-            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={pdf} busy={pdfBusy} disabled={!ready || pdfBusy}>
+            <Button
+              t={t} variant="ghost" className="flex-1 sm:flex-none" busy={pdfBusy} disabled={!ready || pdfBusy}
+              onClick={() => requestApproval(pdfDoc)}
+              title="Download this report as a PDF — needs the branch manager's approval"
+            >
               <FileDown className="size-3.5" /> Download PDF
             </Button>
-            <Button t={t} variant="ghost" className="flex-1 sm:flex-none" onClick={sharePdf} busy={pdfBusy} disabled={!ready || pdfBusy} title="Share this report as a PDF file">
+            <Button
+              t={t} variant="ghost" className="flex-1 sm:flex-none" busy={pdfBusy} disabled={!ready || pdfBusy}
+              onClick={() => requestApproval(sharePdfDoc)}
+              title="Share this report as a PDF file — needs the branch manager's approval"
+            >
               <Share2 className="size-3.5" /> Share PDF
             </Button>
           </div>
@@ -879,7 +930,109 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
           <span className={`ml-auto text-[11px] font-medium ${t.muted}`}>{range}{sessionLabel ? ` · ${sessionLabel}` : ''}{selStaff ? ` · ${selStaff}` : ''}</span>
         </div>
       </section>
+      <AnimatePresence>
+        {gate && (
+          <ManagerApprovalPrompt
+            t={t}
+            branch={sessionFilter?.branch}
+            onApproved={(approval) => {
+              const run = gate.run
+              setGate(null)
+              run(approval)
+            }}
+            onCancel={() => setGate(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
+  )
+}
+
+/** The manager-approval gate for a report's paper trail — Print, Download
+ *  and Share all pause here until the branch manager keys their 6-digit
+ *  staff code. The code is verified live against the branch's managers; the
+ *  approved action then runs wearing their APPROVED stamp. */
+function ManagerApprovalPrompt({ t, branch, onApproved, onCancel }: {
+  t: WorkspaceTheme
+  branch?: number
+  onApproved: (approval: ReportApproval) => void
+  onCancel: () => void
+}) {
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const ready = /^\d{6}$/.test(code)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onCancel])
+
+  async function submit(c: string) {
+    if (busy || !/^\d{6}$/.test(c)) return
+    setBusy(true)
+    setError('')
+    try {
+      const r = await bnb.approveReport(c, branch)
+      onApproved({ by: r.approved_by, at: stamp(r.approved_at), branch: r.branch_name ?? undefined })
+    } catch (e) {
+      const parsed = parseApiError(e)
+      setError(parsed.fields.code ?? parsed.message)
+      setCode('')
+      setBusy(false)
+    }
+  }
+
+  return createPortal(
+    <motion.div
+      className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto p-4"
+      initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    >
+      <button type="button" aria-label="Close" onClick={onCancel} className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" />
+      <motion.form
+        onSubmit={(e) => { e.preventDefault(); void submit(code) }}
+        role="dialog" aria-modal="true" aria-label="Manager approval required"
+        initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
+        transition={{ type: 'spring', stiffness: 340, damping: 30 }}
+        className={`relative my-auto flex w-full max-w-sm flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-slate-900/10 px-5 py-4 dark:border-white/10">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={`grid size-10 shrink-0 place-items-center ${t.radius} ${t.iconBox}`}>
+              <ShieldCheck className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className={`truncate text-base ${t.heading}`}>Manager approval</h3>
+              <p className={`text-xs ${t.muted}`}>The branch manager approves this report with their 6-digit code.</p>
+            </div>
+          </div>
+          <button type="button" onClick={onCancel} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
+            <X className="size-4" />
+          </button>
+        </header>
+
+        <div className="px-5 py-6">
+          <PinField
+            t={t} value={code} error={error}
+            onChange={(c) => { setCode(c); if (error) setError('') }}
+            onComplete={(c) => void submit(c)}
+            label="Branch manager's 6-digit code"
+          />
+          {busy && <p className={`mt-3 text-center text-[11px] ${t.muted}`}>Verifying the code…</p>}
+        </div>
+
+        <footer className="border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
+          <div className="flex justify-end gap-2">
+            <Button t={t} variant="ghost" onClick={onCancel}>Cancel</Button>
+            <Button t={t} type="submit" busy={busy} disabled={!ready}>
+              <ShieldCheck className="size-3.5" /> Approve report
+            </Button>
+          </div>
+        </footer>
+      </motion.form>
+    </motion.div>,
+    document.body,
   )
 }
 

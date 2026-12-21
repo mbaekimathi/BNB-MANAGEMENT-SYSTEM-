@@ -338,6 +338,9 @@ input:-webkit-autofill:focus {
 .report-doc .rp-meta { flex: none; text-align: right; }
 #report-print .rp-title,
 .report-doc .rp-title { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #0f172a; }
+/* The participant strip — bold names with each one's money-handled share. */
+#report-print .rp-crew,
+.report-doc .rp-crew { margin-top: 3px; font-size: 9px; font-weight: 700; color: #0f172a; }
 #report-print .rp-sub,
 .report-doc .rp-sub { margin-top: 2px; font-size: 8.5px; color: #64748b; }
 #report-print .rp-rule,
@@ -458,6 +461,57 @@ input:-webkit-autofill:focus {
   font-size: 6px;
   color: #0f172a;
   vertical-align: 1.5px;
+}
+
+/* ---- Approval stamp — a modern double-ringed seal at the document's
+   top-right corner (inside .rp-meta's right-aligned column, so it stays in
+   flow and never overlaps the letterhead). Emerald marks the approval; a
+   slight tilt gives it the pressed-ink look, with margins to spare so the
+   tilt never clips the rule below or the title beside it. ---- */
+#report-print .rp-stamp,
+.report-doc .rp-stamp {
+  display: inline-block;
+  margin: 2px 0 10px;
+  padding: 3px;
+  border: 2.5px solid #047857;
+  border-radius: 12px;
+  color: #047857;
+  background: #f0fdf6;
+  transform: rotate(-4deg);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+#report-print .rp-stamp-in,
+.report-doc .rp-stamp-in {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 16px;
+  border: 1px solid #047857;
+  border-radius: 9px;
+}
+#report-print .rp-stamp-word,
+.report-doc .rp-stamp-word {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+#report-print .rp-stamp-by,
+.report-doc .rp-stamp-by {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+#report-print .rp-stamp-at,
+.report-doc .rp-stamp-at {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #059669;
 }
 
 @media print {

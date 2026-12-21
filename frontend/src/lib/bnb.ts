@@ -119,6 +119,14 @@ export interface SheetSyncStatus {
   ok?: boolean
 }
 
+/** Answer of a report's manager approval — who signed off, when, and the
+ *  branch they manage; the report document stamps it top-right. */
+export interface ReportApprovalResult {
+  approved_by: string
+  approved_at: string
+  branch_name: string | null
+}
+
 export type RoomStatus = 'active' | 'maintenance' | 'suspended'
 export type RoomType = 'single' | 'double' | 'twin' | 'queen' | 'king' | 'deluxe' | 'executive' | 'suite' | 'family' | 'conference_hall'
 
@@ -1759,6 +1767,16 @@ export interface TillStatus {
   closed_at: string | null
 }
 
+/** A staff-pick member plus their share of the report window — `records`
+ *  counts the report rows attributing to them and `contribution` the money
+ *  they handled there (payments either direction, deposits, paid spend,
+ *  till drawings and kiosk money). Printed reports turn the pair into the
+ *  participant line under the title. */
+export interface TillStaffMember extends EmployeeBrief {
+  records: number
+  contribution: string
+}
+
 export interface TillOpen {
   opening_float: number
   opening_mpesa?: number
@@ -2084,6 +2102,11 @@ export const bnb = {
   /** Push the branch's register to its Google Sheet now — the "Sync now" button. */
   syncMyBranchSheet: (branch?: number) =>
     api.post<SheetSyncStatus>('/bnb/my-branch/sheet-sync/', {}, { params: branch ? { branch } : {} }).then((r) => r.data),
+  /** Manager approval for a report's paper trail — the branch manager's
+   *  6-digit code; `branch` names the branch for company roles. Verified
+   *  live — never parked in the offline outbox. */
+  approveReport: (code: string, branch?: number) =>
+    api.post<ReportApprovalResult>('/bnb/report-approval/', { code }, { params: branch ? { branch } : {}, __noQueue: true }).then((r) => r.data),
 
   /** `branch` scopes the list — company roles only; `scope: 'all'` reads every
    *  branch — managers and receptionists (the availability board). */
@@ -2325,9 +2348,10 @@ export const bnb = {
   currentTill: share(() => api.get<TillStatus | null>('/bnb/tills/current/').then((r) => r.data)),
   /** The members a report's staff filter can pick — every record files under
    *  the member whose staff code approved it, so shared desks don't appear.
-   *  `session` narrows the list to who actually filed inside that session. */
-  tillStaff: share((params: { branch?: number; session?: number } = {}) =>
-    api.get<EmployeeBrief[]>('/bnb/tills/staff/', { params }).then((r) => r.data), 60_000),
+   *  `session` narrows the list to who actually filed inside that session;
+   *  `from`/`to` bound it to a report window instead ('All sessions'). */
+  tillStaff: share((params: { branch?: number; session?: number; from?: string; to?: string } = {}) =>
+    api.get<TillStaffMember[]>('/bnb/tills/staff/', { params }).then((r) => r.data), 60_000),
   /** Register cash drawn from an open till. */
   registerDrawing: (id: number, data: TillDrawingRegister) =>
     api.post<TillDrawing>(`/bnb/tills/${id}/drawings/`, data).then((r) => r.data),
