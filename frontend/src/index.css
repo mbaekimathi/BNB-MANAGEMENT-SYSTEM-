@@ -306,15 +306,18 @@ input:-webkit-autofill:focus {
 #report-print .stat-card p:nth-of-type(3),
 .report-doc .stat-card p:nth-of-type(3) { font-size: 7px !important; }
 
-/* ---- Company letterhead — a clean masthead: brand block on the left, the
-   report's identity on the right, closed by a thin-thick double rule. ---- */
+/* ---- Company letterhead — a masthead row: brand block on the left, the
+   APPROVED stamp at the far-right corner. Under it the report's title sits
+   large, then a facts strip of labelled columns (period, participants,
+   generated-by) reads like a statement's header block — closed by the
+   thin-thick double rule. ---- */
 #report-print .rp-head,
 .report-doc .rp-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 20px;
-  padding: 2px 0 10px;
+  gap: 24px;
+  padding: 2px 0 12px;
 }
 #report-print .rp-brand,
 .report-doc .rp-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -334,15 +337,40 @@ input:-webkit-autofill:focus {
 .report-doc .rp-company { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; color: #0f172a; }
 #report-print .rp-contact,
 .report-doc .rp-contact { margin-top: 2px; font-size: 8.5px; color: #64748b; }
-#report-print .rp-meta,
-.report-doc .rp-meta { flex: none; text-align: right; }
+
+/* Title + facts strip — the report's identity organised as labelled columns
+   on a light ruled band, each small-caps label over a bold value. */
+#report-print .rp-titlebar,
+.report-doc .rp-titlebar { margin-top: 2px; }
 #report-print .rp-title,
-.report-doc .rp-title { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #0f172a; }
-/* The participant strip — bold names with each one's money-handled share. */
-#report-print .rp-crew,
-.report-doc .rp-crew { margin-top: 3px; font-size: 9px; font-weight: 700; color: #0f172a; }
-#report-print .rp-sub,
-.report-doc .rp-sub { margin-top: 2px; font-size: 8.5px; color: #64748b; }
+.report-doc .rp-title { font-size: 15px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #0f172a; }
+#report-print .rp-facts,
+.report-doc .rp-facts {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  border-top: 1.5px solid #0f172a;
+  border-bottom: 1px solid #cbd5e1;
+  background: #f8fafc;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+#report-print .rp-fact,
+.report-doc .rp-fact {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 10px;
+  border-left: 1px solid #e2e8f0;
+}
+#report-print .rp-fact:first-child,
+.report-doc .rp-fact:first-child { border-left: none; }
+#report-print .rp-fact-label,
+.report-doc .rp-fact-label { font-size: 7px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #64748b; }
+#report-print .rp-fact-value,
+.report-doc .rp-fact-value { margin-top: 2px; font-size: 10.5px; font-weight: 800; color: #0f172a; }
+#report-print .rp-fact-sub,
+.report-doc .rp-fact-sub { margin-top: 1px; font-size: 8px; color: #64748b; }
+
 #report-print .rp-rule,
 .report-doc .rp-rule { border-top: 1px solid #0f172a; border-bottom: 2px solid #0f172a; height: 5px; margin: 0 0 14px; }
 
@@ -464,14 +492,14 @@ input:-webkit-autofill:focus {
 }
 
 /* ---- Approval stamp — a modern double-ringed seal at the document's
-   top-right corner (inside .rp-meta's right-aligned column, so it stays in
-   flow and never overlaps the letterhead). Emerald marks the approval; a
-   slight tilt gives it the pressed-ink look, with margins to spare so the
-   tilt never clips the rule below or the title beside it. ---- */
+   top-right corner (the far cell of the masthead row, so it stays in flow
+   and never overlaps the letterhead). Emerald marks the approval; a slight
+   tilt gives it the pressed-ink look. ---- */
 #report-print .rp-stamp,
 .report-doc .rp-stamp {
   display: inline-block;
-  margin: 2px 0 10px;
+  flex: none;
+  margin: 0;
   padding: 3px;
   border: 2.5px solid #047857;
   border-radius: 12px;

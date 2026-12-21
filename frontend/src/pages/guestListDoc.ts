@@ -1,7 +1,7 @@
 import type { Employee } from '../lib/api'
 import type { Booking } from '../lib/bnb'
 import { formatMoney } from '../lib/hr'
-import { companyOf, escHtml, mono, participantsOf, shareText, stamp } from './accounts/reportDoc'
+import { companyOf, escHtml, headHtml, participantsOf, stamp } from './accounts/reportDoc'
 
 /** What the payment column reads for a booking on a printed guest list. */
 const payText = (b: Booking) => {
@@ -25,10 +25,9 @@ export async function printGuestList(doc: {
 }) {
   const c = await companyOf(doc.me)
   const generated = stamp()
-  const prepared = doc.me ? `by ${doc.me.full_name} · ${doc.me.role_label}` : ''
   /** The list's participants — the members behind the listed bookings' money
    *  (registration deposits plus every live payment leg), each with their
-   *  share, printed bold under the title like every other report. */
+   *  share, printed as a facts column like every other report. */
   const crew = participantsOf(
     doc.bookings.flatMap((b) => [
       [b.created_by_name, Number(b.deposit ?? 0)] as const,
@@ -59,24 +58,14 @@ export async function printGuestList(doc: {
     document.body.appendChild(host)
   }
   host.innerHTML = `
-    <header class="rp-head">
-      <div class="rp-brand">
-        ${c.photo
-          ? `<img class="rp-logo" src="${escHtml(c.photo)}" alt="" />`
-          : `<span class="rp-logo rp-mono">${escHtml(mono(c.name) || 'HS')}</span>`}
-        <div>
-          <p class="rp-company">${escHtml(c.name)}</p>
-          ${c.contact ? `<p class="rp-contact">${escHtml(c.contact)}</p>` : ''}
-        </div>
-      </div>
-      <div class="rp-meta">
-        <p class="rp-title">${escHtml(doc.title)}</p>
-        ${crew.length ? `<p class="rp-crew">Participants — ${crew.map((p) => `<b>${escHtml(p.name)} ${shareText(p.pct)}</b>`).join(' · ')}</p>` : ''}
-        <p class="rp-sub">${doc.bookings.length} ${doc.bookings.length === 1 ? 'client' : 'clients'} · live list</p>
-        <p class="rp-sub">Generated ${escHtml(generated)}${prepared ? ` · ${escHtml(prepared)}` : ''}</p>
-      </div>
-    </header>
-    <div class="rp-rule"></div>
+    ${headHtml({
+      title: doc.title,
+      company: c,
+      generated,
+      me: doc.me,
+      participants: crew,
+      facts: [{ label: 'Entries', value: `${doc.bookings.length} ${doc.bookings.length === 1 ? 'client' : 'clients'} · live list` }],
+    })}
     <table class="gl-table">
       <thead>
         <tr>
