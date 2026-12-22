@@ -1,7 +1,7 @@
 from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from math import ceil
 from urllib.parse import unquote
 
@@ -1421,6 +1421,10 @@ class BookingViewSet(
             extra = vd.get("extend_nights") or 0
             new_end = booking.end
             cost = Decimal(0)
+            # A negotiated extension price — the bill repriced the nights at
+            # the room's rate, so the delta lands as a charge row the payment
+            # carries and a void pulls back off with the nights.
+            adjust_row = None
             if extra:
                 if booking.room_id is None:
                     raise serializers.ValidationError(
@@ -1449,6 +1453,14 @@ class BookingViewSet(
                 cost = extra * booking._rate_or_listed(booking.room, booking.rate, lambda r: r.price)
                 booking.end = new_end
                 booking.save(update_fields=["end", "updated_at"])
+                extend_charge = vd.get("extend_charge")
+                if extend_charge is not None and extend_charge != cost:
+                    adjust_row = BookingPackage.objects.create(
+                        booking=booking,
+                        name=f"Extension charge ({extra}n)",
+                        amount=extend_charge - cost,
+                    )
+                    _clear_prefetch(booking)
 
             # Hours overstayed past checkout bill as a "Late check-out" charge
             # row — the payment below settles it, and nulling that payment
@@ -1505,8 +1517,9 @@ class BookingViewSet(
                     # it pulls them back off the checkout.
                     extended_nights=extra if i == 0 else 0,
                     # The late check-out charge rides the first leg too — a
-                    # void takes it off the bill with the money.
-                    package=charge_row if i == 0 else None,
+                    # void takes it off the bill with the money. So does a
+                    # negotiated extension's price adjustment.
+                    package=(charge_row or adjust_row) if i == 0 else None,
                 )
                 for i, e in enumerate(entries)
             ]
@@ -1544,7 +1557,8 @@ class BookingViewSet(
         if payout:
             applied["commission_paid"] = str(payout.amount)
         if extra:
-            applied["extra_nights"], applied["cost"] = extra, str(cost)
+            applied["extra_nights"] = extra
+            applied["cost"] = str(vd["extend_charge"] if vd.get("extend_charge") is not None else cost)
         if late_hours:
             applied["late_hours"], applied["late_charge"] = late_hours, str(vd["late_charge"])
         return Response({"booking": self.get_serializer(booking).data, "applied": applied})
@@ -1793,8 +1807,18 @@ class BookingViewSet(
     def redeem_credit(self, request, pk=None):
         """Spend the client's outstanding credit on this booking — every
         unredeemed voucher on their rollup key settles onto the bill as one
-        'voucher' payment. Credit past the bill simply stays held on the stay,
-        like any advance. No money moves, so no till is needed."""
+        'voucher' payment. `amount` caps how much of the credit spends — a
+        part-settle leaves the rest held, a voucher straddling the cap splits
+        so exactly `amount` lands. Credit past the bill simply stays held on
+        the stay, like any advance. No money moves, so no till is needed."""
+        cap = None
+        if request.data.get("amount") not in (None, ""):
+            try:
+                cap = Decimal(str(request.data["amount"]))
+            except InvalidOperation:
+                raise serializers.ValidationError({"amount": "Enter a valid amount."})
+            if cap <= 0:
+                raise serializers.ValidationError({"amount": "The amount must be more than zero."})
         with transaction.atomic():
             booking = get_object_or_404(self.get_queryset().select_for_update(), pk=self.kwargs["pk"])
             self.check_object_permissions(request, booking)
@@ -1815,6 +1839,30 @@ class BookingViewSet(
                 raise serializers.ValidationError(
                     {"detail": "This client has no outstanding credit to redeem."}
                 )
+            if cap is not None:
+                # Take whole vouchers oldest-first until the cap is met — the
+                # one straddling it splits, so exactly `amount` lands and the
+                # leftover stays outstanding on a new voucher.
+                taken = []
+                running = Decimal(0)
+                for v in vouchers:
+                    if running >= cap:
+                        break
+                    if v.amount <= cap - running:
+                        taken.append(v)
+                        running += v.amount
+                    else:
+                        need = cap - running
+                        Voucher.objects.create(
+                            branch=v.branch, booking=v.booking, kind=v.kind,
+                            key=v.key, amount=v.amount - need,
+                            guest_name=v.guest_name, guest_phone=v.guest_phone,
+                        )
+                        v.amount = need
+                        v.save(update_fields=["amount"])
+                        taken.append(v)
+                        running += need
+                vouchers = taken
             total = sum((v.amount for v in vouchers), Decimal(0))
             now = timezone.now()
             Voucher.objects.filter(pk__in=[v.pk for v in vouchers]).update(

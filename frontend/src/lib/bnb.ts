@@ -809,6 +809,9 @@ export interface PayRequest {
   till?: number
   /** Push checkout out by this many nights — the room must stay free past checkout. */
   extend_nights?: number
+  /** A negotiated charge for the extra nights — the bill repriced at the
+   *  room's rate, so the difference lands as an adjustment row. */
+  extend_charge?: number
   /** Hours overstayed past checkout — bills a "Late check-out" charge of
    *  `late_charge` on the stay, settled by this payment. */
   late_hours?: number
@@ -2241,8 +2244,9 @@ export const bnb = {
   clientCredit: (key: string) =>
     api.get<ClientCredit>('/bnb/bookings/client-credit/', { params: { key } }).then((r) => r.data),
   /** Spend the client's outstanding credit on a booking — every unredeemed
-   *  voucher on their rollup key settles onto the bill. */
-  redeemCredit: (id: number, data?: { staff_code?: string }) =>
+   *  voucher on their rollup key settles onto the bill. `amount` caps how
+   *  much of the credit spends — a part-settle leaves the rest held. */
+  redeemCredit: (id: number, data?: { staff_code?: string; amount?: number }) =>
     api.post<RedeemCreditResult>(`/bnb/bookings/${id}/redeem-credit/`, data ?? {}).then((r) => r.data),
   /** The guest stayed on past checkout — the advance held pays for it;
    *  pushes `end` out to the next checkout boundary it can cover. `credit`

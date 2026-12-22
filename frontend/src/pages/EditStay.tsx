@@ -338,6 +338,30 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
 
   const recordPayment = () =>
     act(async () => {
+      const reset = () => {
+        setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt(''); setPayTill(undefined)
+      }
+      if (payMethod === 'balance') {
+        // The typed figure is the deduction — the slice of the bill the held
+        // balance covers. Credit opted in redeems just that slice; a smaller
+        // figure stands on the voucher row alone and leaves the rest owing.
+        const dueN = Math.max(0, Number(b.balance))
+        const deduct = Math.min(Number(payAmount) || Math.min(dueN, spendable), spendable)
+        if (useCredit && creditTotal > 0 && dueN > 0) {
+          const r = await bnb.redeemCredit(b.id, { amount: Math.min(deduct, creditTotal) })
+          if (deduct < dueN || Number(r.booking.held) <= 0) {
+            reset()
+            return r.booking
+          }
+        }
+        const r = await bnb.payBooking(b.id, {
+          amount: 0, method: 'balance',
+          reference: payRef.trim() || undefined,
+          note: payNote.trim() || undefined,
+        })
+        reset()
+        return r.booking
+      }
       // Credit the desk opted in lands first — its voucher row grows the
       // held balance the marker (or a smaller money leg) settles with.
       if (useCredit && creditTotal > 0) await bnb.redeemCredit(b.id)
@@ -349,7 +373,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
         paid_at: !payMarker && payAt ? new Date(payAt).toISOString() : undefined,
         till: payMarker ? undefined : (payTill ? Number(payTill) : undefined),
       })
-      setPayOpen(false); setPayAmount(''); setPayRef(''); setPayNote(''); setPayAt(''); setPayTill(undefined)
+      reset()
       return r.booking
     }, 'pay')
 
@@ -701,10 +725,17 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
                 <div className="mt-2.5">
                   <div className="flex flex-wrap items-end gap-2">
                     <div className="w-32">
-                      <Input t={t} label="Amount" type="number" min={0} step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} disabled={payMarker} />
+                      <Input t={t} label={payMethod === 'balance' ? 'Deduct' : 'Amount'} type="number" min={0} step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} disabled={payMethod === 'later'} />
                     </div>
                     <div className="w-36">
-                      <Select t={t} label="Method" value={validMethod(payChoices, payMethod)} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                      <Select t={t} label="Method" value={validMethod(payChoices, payMethod)} onChange={(e) => {
+                        const m = e.target.value as PaymentMethod
+                        setPayMethod(m)
+                        // "Held balance" auto-fills the bill it settles — the
+                        // desk edits the deduction down from there.
+                        if (m === 'balance') setPayAmount(String(Math.min(Math.max(0, Number(b.balance)), spendable)))
+                        else if (m === 'later') setPayAmount('')
+                      }}>
                         {payChoices.filter((m) => m.value !== 'voucher').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
                       </Select>
                     </div>
@@ -727,7 +758,7 @@ export function EditStay({ t, b, rooms, packages, me, onClose, onDone }: {
                         />
                       </div>
                     )}
-                    <Button t={t} variant="ghost" busy={payBusy} disabled={!payMarker && !(Number(payAmount) > 0)} onClick={() => void recordPayment()}>
+                    <Button t={t} variant="ghost" busy={payBusy} disabled={!(payMethod === 'later' || (payMethod === 'balance' ? Number(payAmount) >= 0 && Number(payAmount) <= spendable : Number(payAmount) > 0))} onClick={() => void recordPayment()}>
                       Record
                     </Button>
                     <Button t={t} variant="ghost" onClick={() => setPayOpen(false)} disabled={payBusy}>Cancel</Button>

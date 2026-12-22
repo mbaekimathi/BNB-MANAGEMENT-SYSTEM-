@@ -2,14 +2,14 @@ import { AnimatePresence } from 'framer-motion'
 import { ArrowDownToLine, Banknote, BedDouble, CreditCard, Eye, EyeOff, HandCoins, Landmark, Printer, Smartphone, Wallet } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Empty, ErrorNote, Loading, Panel, Stat, StatGroup } from '../../components/hr/ui'
-import { bnb, checkoutRelease, clientKey, methodOn, withdrawalAsCash, type Booking, type BookingPayment, type PaymentMethod } from '../../lib/bnb'
+import { bnb, clientKey, methodOn, withdrawalAsCash, type Booking, type BookingPayment, type PaymentMethod } from '../../lib/bnb'
 import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import type { WorkspaceTheme } from '../../lib/workspaces'
 import { printPaymentReceipts, receiptPayment } from '../receiptDoc'
 import { Dialog, DialogFooter } from './Dialog'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, earnedAt, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
+  clientDest, earnedAt, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -114,9 +114,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         withdrawal,
         other,
         collected,
-        /** Advances received in the period — prepayments collected plus the
-         *  deposit when the booking was created inside it. */
-        advIn: sum(pays.filter((p) => p.prepayment && !p.voided_at).map((p) => Number(p.amount))) + depIn,
         /** Client credit settled in the period, per channel — the slice of
          *  each channel figure that was settling a left-owing balance. A memo
          *  like tax: the money already sits inside the channel columns. */
@@ -140,11 +137,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         /** VAT share of the period's collections — a memo column; the money
          *  itself already sits inside the channel columns. */
         tax: taxShare(b, collected + depIn),
-        /** Advance utilised — earlier money earned by this period's nights,
-         *  not a fresh sale (it counted when it moved). */
-        used: advanceUsed(b, from, to, listed),
-        /** Advance still held — settled money ahead of the nights slept. */
-        advance: checkoutRelease(b, +to),
         receipts: pays.filter((p) => !p.voided_at).map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
@@ -171,9 +163,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       bank: sum(g.rows.map((r) => r.bank)),
       withdrawal: sum(g.rows.map((r) => r.withdrawal)),
       other: sum(g.rows.map((r) => r.other)),
-      advIn: sum(g.rows.map((r) => r.advIn)),
-      used: sum(g.rows.map((r) => r.used)),
-      advance: sum(g.rows.map((r) => r.advance)),
       credit: {
         cash: sum(g.rows.map((r) => r.credit.cash)),
         mpesa: sum(g.rows.map((r) => r.credit.mpesa)),
@@ -313,8 +302,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
     () => report.payments.filter(({ p }) => Number(p.amount) > 0).sort((a, b) => fileTime(a.p).localeCompare(fileTime(b.p))),
     [report.payments],
   )
-  const totAdvIn = sum(report.rows.map((r) => r.advIn))
-  const totAdvance = sum(report.rows.map((r) => r.advance))
   /** A row's collected total counts the channels on show plus 'other' — all
    *  the money the till counted. */
   const rowCollected = (r: (typeof report.roomRows)[number]) => sum([...chans.map((c) => r[c.key]), r.other])
@@ -329,7 +316,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totCreditIn = sum(report.roomRows.map((g) => g.creditIn))
   /** Total VAT share across the ledger — memo only, sits outside the totals. */
   const totTax = sum(report.roomRows.map((g) => g.tax))
-  const totUsed = sum(report.rows.map((r) => r.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && rooms.data && expenses.data && purchases.data && referrals.data && tills.data)
@@ -401,9 +387,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       {chans.map((c) => (
                         <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
                       ))}
-                      <th className={`${TH} text-right ${TXT.emerald}`}>Adv. in</th>
-                      <th className={`${TH} text-right ${TXT.violet}`}>Adv. used</th>
-                      <th className={`${TH} text-right ${TXT.green}`}>Advance</th>
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} text-right ${TXT.teal}`} title="Client credit settled inside the period — a memo column: the money already sits inside the channel columns, never added into totals">Credit paid</th>
                       <th className={`${TH} text-right ${TXT.rose}`} title="Bill balance still owed at period end — stays unpaid or out on credit land here; 'credit' beneath marks house credit (advance vouchers / held balance) applied inside the period, money no till channel saw">Due</th>
@@ -469,9 +452,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                               </td>
                             )
                           })}
-                          <td className={`${TD} text-right`}>{money(g.advIn, 'emerald')}</td>
-                          <td className={`${TD} text-right`}>{money(g.used, 'violet')}</td>
-                          <td className={`${TD} text-right`}>{money(g.advance, 'green')}</td>
                           <td className={`${TD} text-right`}>
                             {money(rowCollected(g), 'emerald')}
                             {g.other ? <span className={`block text-[10px] font-normal ${TXT.violet}`}>incl. other {formatMoney(g.other)}</span> : null}
@@ -508,7 +488,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={9 + chans.length + (showTax ? 1 : 0)}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={6 + chans.length + (showTax ? 1 : 0)}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -528,9 +508,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                           {totCredit[c.key] ? <span className={`block text-[10px] font-normal ${TXT.rose}`}>credit {formatMoney(totCredit[c.key])}</span> : null}
                         </td>
                       ))}
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totAdvIn)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>
-                      <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.green}`}>{formatMoney(totAdvance)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.emerald}`}>{formatMoney(totCollected)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.teal}`}>{formatMoney(totCreditPaid)}</td>
                       <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.rose}`}>

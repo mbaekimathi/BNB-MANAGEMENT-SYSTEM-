@@ -310,6 +310,48 @@ class PayTests(APITestCase):
         r = self.pay(b, amount="100", method="balance")
         self.assertEqual(r.status_code, 400)
 
+    def test_extend_custom_charge(self):
+        """A negotiated extension price — the bill repriced the nights at the
+        room's rate, so the agreed figure lands as an adjustment charge row
+        the payment carries."""
+        b = self.book(end_offset_d=2)                    # bill 15000
+        self.pay(b, amount="20000", method="cash")       # holds 5000
+        bill = Decimal(self.client.get(f"/api/bnb/bookings/{b.pk}/").json()["bill"])
+        r = self.pay(b, amount="0", method="balance", extend_nights=2, extend_charge="8000")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["applied"]["cost"], "8000.00")
+        # The bill grew by the agreed 8000 — not the 10000 two nights imply.
+        self.assertEqual(Decimal(r.json()["booking"]["bill"]), bill + Decimal("8000"))
+        pkg = b.extra_packages.get()
+        self.assertEqual((pkg.name, pkg.amount), ("Extension charge (2n)", Decimal("-2000")))
+        pay = BookingPayment.objects.get(booking=b, method="balance")
+        self.assertEqual(pay.package_id, pkg.pk)
+        self.assertEqual(Decimal(r.json()["booking"]["balance"]), Decimal("3000"))
+
+    def test_extend_custom_charge_surcharge(self):
+        """A charge above the rate lands the same way — a positive adjustment."""
+        b = self.book(end_offset_d=2)
+        self.pay(b, amount="20000", method="cash")
+        bill = Decimal(self.client.get(f"/api/bnb/bookings/{b.pk}/").json()["bill"])
+        r = self.pay(b, amount="0", method="balance", extend_nights=1, extend_charge="6000")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.json()["booking"]["bill"]), bill + Decimal("6000"))
+        self.assertEqual(b.extra_packages.get().amount, Decimal("1000"))
+
+    def test_extend_custom_charge_guards(self):
+        """The custom charge rides an extension — alone, or stacked on a late
+        check-out charge, it's a mistake."""
+        b = self.book()
+        r = self.pay(b, amount="1000", method="cash", extend_charge="500")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("extend_charge", r.json())
+        r = self.pay(b, amount="1000", method="cash",
+                     extend_nights=1, extend_charge="4000", late_hours=2, late_charge="100")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("extend_charge", r.json())
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())
+        self.assertFalse(b.extra_packages.exists())
+
     def test_late_checkout_guards(self):
         b = self.book()
         # The charge and its hours travel together — one without the other is a mistake.

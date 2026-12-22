@@ -192,8 +192,6 @@ interface TillRow {
   /** The credit-settled slice of each channel's received figure — listed red
    *  under its channel, a memo like `creditPaid`. */
   creditCh?: { mpesa: number | null; cash: number | null; visa: number | null }
-  /** Advance money collected — a memo: it already sits inside the channels. */
-  advance?: number | null
   /** Kiosk takings in the window — real money, but held at the kiosk. */
   kiosk?: number | null
   /** `in` adds a green +, `out` a red −, `diff` colours over/short. */
@@ -204,7 +202,7 @@ interface TillRow {
 export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession; title?: string }) {
   const profile = useBranchProfile().data
   /** Channel columns — a money channel switched off in branch settings drops
-   *  out of the till matrix; credits and advances always show. */
+   *  out of the till matrix; credits always show. */
   const chans = ([
     { key: 'mpesa' as const, label: 'M-Pesa', icon: Smartphone },
     { key: 'cash' as const, label: 'Cash', icon: Wallet },
@@ -226,7 +224,7 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
     {
       label: 'Received',
       hint: `${payCount} ${payCount === 1 ? 'payment' : 'payments'} on bookings`,
-      mpesa: num(s.mpesa_in), cash: num(s.cash_in), visa: num(s.card_in), advance: num(s.advance_in), creditPaid: num(s.credit_paid), kiosk: num(s.kiosk_in), sign: 'in',
+      mpesa: num(s.mpesa_in), cash: num(s.cash_in), visa: num(s.card_in), creditPaid: num(s.credit_paid), kiosk: num(s.kiosk_in), sign: 'in',
       creditCh: { mpesa: num(s.credit_paid_mpesa), cash: num(s.credit_paid_cash), visa: num(s.credit_paid_card) },
     },
     {
@@ -276,9 +274,9 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
       )
     return <>{formatMoney(v)}</>
   }
-  /** Row totals take the credit owed too — advances and settled credit stay
-   *  out: that money is already counted in its channel. Kiosk sales count —
-   *  its takings never touch the till channels. */
+  /** Row totals take the credit owed too — settled credit stays out: that
+   *  money is already counted in its channel. Kiosk sales count — its takings
+   *  never touch the till channels. */
   const rowTotal = (r: TillRow) => chans.reduce((n, c) => n + (r[c.key] ?? 0), 0) + (r.credit ?? 0) + (r.kiosk ?? 0)
   const th = 'px-3 py-2 text-right text-[10px] font-bold uppercase tracking-wider'
   const td = 'border-t border-slate-900/10 px-3 py-2.5 text-right text-sm dark:border-white/10'
@@ -296,9 +294,6 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
               ))}
               <th className={th}>
                 <span className="inline-flex items-center gap-1.5"><HandCoins className="size-3.5" /> Credits paid</span>
-              </th>
-              <th className={th}>
-                <span className="inline-flex items-center gap-1.5"><ArrowUpFromLine className="size-3.5" /> Advances received</span>
               </th>
               <th className={th}>
                 <span className="inline-flex items-center gap-1.5"><Store className="size-3.5" /> Kiosk</span>
@@ -324,7 +319,6 @@ export function TillReport({ t, s, title }: { t: WorkspaceTheme; s: TillSession;
                   </td>
                 ))}
                 <td className={td}>{(r.creditPaid ?? r.credit) ? <span className="text-teal-700 dark:text-teal-300">{formatMoney((r.creditPaid ?? r.credit)!)}</span> : dash}</td>
-                <td className={td}>{r.advance ? <span className="text-violet-700 dark:text-violet-300">{formatMoney(r.advance)}</span> : dash}</td>
                 <td className={td}>{r.kiosk ? <span className="text-indigo-700 dark:text-indigo-300">{formatMoney(r.kiosk)}</span> : dash}</td>
                 <td className={td}>{cell(rowTotal(r), r.sign)}</td>
               </tr>

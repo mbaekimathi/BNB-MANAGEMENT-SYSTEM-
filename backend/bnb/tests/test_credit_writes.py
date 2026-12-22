@@ -99,3 +99,38 @@ class CreditWriteTests(APITestCase):
         self.assertEqual(r.status_code, 200, r.content)
         pay = BookingPayment.objects.get(booking=b, method="voucher")
         self.assertTrue(pay.prepayment)
+
+    def test_redeem_credit_capped(self):
+        """`amount` caps the spend — a voucher straddling the cap splits, so
+        exactly the typed figure lands and the rest stays outstanding."""
+        b = self.book(end_offset_d=2)                                 # bill 15000
+        v = Voucher.objects.create(
+            branch=self.branch, booking=b, key="ph:254712345678",
+            amount=Decimal("3000"), guest_name="Main Guest", guest_phone="0712345678",
+        )
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/redeem-credit/", {"amount": "2000"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(Decimal(r.json()["applied"]["amount"]), Decimal("2000"))
+        # The voucher shrank to the capped spend; the leftover stands as a
+        # fresh voucher still outstanding on the client's account.
+        v.refresh_from_db()
+        self.assertEqual((v.amount, v.redeemed_at is not None), (Decimal("2000"), True))
+        left = Voucher.objects.get(key="ph:254712345678", redeemed_at__isnull=True)
+        self.assertEqual(left.amount, Decimal("1000"))
+        pay = BookingPayment.objects.get(booking=b, method="voucher")
+        self.assertEqual(pay.amount, Decimal("2000"))
+        # Only the capped slice settled — the rest of the bill stays due.
+        self.assertEqual(Decimal(r.json()["booking"]["balance"]), Decimal("13000"))
+
+    def test_redeem_credit_cap_guards(self):
+        """A cap must be a positive amount."""
+        b = self.book()
+        Voucher.objects.create(
+            branch=self.branch, booking=b, key="ph:254712345678",
+            amount=Decimal("3000"), guest_name="Main Guest", guest_phone="0712345678",
+        )
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/redeem-credit/", {"amount": "0"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post(f"/api/bnb/bookings/{b.pk}/redeem-credit/", {"amount": "bogus"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(BookingPayment.objects.filter(booking=b).exists())

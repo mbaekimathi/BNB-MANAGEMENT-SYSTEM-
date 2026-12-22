@@ -2107,6 +2107,11 @@ class PayBookingSerializer(serializers.Serializer):
     till = serializers.IntegerField(required=False, min_value=1)
     # Buy extra nights on the same room — the payment covers the extension.
     extend_nights = serializers.IntegerField(required=False, min_value=1, max_value=365)
+    # A negotiated charge for the extra nights — the bill reprices at the
+    # room's nightly rate, so the difference lands as an adjustment row.
+    extend_charge = serializers.DecimalField(
+        required=False, max_digits=10, decimal_places=2, min_value=Decimal("0")
+    )
     # Bill the guest for hours overstayed past checkout — a "Late check-out"
     # charge lands on the bill and this payment settles it in the same call.
     late_hours = serializers.IntegerField(required=False, min_value=1, max_value=720)
@@ -2123,6 +2128,12 @@ class PayBookingSerializer(serializers.Serializer):
             raise serializers.ValidationError({"late_charge": "Enter the late check-out charge."})
         if late_charge is not None and not late_hours:
             raise serializers.ValidationError({"late_hours": "Send the hours overstayed with the charge."})
+        if attrs.get("extend_charge") is not None:
+            if not attrs.get("extend_nights"):
+                raise serializers.ValidationError({"extend_charge": "Send the extra nights with the charge."})
+            # Both ride the first leg's `package` link — only one row can.
+            if late_hours:
+                raise serializers.ValidationError({"extend_charge": "A custom extension charge can't combine with a late check-out charge."})
         if attrs.get("payments") is not None:
             _reject_mixed_payment(attrs)
             return attrs

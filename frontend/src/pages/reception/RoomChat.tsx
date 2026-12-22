@@ -324,8 +324,16 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
         const m = val as PaymentMethod
         // Pay later on a check-in — straight in, the balance stays due.
         if (pay.checkin && m === 'later') return void saveCheckin(pay.booking, 'later', 0, '')
-        // The held balance marker settles the bill — no money moves.
-        if (m === 'balance') return void settleBalance(pay.booking)
+        // The held balance marker settles the bill — no money moves. The desk
+        // confirms the deduction — the bill, auto-filled, or a smaller slice.
+        if (m === 'balance') {
+          const covered = Math.min(Number(pay.amount) || 0, Math.max(0, Number(pay.booking.held)))
+          setPay({ ...pay, method: m, amount: String(covered) })
+          return bot([{
+            text: `How much comes off the held balance — ${formatMoney(covered)} settles the bill?`,
+            chips: [{ act: 'pa:bal', label: `Deduct ${formatMoney(covered)}` }, { act: 'pa:x', label: 'Other amount…' }],
+          }])
+        }
         setPay({ ...pay, method: m, step: needsRef(m) ? 'ref' : 'amount' })
         if (needsRef(m)) return bot([{ text: `Type the ${m === 'mpesa' ? 'M-Pesa' : 'transaction'} reference.` }])
         return bot([{
@@ -337,8 +345,9 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
         if (!pay) return
         if (val === 'x') {
           setPay({ ...pay, step: 'amount' })
-          return bot([{ text: 'Type the amount received.' }])
+          return bot([{ text: pay.method === 'balance' ? 'Type the amount to deduct.' : 'Type the amount received.' }])
         }
+        if (val === 'bal') return void settleBalance(pay.booking, Number(pay.amount))
         return void (pay.checkin
           ? saveCheckin(pay.booking, pay.method, Number(pay.amount), pay.ref)
           : savePay(pay.booking, pay.method, Number(pay.amount), pay.ref))
@@ -352,14 +361,21 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
   /** Settle the bill from money the booking already holds — an overpayment or
    *  credit just redeemed. The 'balance' marker moves no money, so the till
    *  can stay shut. */
-  async function settleBalance(b: Booking) {
+  async function settleBalance(b: Booking, amount?: number) {
     if (busy) return
     setBusy(true)
     try {
       await bnb.payBooking(b.id, { amount: 0, method: 'balance' })
       setPay(null)
       onChanged()
-      bot([{ text: `${b.guest_name}'s bill settled from the held balance.` }, { text: 'Anything else?', actions: true }])
+      // The marker settles what the held balance covers — a typed figure caps
+      // the reply at that cover; the ledger's own math does the rest.
+      const deducted = amount && amount > 0 ? Math.min(amount, Math.max(0, Number(b.held))) : 0
+      bot([{
+        text: deducted > 0
+          ? `${formatMoney(deducted)} comes off the held balance — ${b.guest_name}'s bill settles from it.`
+          : `${b.guest_name}'s bill settled from the held balance.`,
+      }, { text: 'Anything else?', actions: true }])
     } catch (err) {
       bot([{ text: `Couldn't — ${parseApiError(err).message}` }])
     } finally {
@@ -428,7 +444,8 @@ export default function RoomChat({ room, bookings, open, loaded, onBack, onChang
     }
     if (pay?.step === 'amount') {
       const n = Number(v.replace(/[^\d.]/g, ''))
-      if (!(n > 0)) return bot([{ text: 'Type the amount received — numbers only.' }])
+      if (!(n > 0)) return bot([{ text: pay.method === 'balance' ? 'Type the amount to deduct — numbers only.' : 'Type the amount received — numbers only.' }])
+      if (pay.method === 'balance') return void settleBalance(pay.booking, n)
       return void (pay.checkin ? saveCheckin(pay.booking, pay.method, n, pay.ref) : savePay(pay.booking, pay.method, n, pay.ref))
     }
     const q = v.toLowerCase()

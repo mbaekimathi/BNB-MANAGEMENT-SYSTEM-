@@ -6,7 +6,7 @@ import { formatDate, formatMoney, useApi } from '../../lib/hr'
 import { isBranchRole } from '../../lib/roles'
 import {
   BAND, CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, TD, ListTable, TH, TXT,
-  advanceUsed, clientDest, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange, type Hue,
+  clientDest, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange, type Hue,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -15,13 +15,12 @@ const OUT_HUE: Record<string, Hue> = { Expense: 'rose', Commission: 'fuchsia', S
 /** Kiosk deliveries can be part-paid — green once settled, amber part, red unpaid. */
 const KIOSK_PAY_TONE: Record<string, Tone> = { paid: 'green', partial: 'amber', unpaid: 'red' }
 
-/** A labelled row of the channel matrix — `null` cells draw a dash. Advances is
- *  a memo column: that money already sits inside the channel columns. Tax is a
- *  memo too — the VAT share of the money, display only, never in row totals.
- *  `memo` marks a row whose Credits figure is the same kind — settled money
- *  already inside the channels, so it stays out of the row total.
+/** A labelled row of the channel matrix — `null` cells draw a dash. Tax is a
+ *  memo column — the VAT share of the money, display only, never in row
+ *  totals. `memo` marks a row whose Credits figure is the same kind — settled
+ *  money already inside the channels, so it stays out of the row total.
  *  Kiosk holds its own takings — its column is real money, just never in the till. */
-type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; bank: number | null; withdrawal: number | null; credits: number | null; advances: number | null; tax: number | null; kiosk: number | null; memo?: boolean; /** Channel cells drawn red — marks money settling a previous credit. */ danger?: boolean }
+type MatrixRow = { label: string; cash: number | null; mpesa: number | null; visa: number | null; bank: number | null; withdrawal: number | null; credits: number | null; tax: number | null; kiosk: number | null; memo?: boolean; /** Channel cells drawn red — marks money settling a previous credit. */ danger?: boolean }
 
 export default function MoneyFlowReport(props: AccountPageProps) {
   return (
@@ -171,24 +170,13 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     return {
       stays,
       payments,
-      /** Advance money taken on reservations — the prepaid slice of `payments`. */
-      prepaid: sum(payments.filter(({ p }) => p.prepayment).map(({ p }) => Number(p.amount))),
-      /** Legacy deposits recorded inside the period's sessions — the other
-       *  half of advances in. A deposit can't be collected with the till
-       *  closed, so its stamp always lands inside a session window. */
+      /** Legacy deposits recorded inside the period's sessions — channel-less
+       *  money in. A deposit can't be collected with the till closed, so its
+       *  stamp always lands inside a session window. */
       depIn: sum(all.filter((b) => Number(b.deposit) > 0 && inSession(b.created_at) && forStaff(b.created_by)).map((b) => Number(b.deposit))),
-      /** Advance money still held at period end — everything collected on
-       *  reservations yet to arrive, plus overpayments owed back to guests. */
-      advHeld: sum(live.map((b) => {
-        const money = Number(b.deposit ?? 0) + sum((b.payments ?? []).filter((p) => !p.voided_at).map((p) => Number(p.amount)))
-        return b.status === 'reserved' ? money : Math.max(0, -Number(b.balance))
-      })),
-      /** Advance utilised — earlier collections earned by this period's
-       *  nights. Not a new sale; the money counted when it moved. */
-      advUsed: sum(stays.map((b) => advanceUsed(b, from, to))),
       /** Client credit settled inside the period's sessions — money recorded
        *  after a stay's checkout, on any channel or a redeemed voucher. A memo
-       *  like advances: the money already sits inside the channel columns. */
+       *  like tax: the money already sits inside the channel columns. */
       creditPaid: sum(sessions.map((s) => Number(s.credit_paid))),
       /** That settlement split by the channel that collected it — the slice
        *  of each Sales channel figure that was paying off a previous credit.
@@ -304,16 +292,11 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
    *  guest balances + vouchers still owed. */
   const creditOut = report.expPending - report.commPending + report.purPending + report.kPurOwed
   const creditBal = report.owed + report.credits
-  /** Advances column — prepayments and deposits collected in the period, and
-   *  the advance money still held for guests at period end. It's a memo: the
-   *  money itself already sits inside the channel columns. */
-  const advIn = report.prepaid + report.depIn
   /** Zero draws a dash — a channel that settled no credit stays blank. */
   const nz = (v: number) => (v ? v : null)
   const matrix: MatrixRow[] = [
-    { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, bank: null, withdrawal: null, credits: null, advances: null, tax: null, kiosk: null },
-    { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, bank: report.bankIn, withdrawal: report.withdrawalIn, credits: null, advances: advIn, tax: report.taxIn, kiosk: report.kioskIn },
-    { label: 'Advance utilised', cash: null, mpesa: null, visa: null, bank: null, withdrawal: null, credits: null, advances: -report.advUsed, tax: null, kiosk: null },
+    { label: 'Opening balance', cash: openBal.cash, mpesa: openBal.mpesa, visa: openBal.visa, bank: null, withdrawal: null, credits: null, tax: null, kiosk: null },
+    { label: 'Sales', cash: report.cashIn, mpesa: report.mpesaIn, visa: report.visaIn, bank: report.bankIn, withdrawal: report.withdrawalIn, credits: null, tax: report.taxIn, kiosk: report.kioskIn },
     ...(report.creditPaid
       ? [{
           label: 'Credits paid',
@@ -321,24 +304,24 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
           bank: nz(report.creditCh.bank), withdrawal: nz(report.creditCh.withdrawal),
           /** Channel-less settlement — voucher/balance & 'other' legs. */
           credits: nz(report.creditPaid - sum(Object.values(report.creditCh))),
-          advances: null, tax: null, kiosk: null, memo: true, danger: true,
+          tax: null, kiosk: null, memo: true, danger: true,
         }]
       : []),
-    { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, bank: null, withdrawal: null, credits: null, advances: null, tax: null, kiosk: null },
-    { label: 'Refunds', cash: report.refundCash, mpesa: report.refundMpesa, visa: report.refundCard, bank: null, withdrawal: report.refundWd, credits: null, advances: null, tax: report.taxRef, kiosk: null },
-    { label: 'Expenses & stock', cash: report.purPaid + expCash + report.kPurPaid, mpesa: expMpesa, visa: expVisa, bank: expBank, withdrawal: null, credits: creditOut + expOther, advances: null, tax: null, kiosk: null },
-    { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, bank: commBank, withdrawal: null, credits: report.commPending + commOther, advances: null, tax: null, kiosk: null },
-    { label: tillOpen ? 'Expected closing balance' : 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, bank: null, withdrawal: null, credits: creditBal, advances: report.advHeld, tax: null, kiosk: null },
+    { label: 'Drawings', cash: report.drawCash, mpesa: report.drawMpesa, visa: report.drawCard, bank: null, withdrawal: null, credits: null, tax: null, kiosk: null },
+    { label: 'Refunds', cash: report.refundCash, mpesa: report.refundMpesa, visa: report.refundCard, bank: null, withdrawal: report.refundWd, credits: null, tax: report.taxRef, kiosk: null },
+    { label: 'Expenses & stock', cash: report.purPaid + expCash + report.kPurPaid, mpesa: expMpesa, visa: expVisa, bank: expBank, withdrawal: null, credits: creditOut + expOther, tax: null, kiosk: null },
+    { label: 'Commissions', cash: commCash, mpesa: commMpesa, visa: commVisa, bank: commBank, withdrawal: null, credits: report.commPending + commOther, tax: null, kiosk: null },
+    { label: tillOpen ? 'Expected closing balance' : 'Closing balance', cash: closeBal.cash, mpesa: closeBal.mpesa, visa: closeBal.visa, bank: null, withdrawal: null, credits: creditBal, tax: null, kiosk: null },
     ...(variance.cash != null || variance.mpesa != null || variance.visa != null
-      ? [{ label: 'Variance', cash: variance.cash, mpesa: variance.mpesa, visa: variance.visa, bank: null, withdrawal: null, credits: null, advances: null, tax: null, kiosk: null }]
+      ? [{ label: 'Variance', cash: variance.cash, mpesa: variance.mpesa, visa: variance.visa, bank: null, withdrawal: null, credits: null, tax: null, kiosk: null }]
       : []),
   ]
   /** Net change per channel — the till holds no bank or withdrawal float, so
    *  they have no opening/closing to diff. */
   const netCh: Record<string, number | null> = { cash: closeBal.cash - openBal.cash, mpesa: closeBal.mpesa - openBal.mpesa, visa: closeBal.visa - openBal.visa, bank: null, withdrawal: null }
   /** Channel columns — a money channel switched off in branch settings drops
-   *  out of the matrix; credits and advances are channel-less, they always
-   *  show. Withdrawal holds a column only while it stands on its own — folded
+   *  out of the matrix; credits are channel-less, they always show.
+   *  Withdrawal holds a column only while it stands on its own — folded
    *  into cash it's inside the cash figures already. */
   const chans = ([
     { key: 'cash' as const, label: 'Cash', hue: CH_HUE.cash },
@@ -347,9 +330,9 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
     { key: 'bank' as const, label: 'Bank', hue: CH_HUE.bank },
     { key: 'withdrawal' as const, label: 'Withdrawal', hue: CH_HUE.withdrawal },
   ]).filter((c) => c.key === 'withdrawal' ? methodOn(profile, 'withdrawal') && !wdCash : methodOn(profile, c.key) || (c.key === 'cash' && wdCash))
-  /** Row totals skip advances — that money is already counted in its channel —
-   *  and a memo row's credits, the same money already inside them.
-   *  Kiosk sales count — the kiosk's takings never touch the till channels. */
+  /** Row totals skip a memo row's credits — the same money already sits inside
+   *  the channels. Kiosk sales count — the kiosk's takings never touch the
+   *  till channels. */
   const rowTotal = (r: MatrixRow) => sum([...chans.map((c) => r[c.key]), ...(r.memo ? [] : [r.credits]), r.kiosk].filter((c): c is number => c != null))
   const dash = <span className="text-slate-300 dark:text-slate-600">—</span>
   const cell = (v: number | null, hue: Hue) => (v == null ? dash : money(v, hue))
@@ -447,7 +430,6 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th key={c.key} className={`${TH} text-right ${TXT[c.hue]}`}>{c.label}</th>
                     ))}
                     <th className={`${TH} text-right ${TXT.teal}`}>Credits</th>
-                    <th className={`${TH} text-right ${TXT.violet}`}>Advances</th>
                     {showTax && <th className={`${TH} text-right ${TXT.amber}`} title="VAT share of the period's collections — a memo column, never added into totals">Tax</th>}
                     <th className={`${TH} text-right ${TXT.indigo}`}>Kiosk</th>
                     <th className={`${TH} text-right ${t.muted}`}>Total</th>
@@ -461,7 +443,6 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                         <td key={c.key} className={`${TD} text-right`}>{cell(r[c.key], r.danger ? 'rose' : c.hue)}</td>
                       ))}
                       <td className={`${TD} text-right`}>{cell(r.credits, 'teal')}</td>
-                      <td className={`${TD} text-right`}>{cell(r.advances, 'violet')}</td>
                       {showTax && <td className={`${TD} text-right`}>{cell(r.tax, 'amber')}</td>}
                       <td className={`${TD} text-right`}>{cell(r.kiosk, 'indigo')}</td>
                       <td className={`${TD} text-right font-semibold`}>{rowTotal(r) ? formatMoney(rowTotal(r)) : dash}</td>
@@ -475,7 +456,6 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <td key={c.key} className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT[c.hue]}`}>{netCh[c.key] != null ? formatMoney(netCh[c.key]!) : dash}</td>
                     ))}
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
-                    <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
                     {showTax && <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>}
                     <td className={`border-r ${GRID} px-2 py-2.5 text-right`}><span className="text-slate-400 dark:text-white/30">—</span></td>
                     <td className="px-2 py-2.5 text-right">{formatMoney(chans.reduce((n, c) => n + (netCh[c.key] ?? 0), 0))}</td>
@@ -488,8 +468,6 @@ function MoneyFlowBody({ t, me, item, branch, scope }: AccountPageProps) {
               A till belongs to the day it opened, so the sales, spending and refund rows count the money filed inside these sessions' windows — anything stamped into a till that opened earlier stays on that session's own day.
               Credits = unpaid supplier bills plus guest balances &amp; credit vouchers still owed.
               Credits paid = client credit settled inside the period's sessions, listed in red under the channel that collected it — the money already sits inside the Sales channel columns, so it's a memo row that isn't added into the totals (credit settled by voucher or house balance stays under Credits).
-              Advances = prepayments &amp; deposits collected on reservations, and advance money still held — it's already inside the channel columns, so it isn't added into row totals.
-              Advance utilised = earlier collections earned by this period's nights — not a new sale.
               Tax = the VAT share of the period's collections on bookings carrying a tax reference — a memo column, never added into row totals.
               Kiosk = sales taken at the kiosk — its takings don't pass through the reception till; kiosk stock buys pay out like cash expenses.
               Bank transfers ride their own column — the till holds no bank float, so its opening, closing and drawings show a dash.

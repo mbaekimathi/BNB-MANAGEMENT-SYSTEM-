@@ -3842,16 +3842,32 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
 
   // Prefills — the late-checkout charge or extension cost, else the balance
   // still due — until typed over. The held balance soaks the charge first,
-  // so the default collect drops to just the shortfall.
-  const target = late ? (dirty ? Number(amount) || 0 : lateCost) : extra > 0 ? extCost : due
+  // so the default collect drops to just the shortfall. For "Held balance"
+  // the field is the charge itself — the set bill auto-filled, editable.
+  const target = late ? (dirty ? Number(amount) || 0 : lateCost)
+    : extra > 0 ? (method === 'balance' && dirty ? Number(amount) || 0 : extCost)
+    : due
   const restDue = Math.max(0, target - spendable)
   const shown = dirty ? amount : (late ? String(lateCost) : restDue > 0 ? String(restDue) : target > 0 ? '0' : '')
   // For a late check-out `shown` is the charge, not the collection — the
   // balance still soaks it, so what the desk actually collects nets out.
   const collectAmt = late ? restDue : Number(shown) || 0
-  // "Held balance" settles the charge without collecting — only offered when
-  // the balance covers the whole target; a shortfall takes a money channel.
-  const balOk = target > 0 && spendable >= target
+  // "Held balance" settles the charge without collecting — offered whenever
+  // there's balance to spend on a charge; a shortfall stays due on the bill.
+  const balOk = target > 0 && spendable > 0
+  // The deduction auto-fills with the set bill — the extension's cost, the
+  // late charge, or the slice of the bill the balance covers — until typed
+  // over. A settle can't deduct more than the balance holds; a charge can
+  // outrun it and leave the shortfall owing.
+  const balShown = dirty ? amount : String((late ? lateCost : extra > 0 ? extCost : Math.min(due, spendable)) || '')
+  const balAmt = Number(balShown) || 0
+  const balAmtOk = extra > 0
+    ? balShown.trim() !== '' && Number.isFinite(Number(balShown)) && balAmt >= 0
+    : late ? Number(shown) > 0
+    : balAmt > 0 && balAmt <= spendable
+  // What the typed deduction leaves on the bill — a charge's shortfall past
+  // the spendable balance, or the due left after a part-settle.
+  const balLeft = late || extra > 0 ? Math.max(0, balAmt - spendable) : Math.max(0, due - balAmt)
   const methods = useMemo(
     () => (balOk ? [...collectMethods, { value: 'balance' as PaymentMethod, label: `Held balance (${formatMoney(spendable)})` }] : collectMethods),
     [collectMethods, balOk, spendable],
@@ -3889,7 +3905,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
     ? !!method && method !== 'later' && !!method2 && n1 > 0 && n2 > 0 && !tillBlock && tillOk
       && (!needsRef(method) || !!ref.trim()) && (!needsRef(method2) || !!ref2.trim())
       && !extClash && !extShort && (!late || Number(shown) > 0)
-    : !!method && (marker || (collectAmt > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!late || Number(shown) > 0))
+    : !!method && (marker ? method !== 'balance' || balAmtOk : (collectAmt > 0 && !tillBlock && tillOk)) && (!needsRef(method) || !!ref.trim()) && !extClash && !extShort && (!late || Number(shown) > 0))
 
   async function confirm() {
     if (busy || !ok || (!method && !redeemOnly)) return
@@ -3906,10 +3922,22 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
         setBusy(false)
         return
       }
+      // "Held balance" on a plain settle deducts the typed figure — the
+      // client's credit redeems just that slice, a smaller figure leaving
+      // the rest owing on the voucher row alone.
+      const isBalSettle = method === 'balance' && !late && extra === 0
+      const balDeduct = Math.min(balAmt, spendable)
       // Credit the desk opted in lands first — its voucher row grows the held
       // balance the marker (or a smaller money leg) settles the charge with.
       if (useCredit && Number(credit ?? 0) > 0) {
-        await bnb.redeemCredit(b.id)
+        const r = await bnb.redeemCredit(b.id, isBalSettle ? { amount: balDeduct } : undefined)
+        // A part-settle stands on the voucher row alone — and a settle that
+        // spends every shilling held has nothing left for the marker to
+        // document; the voucher row is the record either way.
+        if (isBalSettle && (balDeduct < due || Number(r.booking.held) <= 0)) {
+          onDone(r.booking, r.applied)
+          return
+        }
       }
       const r = await bnb.payBooking(b.id, split ? {
         payments: [
@@ -3930,6 +3958,7 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
         paid_at: marker ? undefined : new Date(shownPaidAt).toISOString(),
         till: marker ? undefined : (till ? Number(till) : undefined),
         extend_nights: extra > 0 ? extra : undefined,
+        extend_charge: extra > 0 && method === 'balance' ? balAmt : undefined,
         late_hours: late ? lateHrs : undefined,
         late_charge: late ? Number(shown) : undefined,
       })
@@ -4051,7 +4080,9 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
               )}
               {spendable > 0 && target > 0 && (
                 <p className={t.muted}>
-                  {restDue > 0
+                  {method === 'balance'
+                    ? `${formatMoney(Math.min(balAmt, spendable))} comes off the held balance${balLeft > 0 ? ` — ${formatMoney(balLeft)} stays due` : ''}.`
+                    : restDue > 0
                     ? `${formatMoney(Math.min(spendable, target))} comes from the balance — collect ${formatMoney(restDue)}.`
                     : 'The balance covers it — settle with "Held balance", nothing to collect.'}
                 </p>
@@ -4090,9 +4121,9 @@ function PayStay({ t, b, late, credit, onClose, onDone }: {
               />
             ) : (
               <Input
-                t={t} label={late ? 'Late check-out charge' : 'Amount received'} type="number" min={0} step="0.01" required
-                disabled={marker && !late}
-                value={marker && !late ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
+                t={t} label={late ? 'Late check-out charge' : method === 'balance' ? 'Deduct from balance' : 'Amount received'} type="number" min={0} step="0.01" required
+                disabled={method === 'later' && !late}
+                value={method === 'balance' && !late ? balShown : method === 'later' && !late ? '0' : shown} onChange={(e) => { setAmount(e.target.value); setDirty(true); l1Touched.current = true }}
               />
             )}
           </div>
@@ -4218,6 +4249,9 @@ function AddPackage({ t, b, onClose, onDone }: {
   const [payNow, setPayNow] = useState(true)
   const [method, setMethod] = useState<PaymentMethod | ''>('')
   const [ref, setRef] = useState('')
+  /** The slice of the sale "Held balance" covers — auto-fills the total;
+   *  typed lower it trims the credit slice (the booking's held always soaks). */
+  const [balAmt, setBalAmt] = useState('')
   /** Spend the client's house-held advance credit on the sale — the vouchers
    *  redeem onto the bill first, then the held balance settles what's covered. */
   const [useCredit, setUseCredit] = useState(true)
@@ -4254,9 +4288,15 @@ function AddPackage({ t, b, onClose, onDone }: {
   const spendable = held + (useCredit ? creditTotal : 0)
   /** What a money channel still has to collect after the held money soaks the sale. */
   const collectAmt = Math.max(0, lineTotal - spendable)
-  // "Held balance" settles the sale without collecting — only offered when
-  // the balance covers the whole total; a shortfall takes a money channel.
-  const balOk = lineTotal > 0 && spendable >= lineTotal
+  // "Held balance" settles the sale without collecting — offered whenever
+  // there's balance to spend; a shortfall just stays due on the bill.
+  const balOk = lineTotal > 0 && spendable > 0
+  // The deduction auto-fills the sale total, editable down to what the
+  // booking's own held money would soak anyway — only the credit slice trims.
+  const balFloor = Math.min(held, lineTotal)
+  const balDeduct = balAmt === '' ? Math.min(lineTotal, spendable)
+    : Math.min(Math.max(Number(balAmt) || 0, balFloor), Math.min(lineTotal, spendable))
+  const balRedeem = Math.min(Math.max(balDeduct - held, 0), creditTotal)
   const methods = useMemo(
     () => (balOk ? [...collectMethods, { value: 'balance' as PaymentMethod, label: `Held balance (${formatMoney(spendable)})` }] : collectMethods),
     [collectMethods, balOk, spendable],
@@ -4267,25 +4307,36 @@ function AddPackage({ t, b, onClose, onDone }: {
   }, [methods])
   // "Pay later" collects nothing — the package just stays on the bill; the
   // 'balance' marker settles it from the advance the booking already holds.
-  const ok = !!pkg && (!payNow || (!!method && (method === 'later' || method === 'balance' || ((!needsRef(method) || !!ref.trim()) && !tillBlock))))
+  const ok = !!pkg && (!payNow || (!!method && (method === 'later' || (method === 'balance' ? balDeduct > 0 : ((!needsRef(method) || !!ref.trim()) && !tillBlock)))))
 
   async function confirm() {
     if (!pkg || !ok) return
     setBusy(true)
     setErr('')
     try {
+      if (payNow && method === 'balance') {
+        // The typed deduction — the credit slice redeems capped at it, while
+        // the booking's own held money always soaks its share of the sale.
+        if (useCredit && creditTotal > 0 && balRedeem > 0) {
+          await bnb.redeemCredit(b.id, { amount: balRedeem })
+        }
+        const r = await bnb.addPackage(b.id, { package: pkg.id, guest, quantity: qty })
+        // The marker documents a settle the balance still stands behind —
+        // a part-cover or an exact one leaves nothing held, so the voucher
+        // row (or the soak itself) is the record.
+        if (held + balRedeem > lineTotal) {
+          const p = await bnb.payBooking(b.id, { amount: 0, method: 'balance' })
+          onDone(p.booking, r.applied)
+          return
+        }
+        onDone(r.booking, r.applied)
+        return
+      }
       // Credit the desk opted in lands first — its voucher row grows the held
-      // balance the sale settles from. The 'balance' marker then documents a
-      // sale the booking's own money covered; a money method collects just
+      // balance the sale settles from. A money method collects just
       // the shortfall after the held money soaks its share.
       if (payNow && useCredit && creditTotal > 0) {
         await bnb.redeemCredit(b.id)
-      }
-      if (payNow && method === 'balance') {
-        const r = await bnb.addPackage(b.id, { package: pkg.id, guest, quantity: qty })
-        const p = await bnb.payBooking(b.id, { amount: 0, method: 'balance' })
-        onDone(p.booking, r.applied)
-        return
       }
       if (payNow && method && method !== 'later' && collectAmt > 0 && collectAmt < lineTotal) {
         // Partial cover — the package goes on the bill and the money leg
@@ -4427,11 +4478,19 @@ function AddPackage({ t, b, onClose, onDone }: {
                   const m = e.target.value as PaymentMethod | ''
                   setMethod(m)
                   if (m === 'cash' || m === 'later' || m === 'balance') setRef('')
+                  if (m === 'balance') setBalAmt('')
                 }}
               >
                 <option value="" disabled>Pick a method</option>
                 {methods.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
+              {method === 'balance' && (
+                <Input
+                  t={t} label="Deduct from balance" type="number" min={0} step="0.01" required
+                  value={balAmt === '' ? String(Math.min(lineTotal, spendable)) : balAmt}
+                  onChange={(e) => setBalAmt(e.target.value)}
+                />
+              )}
               {method !== '' && method !== 'cash' && method !== 'later' && method !== 'balance' && (
                 <Input
                   t={t} label={needsRef(method) ? 'Reference' : 'Reference (optional)'} required={needsRef(method)}
@@ -4464,7 +4523,7 @@ function AddPackage({ t, b, onClose, onDone }: {
         <footer className="flex justify-end gap-2 border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
           <Button t={t} variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button t={t} busy={busy} disabled={!ok} onClick={() => void confirm()}>
-            <PackagePlus className="size-4" /> {payNow && pkg && method === 'balance' ? `Add — ${formatMoney(lineTotal)} from balance` : payNow && pkg && method !== 'later' ? `Add & collect ${formatMoney(collectAmt > 0 && collectAmt < lineTotal ? collectAmt : lineTotal)}` : 'Add to bill'}
+            <PackagePlus className="size-4" /> {payNow && pkg && method === 'balance' ? `Add — ${formatMoney(balDeduct)} from balance` : payNow && pkg && method !== 'later' ? `Add & collect ${formatMoney(collectAmt > 0 && collectAmt < lineTotal ? collectAmt : lineTotal)}` : 'Add to bill'}
           </Button>
         </footer>
       </motion.div>
