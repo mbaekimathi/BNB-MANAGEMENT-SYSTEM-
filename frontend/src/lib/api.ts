@@ -1,7 +1,7 @@
-import axios, { AxiosError } from 'axios'
-import { recordGet, serveGet } from './offline/cache'
+import axios, { AxiosError, type AxiosResponse } from 'axios'
+import { cacheKey, markDirty, recordGet, serveGet } from './offline/cache'
 import { enqueueWrite, initOffline, isQueuedError } from './offline/queue'
-import { markOffline, markOnline } from './offline/status'
+import { API_REFRESHED, markOffline, markOnline } from './offline/status'
 
 export type Role =
   | 'admin'
@@ -107,7 +107,50 @@ declare module 'axios' {
     __probe?: boolean
     /** Opt a write out of the offline outbox (auth flows opt out by URL). */
     __noQueue?: boolean
+    /** Opt a read out of stale-while-revalidate — always wait for the wire. */
+    __noSwr?: boolean
+    /** Set by the request interceptor — the response came from the read cache. */
+    __fromCache?: boolean
+    /** Set by the request interceptor — this cached read is stale enough to
+     *  want a background refetch. */
+    __revalidate?: boolean
+    /** Set by the revalidator — a background refetch must hit the wire and
+     *  record its own answer (never itself cache-served or re-revalidated). */
+    __revalidating?: boolean
   }
+}
+
+/** A cached read younger than this answers without a background refetch at
+ *  all — it was pulled moments ago. Older entries still answer instantly,
+ *  but also kick a refetch whose result streams into mounted views. */
+const REVALIDATE_MIN = 20_000
+
+/** In-flight background refetches, keyed like the read cache — a page full
+ *  of widgets mounting the same list triggers one refetch, not five. */
+const revalidating = new Set<string>()
+
+/** Background half of stale-while-revalidate: refetch the request for real,
+ *  store the answer, then tell mounted views their data moved. The in-memory
+ *  shared-GET windows are dropped first — they may still be holding the older
+ *  answer the cache just replaced. */
+function revalidateGet(scope: string, url: string, params: unknown) {
+  const key = cacheKey(scope, url, params)
+  if (revalidating.has(key)) return
+  revalidating.add(key)
+  api
+    .get(url, { params, __revalidating: true })
+    .then(async (res) => {
+      /** A network-failed refetch resolves the same cached entry via the
+       *  error path — nothing new arrived, nothing to announce. */
+      if ((res as AxiosResponse & { fromCache?: boolean }).fromCache) return
+      await recordGet(scope, url, params, res.data)
+      invalidateGetCache()
+      window.dispatchEvent(new Event(API_REFRESHED))
+    })
+    .catch(() => {
+      /* link still flaky — the cached answer stays the answer */
+    })
+    .finally(() => revalidating.delete(key))
 }
 
 /** Cache scope = the token's user id — two staff accounts sharing a device
@@ -124,7 +167,7 @@ export function tokenScope(): string {
   }
 }
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
   const access = tokens.access
   if (access) config.headers.Authorization = `Bearer ${access}`
   /** The browser reports no link — skip the doomed round trip entirely so
@@ -132,6 +175,35 @@ api.interceptors.request.use((config) => {
    *  TCP timeout. Lands in the response interceptor's network-error path. */
   if (navigator.onLine === false && !config.__replaying) {
     throw new AxiosError('browser reports offline', AxiosError.ERR_NETWORK, config)
+  }
+  /** Stale-while-revalidate for reads: a cached answer still inside its
+   *  freshness window (and newer than the scope's last write) resolves the
+   *  request instantly — mounted pages render without waiting on the wire.
+   *  Entries older than REVALIDATE_MIN also flag for a background refetch
+   *  (the response interceptor kicks it), so the "less time to load" never
+   *  costs freshness: the pulled answer streams in moments later. */
+  if (
+    (!config.method || config.method === 'get') &&
+    !config.__probe &&
+    !config.__replaying &&
+    !config.__revalidating &&
+    !config.__noSwr
+  ) {
+    const cached = await serveGet(tokenScope(), config.url ?? '', config.params)
+    if (cached) {
+      config.__fromCache = true
+      config.__revalidate = Date.now() - cached.at > REVALIDATE_MIN
+      const cachedData = cached.data
+      config.adapter = () =>
+        Promise.resolve({
+          data: cachedData,
+          status: 200,
+          statusText: 'OK (cache)',
+          headers: {},
+          config,
+          fromCache: true,
+        } as AxiosResponse)
+    }
   }
   return config
 })
@@ -199,16 +271,30 @@ async function refreshAccess(): Promise<string | null> {
 }
 
 api.interceptors.response.use(
-  (res) => {
+  async (res) => {
+    /** A cache-served read never touched the wire — it mustn't mark online
+     *  (nothing proved connectivity) or re-record itself. If the entry was
+     *  stale enough to flag, kick the background refetch here. */
+    if (res.config.__fromCache) {
+      if (res.config.__revalidate) revalidateGet(tokenScope(), res.config.url ?? '', res.config.params)
+      return res
+    }
     markOnline()
     if (!res.config.method || res.config.method === 'get') {
       /** Write every successful read through to the offline cache — the
-       *  fallback below then always has the freshest answer this device saw. */
-      if (!res.config.__probe) void recordGet(tokenScope(), res.config.url ?? '', res.config.params, res.data)
+       *  fallback below then always has the freshest answer this device saw.
+       *  Background revalidations record themselves (awaited, before the
+       *  refresh event goes out). */
+      if (!res.config.__probe && !res.config.__revalidating) {
+        void recordGet(tokenScope(), res.config.url ?? '', res.config.params, res.data)
+      }
     } else {
       /** Any successful write invalidates every cached GET — the caller's own
-       *  changes always reflect on the next read, whatever the entry's TTL. */
+       *  changes always reflect on the next read, whatever the entry's TTL.
+       *  The dirty stamp lands in the read cache too and is awaited, so a
+       *  reload fired the moment this resolves can't serve pre-write data. */
       invalidateGetCache()
+      await markDirty(tokenScope())
     }
     return res
   },

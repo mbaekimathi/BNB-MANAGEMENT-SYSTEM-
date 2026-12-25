@@ -35,8 +35,12 @@ The apps keep working through connection drops — useful when the desk loses Wi
 
 - **Reads** — every successful GET writes through to an IndexedDB cache (`frontend/src/lib/offline/cache.ts`),
   scoped to the signed-in employee, with per-endpoint freshness windows (reference data a week,
-  transaction lists a day). A GET that gets no network response serves its last good answer instead
-  of erroring, so boards and registers still render offline.
+  transaction lists a day). The cache is stale-while-revalidate: a GET with a fresh-enough entry
+  resolves from it instantly — pages render without waiting on the wire — and an entry older than
+  ~20 s also kicks a background refetch whose answer streams into mounted views (`haven:api-refreshed`
+  → `useApi`, no loading flash). A GET that gets no network response serves its last good answer instead
+  of erroring, so boards and registers still render offline. Successful writes stamp the scope dirty:
+  reads captured before the write never serve again, so a register can't show pre-payment state.
 - **Writes** — a mutation that gets no response (check-in, payment, expense, drawing, clock-in…)
   parks in an IndexedDB outbox (`frontend/src/lib/offline/queue.ts`) instead of failing. Entries
   replay oldest-first when connectivity returns — FIFO so a check-in always lands before the payment
@@ -45,8 +49,10 @@ The apps keep working through connection drops — useful when the desk loses Wi
   survive the round trip — IndexedDB stores the files whole. Auth calls never queue.
 - **Connection state** — `navigator.onLine` plus observed request health (a dead server counts as
   offline too). A banner in the workspace and in Haven Chat reports it all: offline notice, queued
-  count, sync progress and failed-entry review. After a successful sync, mounted pages refetch
-  automatically (`haven:offline-synced` event → `useApi`).
+  count, sync progress and failed-entry review. The moment connectivity returns, mounted pages
+  silently refetch — queued writes or not (`haven:offline-synced` event → `useApi`) — and the
+  service worker serves the app shell within ~3.5 s on a dead link instead of hanging on a TCP
+  timeout (the in-flight page fetch still updates the cache when it lands).
 - All of it lives behind the shared axios instance in `lib/api.ts` — no per-page wiring needed.
 
 ## Google Sheets — one live sheet per branch

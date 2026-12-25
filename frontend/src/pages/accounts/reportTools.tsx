@@ -758,12 +758,13 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
   const doc = selSession
     ? { title, fromD: isoDay(selSession.opened_at), toD: selSession.closed_at ? isoDay(selSession.closed_at) : todayISO(), me, landscape, session: docLabel, participants: crew }
     : { title, fromD, toD, me, landscape, session: docLabel, participants: crew }
-  /** Print, Download and Share all pause on the branch manager's sign-off —
-   *  clicking one opens the code prompt; the verified approval rides the doc
-   *  meta and prints as the APPROVED stamp at the paper's top-right corner. */
-  const [gate, setGate] = useState<{ run: (approval: ReportApproval) => void } | null>(null)
-  const requestApproval = (run: (doc: ReportDocMeta) => void) =>
-    setGate({ run: (approval) => run({ ...doc, approval }) })
+  /** Print, Download and Share each offer the branch manager's optional
+   *  sign-off — clicking one opens the code prompt; a verified code rides
+   *  the doc meta and prints as the APPROVED stamp at the paper's top-right
+   *  corner, and skipping it runs the action with no stamp. */
+  const [gate, setGate] = useState<{ verb: string; run: (approval?: ReportApproval) => void } | null>(null)
+  const requestApproval = (verb: string, run: (doc: ReportDocMeta) => void) =>
+    setGate({ verb, run: (approval) => run(approval ? { ...doc, approval } : doc) })
   const pdfDoc = (d: ReportDocMeta) => {
     setPdfBusy(true)
     downloadReportPdf(d)
@@ -829,22 +830,22 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
             )}
             <Button
               t={t} variant="ghost" className="flex-1 sm:flex-none" disabled={!ready}
-              onClick={() => requestApproval((d) => (onPrint ? onPrint(d) : void printReport(d)))}
-              title="Print this report — needs the branch manager's approval"
+              onClick={() => requestApproval('Print', (d) => (onPrint ? onPrint(d) : void printReport(d)))}
+              title="Print this report — a manager's code adds the APPROVED stamp"
             >
               <Printer className="size-3.5" /> Print
             </Button>
             <Button
               t={t} variant="ghost" className="flex-1 sm:flex-none" busy={pdfBusy} disabled={!ready || pdfBusy}
-              onClick={() => requestApproval(pdfDoc)}
-              title="Download this report as a PDF — needs the branch manager's approval"
+              onClick={() => requestApproval('Download', pdfDoc)}
+              title="Download this report as a PDF — a manager's code adds the APPROVED stamp"
             >
               <FileDown className="size-3.5" /> Download PDF
             </Button>
             <Button
               t={t} variant="ghost" className="flex-1 sm:flex-none" busy={pdfBusy} disabled={!ready || pdfBusy}
-              onClick={() => requestApproval(sharePdfDoc)}
-              title="Share this report as a PDF file — needs the branch manager's approval"
+              onClick={() => requestApproval('Share', sharePdfDoc)}
+              title="Share this report as a PDF file — a manager's code adds the APPROVED stamp"
             >
               <Share2 className="size-3.5" /> Share PDF
             </Button>
@@ -935,10 +936,16 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
           <ManagerApprovalPrompt
             t={t}
             branch={sessionFilter?.branch}
+            verb={gate.verb}
             onApproved={(approval) => {
               const run = gate.run
               setGate(null)
               run(approval)
+            }}
+            onSkip={() => {
+              const run = gate.run
+              setGate(null)
+              run()
             }}
             onCancel={() => setGate(null)}
           />
@@ -948,14 +955,19 @@ export function RangePanel({ t, fromD, toD, setFromD, setToD, onPrint, onRefresh
   )
 }
 
-/** The manager-approval gate for a report's paper trail — Print, Download
- *  and Share all pause here until the branch manager keys their 6-digit
- *  staff code. The code is verified live against the branch's managers; the
- *  approved action then runs wearing their APPROVED stamp. */
-function ManagerApprovalPrompt({ t, branch, onApproved, onCancel }: {
+/** The manager's optional sign-off on a report's paper trail — Print,
+ *  Download and Share offer the branch manager's 6-digit code prompt. A
+ *  verified code runs the action wearing their APPROVED stamp; skipping the
+ *  prompt runs it unstamped. */
+function ManagerApprovalPrompt({ t, branch, verb, onApproved, onSkip, onCancel }: {
   t: WorkspaceTheme
   branch?: number
+  /** The pending action's verb — the skip path reads "{verb} without
+   *  approval" ("Print without approval"). */
+  verb: string
   onApproved: (approval: ReportApproval) => void
+  /** Runs the action with no stamp — the approval is optional. */
+  onSkip: () => void
   onCancel: () => void
 }) {
   const [code, setCode] = useState('')
@@ -992,7 +1004,7 @@ function ManagerApprovalPrompt({ t, branch, onApproved, onCancel }: {
       <button type="button" aria-label="Close" onClick={onCancel} className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm" />
       <motion.form
         onSubmit={(e) => { e.preventDefault(); void submit(code) }}
-        role="dialog" aria-modal="true" aria-label="Manager approval required"
+        role="dialog" aria-modal="true" aria-label="Optional manager approval"
         initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }}
         transition={{ type: 'spring', stiffness: 340, damping: 30 }}
         className={`relative my-auto flex w-full max-w-sm flex-col overflow-hidden shadow-2xl ${t.radius} ${t.root}`}
@@ -1004,7 +1016,7 @@ function ManagerApprovalPrompt({ t, branch, onApproved, onCancel }: {
             </span>
             <div className="min-w-0">
               <h3 className={`truncate text-base ${t.heading}`}>Manager approval</h3>
-              <p className={`text-xs ${t.muted}`}>The branch manager approves this report with their 6-digit code.</p>
+              <p className={`text-xs ${t.muted}`}>A branch manager's 6-digit code stamps the report APPROVED — optional.</p>
             </div>
           </div>
           <button type="button" onClick={onCancel} aria-label="Close" className={`grid size-9 shrink-0 place-items-center ${t.radius} ${t.iconButton}`}>
@@ -1023,8 +1035,9 @@ function ManagerApprovalPrompt({ t, branch, onApproved, onCancel }: {
         </div>
 
         <footer className="border-t border-slate-900/10 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] dark:border-white/10">
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button t={t} variant="ghost" onClick={onCancel}>Cancel</Button>
+            <Button t={t} variant="ghost" onClick={onSkip} disabled={busy}>{verb} without approval</Button>
             <Button t={t} type="submit" busy={busy} disabled={!ready}>
               <ShieldCheck className="size-3.5" /> Approve report
             </Button>

@@ -4,7 +4,10 @@
  *
  * Caching rules:
  *  - navigations and anything not listed below are network-first, so a new
- *    deploy is picked up immediately (a stale shell once broke this app);
+ *    deploy is picked up immediately (a stale shell once broke this app) —
+ *    but navigations race a short timeout, so a dead-or-crawling link falls
+ *    back to the cached shell instead of hanging on a TCP timeout; the
+ *    in-flight fetch still updates the cache when it lands;
  *  - /assets/ and /icons/ are cache-first — Vite hashes asset filenames, so
  *    they're immutable;
  *  - /media/ (room photos, avatars, attachments) is cache-first too — the
@@ -14,7 +17,7 @@
  *    cached here — API reads have their own offline layer in the app
  *    (IndexedDB) where user scoping and freshness windows apply.
  * Bump VERSION to force a clean cache on the next load. */
-const VERSION = 'v4'
+const VERSION = 'v5'
 const SHELL_CACHE = `haven-shell-${VERSION}`
 const ASSET_CACHE = `haven-assets-${VERSION}`
 const PAGE_CACHE = `haven-pages-${VERSION}`
@@ -40,16 +43,24 @@ self.addEventListener('activate', (event) => {
   )
 })
 
-async function networkFirst(request, cacheName, fallback) {
+/** Longest a navigation waits on the wire before the cached shell answers —
+ *  bounds load time on links that are alive but too slow to be useful. */
+const NAV_TIMEOUT = 3500
+
+async function networkFirst(request, cacheName, fallback, timeoutMs = 0) {
   const cache = await caches.open(cacheName)
-  try {
-    const res = await fetch(request)
+  const network = fetch(request).then((res) => {
     if (res.ok) cache.put(request, res.clone())
     return res
-  } catch {
-    // The fallback shell lives in SHELL_CACHE — match across all caches.
-    return (await cache.match(request)) ?? (fallback ? await caches.match(fallback) : Response.error())
-  }
+  })
+  const res = timeoutMs
+    ? await Promise.race([network.catch(() => null), new Promise((r) => setTimeout(() => r(null), timeoutMs))])
+    : await network.catch(() => null)
+  if (res) return res
+  // The fallback shell lives in SHELL_CACHE — match across all caches.
+  const hit = (await cache.match(request)) ?? (fallback ? await caches.match(fallback) : null)
+  // Nothing cached (first-ever visit): the in-flight fetch may still land.
+  return hit ?? (await network.catch(() => null)) ?? Response.error()
 }
 
 async function cacheFirst(request, cacheName = ASSET_CACHE, cap = 0) {
@@ -73,7 +84,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     const fallback = url.pathname === '/chat.html' ? '/chat.html' : '/index.html'
-    event.respondWith(networkFirst(request, PAGE_CACHE, fallback))
+    event.respondWith(networkFirst(request, PAGE_CACHE, fallback, NAV_TIMEOUT))
     return
   }
   if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/')) {

@@ -20,8 +20,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!tokens.refresh) return
+    /** `__noSwr` — the session gate always verifies against the wire when
+     *  online (a stale cached identity would route to the wrong workspace);
+     *  offline it still falls back to the cached answer in the error path. */
     api
-      .get<Employee>('/auth/me/')
+      .get<Employee>('/auth/me/', { __noSwr: true })
       .then((res) => setUser(res.data))
       .catch(() => tokens.clear())
       .finally(() => setLoading(false))
@@ -67,7 +70,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout])
 
   const reload = useCallback(async () => {
-    const { data } = await api.get<Employee>('/auth/me/')
+    /** Explicit freshness (a theme/branch pick just changed) — never the
+     *  stale-while-revalidate answer. */
+    const { data } = await api.get<Employee>('/auth/me/', { __noSwr: true })
     setUser(data)
   }, [])
 

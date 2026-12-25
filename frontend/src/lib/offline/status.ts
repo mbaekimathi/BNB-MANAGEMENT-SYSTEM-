@@ -17,9 +17,17 @@ export interface OfflineState {
   lastSyncAt: number | null
 }
 
-/** Fired on window after a drain empties the outbox — `useApi` hooks refetch
- *  so mounted pages drop the stale reads they were showing offline. */
+/** Fired on window when mounted views should pull fresh data: after a drain
+ *  empties the outbox, and again the moment connectivity is restored (server
+ *  state may have moved on while the desk was offline, even with nothing
+ *  queued). `useApi` hooks refetch so pages drop the stale reads they were
+ *  showing offline. */
 export const OFFLINE_SYNCED = 'haven:offline-synced'
+
+/** Fired on window after a background revalidate stored a fresher read —
+ *  `useApi` hooks silently re-run so the page swaps in the new data without
+ *  a loading flash. */
+export const API_REFRESHED = 'haven:api-refreshed'
 
 let state: OfflineState = {
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -46,8 +54,15 @@ export function setOfflineState(patch: Partial<OfflineState>) {
 }
 
 /** Any server response proves connectivity — flips the banner off and wakes
- *  the drain if the outbox was parked by an earlier outage. */
-export const markOnline = () => setOfflineState({ online: true })
+ *  the drain if the outbox was parked by an earlier outage. On the
+ *  offline→online transition it also pings mounted views: data they read
+ *  from cache while offline needs a fresh pull even when the outbox was
+ *  empty. */
+export const markOnline = () => {
+  const restored = !state.online
+  setOfflineState({ online: true })
+  if (restored && typeof window !== 'undefined') window.dispatchEvent(new Event(OFFLINE_SYNCED))
+}
 /** A request died at the network layer — no response ever arrived. */
 export const markOffline = () => setOfflineState({ online: false })
 

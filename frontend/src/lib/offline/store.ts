@@ -1,13 +1,16 @@
 /** Minimal promise wrapper over IndexedDB — the offline layer's persistence.
- *  Two stores: `gets` holds cached GET responses (keyed by
+ *  Three stores: `gets` holds cached GET responses (keyed by
  *  `userId|url|params`), `outbox` holds writes made while offline until they
- *  replay. Every helper degrades to a no-op when IndexedDB is unavailable
- *  (private browsing, blocked storage) so the app keeps working online. */
+ *  replay, `meta` holds small bookkeeping values (per-scope write stamps that
+ *  invalidate cached reads older than the write). Every helper degrades to a
+ *  no-op when IndexedDB is unavailable (private browsing, blocked storage) so
+ *  the app keeps working online. */
 
 const DB_NAME = 'haven-offline'
-const DB_VERSION = 1
+const DB_VERSION = 2
 export const GET_STORE = 'gets'
 export const OUTBOX_STORE = 'outbox'
+export const META_STORE = 'meta'
 
 let dbPromise: Promise<IDBDatabase | null> | null = null
 
@@ -18,6 +21,7 @@ function openDb(): Promise<IDBDatabase | null> {
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(GET_STORE)) db.createObjectStore(GET_STORE)
+        if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE)
         if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
           const s = db.createObjectStore(OUTBOX_STORE, { keyPath: 'id', autoIncrement: true })
           s.createIndex('at', 'at')

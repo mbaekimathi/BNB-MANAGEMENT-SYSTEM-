@@ -9,7 +9,7 @@ import { printPaymentReceipts, receiptPayment } from '../receiptDoc'
 import { Dialog, DialogFooter } from './Dialog'
 import {
   CH_HUE, CellLink, CorrectionsPanel, GRID, RangePanel, SheetBoundary, SheetFrame, SheetHead, TD, ListTable, TH, TXT,
-  clientDest, earnedAt, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, taxShare, useReportRange,
+  advanceUsed, clientDest, earnedAt, fileTime, fmtDT, money, moneyIn, payTime, referralDest, refundLeg, roomDest, sum, useReportRange,
 } from './reportTools'
 import type { AccountPageProps } from './types'
 
@@ -49,8 +49,8 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   /** 'Listed prices only' leads the Rate column with the room's card price —
    *  off, only the rates the desk agreed at check-in show. */
   const listedOnly = !!profile?.listed_prices_only
-  /** The Tax column is a memo — the eye toggle drops it without touching the maths. */
-  const [showTax, setShowTax] = useState(true)
+  /** The Advance-utilised column is a memo — the eye toggle drops it without touching the maths. */
+  const [showAdv, setShowAdv] = useState(true)
 
   const report = useMemo(() => {
     const all = bookings.data ?? []
@@ -85,7 +85,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       const bank = by('bank')
       const withdrawal = by('withdrawal')
       const other = by('other')
-      const collected = cash + mpesa + visa + bank + other + (wdCash ? 0 : withdrawal)
       /** Credit-settling legs — live money recorded after the stay's real
        *  checkout (a completed stay takes no payments), the same rule the
        *  till's `credit_paid` counts. */
@@ -113,7 +112,6 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
         bank,
         withdrawal,
         other,
-        collected,
         /** Client credit settled in the period, per channel — the slice of
          *  each channel figure that was settling a left-owing balance. A memo
          *  like tax: the money already sits inside the channel columns. */
@@ -134,9 +132,9 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
          *  settle the bill without moving till money, so no channel counts
          *  them; a memo figure like tax, never added into totals. */
         creditIn: sum(pays.filter((p) => moneyIn(p) && (p.method === 'voucher' || p.method === 'balance')).map((p) => Number(p.amount))),
-        /** VAT share of the period's collections — a memo column; the money
-         *  itself already sits inside the channel columns. */
-        tax: taxShare(b, collected + depIn),
+        /** Earlier advance money the period's stays earned — a memo column;
+         *  the money itself already counted on the day it moved. */
+        used: advanceUsed(b, from, to, listed),
         receipts: pays.filter((p) => !p.voided_at).map((p) => (p.reference ? `${p.receipt_number} ${p.reference}` : p.receipt_number)).join(', '),
       }
     })
@@ -173,7 +171,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
       creditPaid: sum(g.rows.map((r) => r.creditPaid)),
       due: sum(g.rows.map((r) => r.due)),
       creditIn: sum(g.rows.map((r) => r.creditIn)),
-      tax: sum(g.rows.map((r) => r.tax)),
+      used: sum(g.rows.map((r) => r.used)),
       receipts: g.rows.map((r) => r.receipts).filter(Boolean).join(', '),
       cancelled: g.rows.some((r) => r.b.status === 'cancelled'),
     })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
@@ -314,8 +312,8 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
   const totDue = sum(report.roomRows.map((g) => g.due))
   /** House credit applied in the period — voucher/held-balance settlements. */
   const totCreditIn = sum(report.roomRows.map((g) => g.creditIn))
-  /** Total VAT share across the ledger — memo only, sits outside the totals. */
-  const totTax = sum(report.roomRows.map((g) => g.tax))
+  /** Total advance utilised across the ledger — memo only, sits outside the totals. */
+  const totUsed = sum(report.roomRows.map((g) => g.used))
   /** Company-wide view — ledger rows name their branch so same-named rooms don't collide. */
   const multi = scope === 'All branches'
   const ready = Boolean(bookings.data && rooms.data && expenses.data && purchases.data && referrals.data && tills.data)
@@ -361,11 +359,11 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                   )}
                   <button
                     type="button"
-                    onClick={() => setShowTax((v) => !v)}
-                    title={showTax ? 'Hide the tax column' : 'Show the tax column'}
+                    onClick={() => setShowAdv((v) => !v)}
+                    title={showAdv ? 'Hide the advance utilised column' : 'Show the advance utilised column'}
                     className="grid size-5 place-items-center rounded hover:bg-white/10 hover:text-white"
                   >
-                    {showTax ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    {showAdv ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                   </button>
                   Date: <span className="font-semibold text-white">{formatDate(toD)}</span>
                 </span>
@@ -390,7 +388,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                       <th className={`${TH} text-right ${TXT.emerald}`}>Collected</th>
                       <th className={`${TH} text-right ${TXT.teal}`} title="Client credit settled inside the period — a memo column: the money already sits inside the channel columns, never added into totals">Credit paid</th>
                       <th className={`${TH} text-right ${TXT.rose}`} title="Bill balance still owed at period end — stays unpaid or out on credit land here; 'credit' beneath marks house credit (advance vouchers / held balance) applied inside the period, money no till channel saw">Due</th>
-                      {showTax && <th className={`${TH} text-right ${TXT.amber}`} title="VAT share of the period's collections — a memo column, never added into totals">Tax</th>}
+                      {showAdv && <th className={`${TH} text-right ${TXT.violet}`} title="Earlier advance money the period's stays earned — a memo column, never added into totals">Adv. utilised</th>}
                       <th className={`${TH} ${TXT.fuchsia}`}>Voucher</th>
                     </tr>
                   </thead>
@@ -461,7 +459,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                             {money(g.due, 'rose')}
                             {g.creditIn ? <span className={`block text-[10px] font-normal ${TXT.fuchsia}`}>credit {formatMoney(g.creditIn)}</span> : null}
                           </td>
-                          {showTax && <td className={`${TD} text-right`}>{money(g.tax, 'amber')}</td>}
+                          {showAdv && <td className={`${TD} text-right`}>{money(g.used, 'violet')}</td>}
                           <td className={TD}>
                             {g.rows.some((r) => r.b.referral || r.b.vouchers?.length) ? (
                               g.rows.map((r) => (
@@ -488,7 +486,7 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                     {/* Mini shop — extra packages sold at the counter */}
                     <tr>
                       <td className={`${TD} text-center ${t.muted}`}></td>
-                      <td className={`${TD} text-xs font-semibold italic`} colSpan={6 + chans.length + (showTax ? 1 : 0)}>
+                      <td className={`${TD} text-xs font-semibold italic`} colSpan={6 + chans.length + (showAdv ? 1 : 0)}>
                         Mini shop
                         <span className={`ml-2 font-normal not-italic ${t.muted}`}>
                           {report.shop.length
@@ -514,8 +512,15 @@ function ReportBody({ t, me, item, branch, scope }: AccountPageProps) {
                         {formatMoney(totDue)}
                         {totCreditIn ? <span className={`block text-[10px] font-normal ${TXT.fuchsia}`}>credit {formatMoney(totCreditIn)}</span> : null}
                       </td>
-                      {showTax && <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.amber}`}>{formatMoney(totTax)}</td>}
-                      <td className="px-2 py-2.5"></td>
+                      {showAdv && <td className={`border-r ${GRID} px-2 py-2.5 text-right ${TXT.violet}`}>{formatMoney(totUsed)}</td>}
+                      <td className="px-2 py-2.5 text-right">
+                        {report.commPaid ? (
+                          <span title="Referral commissions paid out in the period">
+                            <span className={`block text-[10px] font-normal ${t.muted}`}>commissions paid</span>
+                            <span className={TXT.fuchsia}>{formatMoney(report.commPaid)}</span>
+                          </span>
+                        ) : null}
+                      </td>
                     </tr>
                   </tfoot>
                 </table>

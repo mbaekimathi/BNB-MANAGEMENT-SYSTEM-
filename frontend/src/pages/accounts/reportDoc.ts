@@ -32,8 +32,8 @@ export interface ReportDocMeta {
   /** The members whose work the report covers, biggest money share first —
    *  printed bold under the title. */
   participants?: ReportParticipant[]
-  /** The manager's sign-off — set once their 6-digit code approves the
-   *  print/download/share; the document carries their APPROVED stamp. */
+  /** The manager's optional sign-off — set when their 6-digit code approves
+   *  the print/download/share; the document then carries an APPROVED stamp. */
   approval?: ReportApproval
   /** Wide ledgers print sideways so their columns fit the page. */
   landscape?: boolean

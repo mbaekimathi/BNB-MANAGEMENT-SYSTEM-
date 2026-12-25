@@ -1,4 +1,4 @@
-import { GET_STORE, idb } from './store'
+import { GET_STORE, META_STORE, idb } from './store'
 
 /** Persistent read cache — the offline half of GET requests. Successful GETs
  *  write through (`recordGet`); a network-failed GET reads the last good
@@ -50,11 +50,25 @@ export const cacheKey = (scope: string, url: string, params: unknown) => `${scop
 
 const ttlFor = (url: string) => TTL.find(([re]) => re.test(url))?.[1] ?? DEFAULT_TTL
 
-/** Last good response for this request, if it's still inside its freshness
- *  window — the answer a network-failed GET resolves with. */
+const dirtyKey = (scope: string) => `dirty:${scope}`
+
+/** Stamp the scope's last successful write — cached reads captured before it
+ *  are pre-write state and mustn't serve, TTL or not. Awaited on the write
+ *  path so the very next read can't race past the stamp. */
+export async function markDirty(scope: string) {
+  await idb.put(META_STORE, Date.now(), dirtyKey(scope))
+}
+
+/** Last good response for this request — inside its freshness window AND
+ *  captured after the scope's last write (a read older than a payment or
+ *  check-in shows a register that no longer exists). */
 export async function serveGet<T>(scope: string, url: string, params: unknown): Promise<{ data: T; at: number } | null> {
-  const entry = await idb.get<CacheEntry>(GET_STORE, cacheKey(scope, url, params))
+  const [entry, dirtyAt] = await Promise.all([
+    idb.get<CacheEntry>(GET_STORE, cacheKey(scope, url, params)),
+    idb.get<number>(META_STORE, dirtyKey(scope)),
+  ])
   if (!entry || Date.now() - entry.at > ttlFor(url)) return null
+  if (dirtyAt && entry.at <= dirtyAt) return null
   return { data: entry.data as T, at: entry.at }
 }
 
